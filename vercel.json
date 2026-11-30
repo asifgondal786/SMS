@@ -1,0 +1,32 @@
+{
+  "version": 2,
+  "framework": "vite",
+  "buildCommand": "npm --prefix frontend ci && npm --prefix frontend run build",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [
+    {
+      "source": "/api/docs",
+      "destination": "/api/index.py?path=/docs"
+    },
+    {
+      "source": "/api/openapi.json",
+      "destination": "/api/index.py?path=/api/openapi.json"
+    },
+    {
+      "source": "/api/docs/oauth2-redirect",
+      "destination": "/api/index.py?path=/docs/oauth2-redirect"
+    },
+    {
+      "source": "/api/health",
+      "destination": "/api/index.py?path=/health"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index.py?path=/api/:path*"
+    },
+    {
+      "source": "/:path*",
+      "destination": "/index.html"
+    }
+  ]
+}

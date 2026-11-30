@@ -1,0 +1,24 @@
+# Architecture
+
+## Pattern
+Start with a modular monolith. Extract services only when scaling or team boundaries justify it.
+
+## Components
+- React/Vite PWA frontend
+- FastAPI REST backend
+- PostgreSQL primary datastore
+- Redis for future caching, queues and fanout
+- Object storage adapter planned for attachments
+- Provider-independent AI adapter planned
+
+## Tenancy
+Shared database/schema with tenant_id on tenant-owned rows. All queries must scope to tenant. Production should add PostgreSQL Row-Level Security, composite tenant-aware foreign keys and automated isolation tests.
+
+## Identity
+A global user can have memberships in multiple tenants. This MVP selects the first active membership after login; production must support explicit tenant selection and tenant switching.
+
+## Realtime
+MVP messages use REST polling/manual refresh. Production chat should add authenticated WebSockets, membership revalidation, message delivery acknowledgements and Redis pub/sub.
+
+## Deployment
+Docker Compose for development and small installations. Production needs HTTPS reverse proxy, secrets manager, managed/replicated database, backups, monitoring and tested recovery.

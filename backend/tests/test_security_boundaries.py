@@ -1,0 +1,275 @@
+import os
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.pool import StaticPool
+from sqlalchemy.orm import sessionmaker
+
+TEST_DB = Path(__file__).with_name("test.db")
+TEST_DB.unlink(missing_ok=True)
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+
+from app.database import Base, get_db
+from app.main import app
+from app.models.models import Tenant, User, Membership, Student
+from app.core.security import create_access_token, hash_password
+
+engine = create_engine(
+    "sqlite:///:memory:",
+    connect_args={"check_same_thread": False},
+    poolclass=StaticPool,
+)
+TestingSession = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+
+
+@pytest.fixture(autouse=True)
+def db():
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
+    with TestingSession() as session:
+        yield session
+
+
+@pytest.fixture
+def client(db):
+    def override_db():
+        yield db
+
+    app.dependency_overrides[get_db] = override_db
+    with TestClient(app) as test_client:
+        yield test_client
+    app.dependency_overrides.clear()
+
+
+def register(client, email, school):
+    response = client.post("/api/v1/auth/register", json={
+        "email": email,
+        "password": "SecurePassword123!",
+        "full_name": "Test Administrator",
+        "school_name": school,
+    })
+    assert response.status_code == 200
+    return response.json()
+
+
+def login(client, email):
+    response = client.post(
+        "/api/v1/auth/login",
+        data={"username": email, "password": "SecurePassword123!"},
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def auth_headers(token, tenant_id):
+    return {"Authorization": f"Bearer {token}", "X-Tenant-Id": tenant_id}
+
+
+def test_cross_tenant_student_is_denied(client, db):
+    school_a = register(client, "a@example.com", "School A")
+    school_b = register(client, "b@example.com", "School B")
+
+    student = Student(
+        tenant_id=school_b["tenant_id"],
+        admission_number="B-001",
+        full_name="Cross Tenant Student",
+    )
+    db.add(student)
+    db.commit()
+
+    response = client.get(
+        "/api/v1/students",
+        headers=auth_headers(school_a["access_token"], school_b["tenant_id"]),
+    )
+    assert response.status_code == 403
+
+
+def test_tenant_resources_and_conversation_membership_are_isolated(client, db):
+    school_a = register(client, "admin-a@example.com", "School A")
+    school_b = register(client, "admin-b@example.com", "School B")
+    headers_a = auth_headers(school_a["access_token"], school_a["tenant_id"])
+    headers_b = auth_headers(school_b["access_token"], school_b["tenant_id"])
+
+    class_a = client.post(
+        "/api/v1/classes",
+        headers=headers_a,
+        json={"name": "Class A", "section": "A"},
+    )
+    class_b = client.post(
+        "/api/v1/classes",
+        headers=headers_b,
+        json={"name": "Class B", "section": "B"},
+    )
+    assert class_a.status_code == 200
+    assert class_b.status_code == 200
+    assert {row["name"] for row in client.get("/api/v1/classes", headers=headers_a).json()} == {"Class A"}
+    assert {row["name"] for row in client.get("/api/v1/classes", headers=headers_b).json()} == {"Class B"}
+
+    student_a = client.post(
+        "/api/v1/students",
+        headers=headers_a,
+        json={"admission_number": "A-001", "full_name": "Student A"},
+    )
+    student_b = client.post(
+        "/api/v1/students",
+        headers=headers_b,
+        json={"admission_number": "B-001", "full_name": "Student B"},
+    )
+    assert student_a.status_code == 200
+    assert student_b.status_code == 200
+    assert {row["full_name"] for row in client.get("/api/v1/students", headers=headers_a).json()} == {"Student A"}
+    assert {row["full_name"] for row in client.get("/api/v1/students", headers=headers_b).json()} == {"Student B"}
+    assert client.get(
+        f"/api/v1/students/{student_a.json()['id']}/timeline",
+        headers=headers_b,
+    ).status_code == 404
+
+    conversation_a = client.post(
+        "/api/v1/chat/conversations",
+        headers=headers_a,
+        json={"title": "Conversation A"},
+    )
+    conversation_b = client.post(
+        "/api/v1/chat/conversations",
+        headers=headers_b,
+        json={"title": "Conversation B"},
+    )
+    assert conversation_a.status_code == 200
+    assert conversation_b.status_code == 200
+    conversation_a_id = conversation_a.json()["id"]
+    conversation_b_id = conversation_b.json()["id"]
+    assert {row["id"] for row in client.get(
+        "/api/v1/chat/conversations", headers=headers_a
+    ).json()} == {conversation_a_id}
+    assert {row["id"] for row in client.get(
+        "/api/v1/chat/conversations", headers=headers_b
+    ).json()} == {conversation_b_id}
+
+    assert client.post(
+        f"/api/v1/chat/conversations/{conversation_a_id}/messages",
+        headers=headers_a,
+        json={"content": "School A message"},
+    ).status_code == 200
+    for method, path, kwargs in (
+        ("get", f"/api/v1/chat/conversations/{conversation_a_id}/messages", {}),
+        (
+            "post",
+            f"/api/v1/chat/conversations/{conversation_a_id}/messages",
+            {"json": {"content": "Unauthorized message"}},
+        ),
+    ):
+        assert getattr(client, method)(path, headers=headers_b, **kwargs).status_code == 403
+        assert getattr(client, method)(path, headers=headers_a, **kwargs).status_code != 403
+
+    same_school_nonmember = User(
+        email="nonmember@example.com",
+        full_name="Conversation Non-member",
+        password_hash=hash_password("SecurePassword123!"),
+    )
+    db.add(same_school_nonmember)
+    db.flush()
+    db.add(Membership(tenant_id=school_a["tenant_id"], user_id=same_school_nonmember.id))
+    db.commit()
+    nonmember_headers = auth_headers(
+        create_access_token(same_school_nonmember.id),
+        school_a["tenant_id"],
+    )
+    assert client.get(
+        f"/api/v1/chat/conversations/{conversation_a_id}/messages",
+        headers=nonmember_headers,
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/chat/conversations/{conversation_a_id}/messages",
+        headers=nonmember_headers,
+        json={"content": "Non-member message"},
+    ).status_code == 403
+
+
+def test_only_conversation_creator_can_add_active_same_school_members(client, db):
+    school_a = register(client, "creator@example.com", "Creator School")
+    school_b = register(client, "other-school@example.com", "Other School")
+    conversation = client.post(
+        "/api/v1/chat/conversations",
+        headers=auth_headers(school_a["access_token"], school_a["tenant_id"]),
+        json={"title": "Private conversation"},
+    ).json()
+
+    member = User(
+        email="school-member@example.com",
+        full_name="School Member",
+        password_hash=hash_password("SecurePassword123!"),
+    )
+    db.add(member)
+    db.flush()
+    db.add(Membership(tenant_id=school_a["tenant_id"], user_id=member.id))
+    db.commit()
+    member_headers = auth_headers(
+        create_access_token(member.id),
+        school_a["tenant_id"],
+    )
+
+    add_path = f"/api/v1/chat/conversations/{conversation['id']}/members"
+    add_member = client.post(
+        add_path,
+        headers=auth_headers(school_a["access_token"], school_a["tenant_id"]),
+        json={"user_id": member.id},
+    )
+    assert add_member.status_code == 200
+    assert add_member.json()["user_id"] == member.id
+    assert client.post(
+        add_path,
+        headers=auth_headers(school_a["access_token"], school_a["tenant_id"]),
+        json={"user_id": member.id},
+    ).status_code == 409
+    assert client.get(
+        f"/api/v1/chat/conversations/{conversation['id']}/messages",
+        headers=member_headers,
+    ).status_code == 200
+
+    other_school_user_id = db.query(User).filter_by(email="other-school@example.com").one().id
+    assert client.post(
+        add_path,
+        headers=auth_headers(school_a["access_token"], school_a["tenant_id"]),
+        json={"user_id": other_school_user_id},
+    ).status_code == 404
+    assert client.post(
+        add_path,
+        headers=member_headers,
+        json={"user_id": other_school_user_id},
+    ).status_code == 403
+
+
+def test_suggestion_vote_is_unique(client, db):
+    account = register(client, "parent@example.com", "Vote School")
+    headers = auth_headers(account["access_token"], account["tenant_id"])
+    created = client.post(
+        "/api/v1/suggestions",
+        headers=headers,
+        json={
+            "category": "Facilities",
+            "title": "Library",
+            "description": "Improve the library",
+            "anonymous": False,
+        },
+    )
+    assert created.status_code == 200
+    from app.modules.upgrade_models import Suggestion
+
+    suggestion = db.query(Suggestion).filter(
+        Suggestion.id == created.json()["id"]
+    ).first()
+    suggestion.published = True
+    db.commit()
+
+    first = client.post(
+        f"/api/v1/suggestions/{suggestion.id}/vote",
+        headers=headers,
+    )
+    second = client.post(
+        f"/api/v1/suggestions/{suggestion.id}/vote",
+        headers=headers,
+    )
+    assert first.status_code == 200
+    assert second.status_code == 409
