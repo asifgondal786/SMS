@@ -12,9 +12,10 @@ TEST_DB.unlink(missing_ok=True)
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
 
 from app.database import Base, get_db
-from app.main import app
+from app.main import app, create_app
 from app.models.models import Tenant, User, Membership, Student
 from app.core.security import create_access_token, hash_password
+from app.core.rate_limit import AUTH_RATE_LIMITS
 
 engine = create_engine(
     "sqlite:///:memory:",
@@ -84,6 +85,62 @@ def test_cross_tenant_student_is_denied(client, db):
         headers=auth_headers(school_a["access_token"], school_b["tenant_id"]),
     )
     assert response.status_code == 403
+
+
+def test_production_app_disables_openapi_and_documentation(client):
+    production_client = TestClient(create_app("production"))
+    for path in ("/api/docs", "/api/redoc", "/api/openapi.json"):
+        assert production_client.get(path).status_code == 404
+
+
+def test_authentication_routes_are_rate_limited_per_client_ip(client):
+    register_limit, _ = AUTH_RATE_LIMITS["register"]
+    register_headers = {"X-Forwarded-For": "203.0.113.42"}
+    for index in range(register_limit):
+        response = client.post(
+            "/api/v1/auth/register",
+            headers=register_headers,
+            json={
+                "email": f"rate-limited-{index}@example.com",
+                "password": "SecurePassword123!",
+                "full_name": "Rate Limited User",
+                "school_name": f"Rate Limited School {index}",
+            },
+        )
+        assert response.status_code == 200
+    blocked_register = client.post(
+        "/api/v1/auth/register",
+        headers=register_headers,
+        json={
+            "email": "rate-limited-extra@example.com",
+            "password": "SecurePassword123!",
+            "full_name": "Rate Limited User",
+            "school_name": "Rate Limited Extra School",
+        },
+    )
+    assert blocked_register.status_code == 429
+    assert int(blocked_register.headers["Retry-After"]) > 0
+
+    login_limit, _ = AUTH_RATE_LIMITS["login"]
+    login_headers = {"X-Forwarded-For": "203.0.113.43"}
+    for _ in range(login_limit):
+        response = client.post(
+            "/api/v1/auth/login",
+            headers=login_headers,
+            data={"username": "missing@example.com", "password": "wrong"},
+        )
+        assert response.status_code == 401
+    blocked_login = client.post(
+        "/api/v1/auth/login",
+        headers=login_headers,
+        data={"username": "missing@example.com", "password": "wrong"},
+    )
+    assert blocked_login.status_code == 429
+    assert client.post(
+        "/api/v1/auth/login",
+        headers={"X-Forwarded-For": "203.0.113.44"},
+        data={"username": "missing@example.com", "password": "wrong"},
+    ).status_code == 401
 
 
 def test_tenant_resources_and_conversation_membership_are_isolated(client, db):
@@ -184,6 +241,105 @@ def test_tenant_resources_and_conversation_membership_are_isolated(client, db):
         f"/api/v1/chat/conversations/{conversation_a_id}/messages",
         headers=nonmember_headers,
         json={"content": "Non-member message"},
+    ).status_code == 403
+
+
+def test_school_admin_can_create_only_supported_roles_in_own_school(client, db):
+    school_a = register(client, "onboarding-admin@example.com", "Onboarding School")
+    school_b = register(client, "other-admin@example.com", "Other Onboarding School")
+    headers_a = auth_headers(school_a["access_token"], school_a["tenant_id"])
+    headers_b = auth_headers(school_b["access_token"], school_b["tenant_id"])
+
+    roles = ("teacher", "parent", "student", "accountant", "receptionist")
+    created_users = []
+    for role in roles:
+        response = client.post(
+            "/api/v1/users",
+            headers=headers_a,
+            json={
+                "email": f"new-{role}@example.com",
+                "password": "SecurePassword123!",
+                "full_name": f"New {role.title()}",
+                "role": role,
+            },
+        )
+        assert response.status_code == 200
+        assert "password" not in response.json()
+        assert response.json()["tenant_id"] == school_a["tenant_id"]
+        assert response.json()["role"] == role
+        created_users.append(db.query(User).filter_by(email=f"new-{role}@example.com").one())
+
+    from app.modules.upgrade_models import Role, UserRole
+
+    for user, role_name in zip(created_users, roles):
+        membership = db.query(Membership).filter_by(
+            tenant_id=school_a["tenant_id"],
+            user_id=user.id,
+        ).one()
+        assert membership.role == role_name
+        assigned_role = db.query(Role).filter_by(
+            tenant_id=school_a["tenant_id"],
+            name=role_name,
+        ).one()
+        assert db.query(UserRole).filter_by(
+            tenant_id=school_a["tenant_id"],
+            user_id=user.id,
+            role_id=assigned_role.id,
+        ).one()
+
+    assert client.post(
+        "/api/v1/users",
+        headers=headers_a,
+        json={
+            "email": "new-teacher@example.com",
+            "password": "SecurePassword123!",
+            "full_name": "Duplicate User",
+            "role": "teacher",
+        },
+    ).status_code == 409
+    assert client.post(
+        "/api/v1/users",
+        headers=headers_b,
+        json={
+            "email": "cross-tenant@example.com",
+            "password": "SecurePassword123!",
+            "full_name": "Cross Tenant User",
+            "role": "teacher",
+        },
+    ).status_code == 200
+    assert client.post(
+        "/api/v1/users",
+        headers=auth_headers(school_b["access_token"], school_a["tenant_id"]),
+        json={
+            "email": "tenant-switch-attempt@example.com",
+            "password": "SecurePassword123!",
+            "full_name": "Unauthorized User",
+            "role": "teacher",
+        },
+    ).status_code == 403
+
+    non_admin = User(
+        email="teacher-admin-denied@example.com",
+        full_name="Teacher User",
+        password_hash=hash_password("SecurePassword123!"),
+    )
+    db.add(non_admin)
+    db.flush()
+    db.add(Membership(
+        tenant_id=school_a["tenant_id"],
+        user_id=non_admin.id,
+        role="teacher",
+    ))
+    db.commit()
+    assert client.post(
+        "/api/v1/users",
+        headers=auth_headers(create_access_token(non_admin.id), school_a["tenant_id"]),
+        json={
+            "email": "teacher-created@example.com",
+            "password": "SecurePassword123!",
+            "full_name": "Should Not Be Created",
+            "role": "teacher",
+        },
     ).status_code == 403
 
 

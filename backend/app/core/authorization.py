@@ -73,6 +73,9 @@ def seed_school_roles(db: Session, tenant_id: str) -> None:
          "attendance.mark", "meetings.manage_slots"),
     )
     ensure_role(db, tenant_id, "parent", ())
+    ensure_role(db, tenant_id, "student", ())
+    ensure_role(db, tenant_id, "accountant", ())
+    ensure_role(db, tenant_id, "receptionist", ())
     return admin
 
 

@@ -13,7 +13,8 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - User registration and login with JWT
 - Tenant-scoped student records
 - Basic class records
-- Conversations and messages
+- Conversations, messages, and creator-managed membership
+- School-admin user onboarding for school roles
 - Role/tenant-aware API structure
 - Responsive dashboard/chat UI
 - English/Urdu language toggle foundation
@@ -81,6 +82,9 @@ See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Supabase pooler setup,
 migrations, Vercel deployment, smoke testing, and GitHub Actions CI details.
 The CI workflow runs backend tests and the frontend production build for
 changes targeting `main`.
+
+The production API disables interactive documentation and applies
+database-backed per-IP rate limits to registration and login.
 
 ## Security notes
 - Change `JWT_SECRET` before any shared deployment.

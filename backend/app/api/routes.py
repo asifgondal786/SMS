@@ -5,10 +5,11 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
-from app.schemas import RegisterRequest, TokenResponse, StudentCreate, StudentOut, ClassCreate, ConversationCreate, ConversationMemberCreate, MessageCreate
+from app.schemas import RegisterRequest, TokenResponse, StudentCreate, StudentOut, ClassCreate, ConversationCreate, ConversationMemberCreate, MessageCreate, SchoolUserCreate
 from app.core.security import hash_password, verify_password, create_access_token
+from app.core.rate_limit import auth_rate_limit
 from app.dependencies import current_context
-from app.core.authorization import seed_school_roles, require_permission, effective_permissions
+from app.core.authorization import seed_school_roles, ensure_role, require_permission, effective_permissions
 from app.modules.upgrade_models import (
     UserRole,
     ParentStudentLink,
@@ -31,7 +32,11 @@ def slugify(value: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "school"
     return base[:80]
 
-@router.post("/auth/register", response_model=TokenResponse)
+@router.post(
+    "/auth/register",
+    response_model=TokenResponse,
+    dependencies=[Depends(auth_rate_limit("register"))],
+)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     if db.query(User).filter(User.email == payload.email.lower()).first():
         raise HTTPException(409, "Email already registered")
@@ -49,7 +54,10 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.commit()
     return TokenResponse(access_token=create_access_token(user.id), tenant_id=tenant.id)
 
-@router.post("/auth/login")
+@router.post(
+    "/auth/login",
+    dependencies=[Depends(auth_rate_limit("login"))],
+)
 def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == form.username.lower()).first()
     if not user or not verify_password(form.password, user.password_hash):
@@ -63,6 +71,49 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
 def me(ctx=Depends(current_context)):
     u, m = ctx["user"], ctx["membership"]
     return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id}
+
+@router.post("/users")
+def create_school_user(
+    payload: SchoolUserCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can create users")
+    email = payload.email.lower()
+    if db.query(User).filter(User.email == email).first():
+        raise HTTPException(409, "Email already registered")
+    role = ensure_role(db, ctx["tenant_id"], payload.role, ())
+    user = User(
+        email=email,
+        full_name=payload.full_name,
+        password_hash=hash_password(payload.password),
+    )
+    db.add(user)
+    db.flush()
+    membership = Membership(
+        tenant_id=ctx["tenant_id"],
+        user_id=user.id,
+        role=payload.role,
+    )
+    user_role = UserRole(
+        tenant_id=ctx["tenant_id"],
+        user_id=user.id,
+        role_id=role.id,
+    )
+    db.add_all([membership, user_role])
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Email already registered")
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": membership.role,
+        "tenant_id": membership.tenant_id,
+    }
 
 @router.get("/students", response_model=list[StudentOut])
 def list_students(ctx=Depends(current_context), db: Session = Depends(get_db)):

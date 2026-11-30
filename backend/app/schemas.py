@@ -1,5 +1,5 @@
 from pydantic import BaseModel, EmailStr, Field
-from typing import Optional
+from typing import Literal, Optional
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -35,6 +35,12 @@ class ConversationCreate(BaseModel):
 
 class ConversationMemberCreate(BaseModel):
     user_id: str = Field(min_length=1, max_length=36)
+
+class SchoolUserCreate(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=10, max_length=128)
+    full_name: str = Field(min_length=2, max_length=180)
+    role: Literal["teacher", "parent", "student", "accountant", "receptionist"]
 
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)

@@ -26,6 +26,15 @@ Do not commit `.env` or paste secret values into source files. Keep
 `DATABASE_URL` and `JWT_SECRET` sensitive in Vercel, and never expose a Supabase
 secret/service-role key to Vite.
 
+## Public API hardening
+
+The production FastAPI app disables `/api/docs`, `/api/redoc`, and
+`/api/openapi.json`. The registration endpoint is limited to five requests per
+client IP per hour, and login is limited to ten requests per client IP per
+15-minute window. Counters are stored in the shared PostgreSQL database so
+limits apply across serverless instances. Apply Alembic migrations before
+deploying code that uses this limiter.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
@@ -98,6 +107,12 @@ vercel curl https://<production-domain>/api/v1/auth/register -- `
 
 Use test identities and non-production data for smoke tests. Do not print or
 commit access tokens, passwords, database URLs, or other environment values.
+
+The school administrator endpoint `POST /api/v1/users` creates a teacher,
+parent, student, accountant, or receptionist in the administrator's active
+school. It accepts `email`, `password`, `full_name`, and `role`; it never accepts
+a tenant ID from the request body. Only a school administrator can create these
+accounts.
 
 ## Build and deploy
 
