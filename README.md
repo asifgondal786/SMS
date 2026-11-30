@@ -15,12 +15,13 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Basic class records
 - Conversations, messages, and creator-managed membership
 - School-admin user onboarding for school roles
+- Class-based attendance with teacher/admin marking and parent/student read-only views
 - Role/tenant-aware API structure
 - Responsive dashboard/chat UI
 - English/Urdu language toggle foundation
 - Database initialization and Docker deployment
 
-Not yet implemented: production-grade billing, payment gateway, full attendance/exam/fee workflows, file scanning, push/SMS/WhatsApp delivery, advanced AI action execution, and complete audit/compliance workflows. These should be added incrementally with tests before production use.
+Not yet implemented: production-grade billing, payment gateway, exam/fee workflows, file scanning, push/SMS/WhatsApp delivery, advanced AI action execution, and complete audit/compliance workflows. These should be added incrementally with tests before production use.
 
 ## Quick start (Docker)
 1. Install Docker Desktop.
@@ -85,6 +86,12 @@ changes targeting `main`.
 
 The production API disables interactive documentation and applies
 database-backed per-IP rate limits to registration and login.
+
+Attendance is managed from the dashboard's Attendance page. Assign students to
+a class using `class_id` when creating a student, and create/approve
+parent-student links before a parent account can see that student's attendance.
+Teachers and administrators can mark and review class attendance; parents and
+students can only read linked-child or self attendance.
 
 ## Security notes
 - Change `JWT_SECRET` before any shared deployment.

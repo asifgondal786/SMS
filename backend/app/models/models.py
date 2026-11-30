@@ -35,9 +35,14 @@ class Membership(Base):
 
 class Student(Base):
     __tablename__ = "students"
-    __table_args__ = (UniqueConstraint("tenant_id", "admission_number", name="uq_student_admission"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "admission_number", name="uq_student_admission"),
+        UniqueConstraint("tenant_id", "user_id", name="uq_student_tenant_user"),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    class_id: Mapped[str | None] = mapped_column(ForeignKey("classes.id"), nullable=True, index=True)
+    user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     admission_number: Mapped[str] = mapped_column(String(80), nullable=False)
     full_name: Mapped[str] = mapped_column(String(180), nullable=False)
     class_name: Mapped[str] = mapped_column(String(100), default="")

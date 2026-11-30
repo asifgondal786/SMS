@@ -1,5 +1,8 @@
+from datetime import date
+from enum import Enum
+
 from pydantic import BaseModel, EmailStr, Field
-from typing import Literal, Optional
+from typing import Literal
 
 class RegisterRequest(BaseModel):
     email: EmailStr
@@ -16,12 +19,15 @@ class StudentCreate(BaseModel):
     admission_number: str = Field(min_length=1, max_length=80)
     full_name: str = Field(min_length=2, max_length=180)
     class_name: str = ""
+    class_id: str | None = None
+    user_id: str | None = None
 
 class StudentOut(BaseModel):
     id: str
     admission_number: str
     full_name: str
     class_name: str
+    class_id: str | None = None
     status: str
     model_config = {"from_attributes": True}
 
@@ -45,3 +51,26 @@ class SchoolUserCreate(BaseModel):
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
     message_type: str = "text"
+
+
+class AttendanceStatus(str, Enum):
+    present = "present"
+    absent = "absent"
+    late = "late"
+    excused = "excused"
+
+
+class AttendanceEntry(BaseModel):
+    student_id: str = Field(min_length=1, max_length=36)
+    status: AttendanceStatus
+    note: str = Field(default="", max_length=500)
+
+
+class AttendanceMarkRequest(BaseModel):
+    attendance_date: date
+    records: list[AttendanceEntry] = Field(min_length=1, max_length=500)
+
+
+class AttendanceSingleMarkRequest(AttendanceEntry):
+    attendance_date: date
+    class_id: str | None = None

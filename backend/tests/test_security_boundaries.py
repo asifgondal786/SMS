@@ -429,3 +429,248 @@ def test_suggestion_vote_is_unique(client, db):
     )
     assert first.status_code == 200
     assert second.status_code == 409
+
+
+def create_school_user(client, headers, email, full_name, role):
+    response = client.post(
+        "/api/v1/users",
+        headers=headers,
+        json={
+            "email": email,
+            "password": "SecurePassword123!",
+            "full_name": full_name,
+            "role": role,
+        },
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def create_class(client, headers, name="Class 1", section="A"):
+    response = client.post(
+        "/api/v1/classes",
+        headers=headers,
+        json={"name": name, "section": section},
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def create_attendance_student(client, headers, admission_number, full_name, class_id, user_id=None):
+    response = client.post(
+        "/api/v1/students",
+        headers=headers,
+        json={
+            "admission_number": admission_number,
+            "full_name": full_name,
+            "class_id": class_id,
+            "user_id": user_id,
+        },
+    )
+    assert response.status_code == 200
+    return response.json()
+
+
+def test_bulk_attendance_is_tenant_scoped_and_upserts_daily_records(client, db):
+    school_a = register(client, "attendance-admin-a@example.com", "Attendance A")
+    school_b = register(client, "attendance-admin-b@example.com", "Attendance B")
+    headers_a = auth_headers(school_a["access_token"], school_a["tenant_id"])
+    headers_b = auth_headers(school_b["access_token"], school_b["tenant_id"])
+
+    class_a = create_class(client, headers_a)
+    class_b = create_class(client, headers_b, name="Class 2")
+    student_a = create_attendance_student(
+        client, headers_a, "A-ATT-1", "Attendance Student A", class_a["id"]
+    )
+    student_b = create_attendance_student(
+        client, headers_b, "B-ATT-1", "Attendance Student B", class_b["id"]
+    )
+    teacher = create_school_user(
+        client, headers_a, "attendance-teacher@example.com", "Attendance Teacher", "teacher"
+    )
+    teacher_headers = auth_headers(
+        create_access_token(teacher["id"]),
+        school_a["tenant_id"],
+    )
+
+    payload = {
+        "attendance_date": "2026-11-30",
+        "records": [
+            {"student_id": student_a["id"], "status": "present"},
+        ],
+    }
+    marked = client.post(
+        f"/api/v1/attendance/classes/{class_a['id']}",
+        headers=teacher_headers,
+        json=payload,
+    )
+    assert marked.status_code == 200
+    assert marked.json()["records"][0]["status"] == "present"
+
+    edited = client.post(
+        f"/api/v1/attendance/classes/{class_a['id']}",
+        headers=teacher_headers,
+        json={
+            **payload,
+            "records": [{"student_id": student_a["id"], "status": "late", "note": "Bus delay"}],
+        },
+    )
+    assert edited.status_code == 200
+    assert edited.json()["records"][0]["status"] == "late"
+
+    class_view = client.get(
+        f"/api/v1/attendance/classes/{class_a['id']}",
+        headers=headers_a,
+        params={"attendance_date": "2026-11-30"},
+    )
+    assert class_view.status_code == 200
+    assert class_view.json()["students"] == [{
+        "student_id": student_a["id"],
+        "full_name": "Attendance Student A",
+        "admission_number": "A-ATT-1",
+        "status": "late",
+        "note": "Bus delay",
+        "record_id": edited.json()["records"][0]["id"],
+    }]
+    history = client.get(
+        f"/api/v1/attendance/students/{student_a['id']}",
+        headers=headers_a,
+    )
+    assert history.status_code == 200
+    assert len(history.json()) == 1
+    summary = client.get(
+        f"/api/v1/attendance/students/{student_a['id']}/summary",
+        headers=headers_a,
+        params={"month": "2026-11"},
+    )
+    assert summary.status_code == 200
+    assert summary.json()["late"] == 1
+    assert summary.json()["attendance_rate"] == 100.0
+    legacy_mark = client.post(
+        "/api/v1/attendance",
+        headers=teacher_headers,
+        json={
+            "student_id": student_a["id"],
+            "class_id": class_a["id"],
+            "attendance_date": "2026-12-01",
+            "status": "present",
+        },
+    )
+    assert legacy_mark.status_code == 200
+    assert client.post(
+        "/api/v1/attendance",
+        headers=teacher_headers,
+        json={
+            "student_id": student_a["id"],
+            "class_id": class_b["id"],
+            "attendance_date": "2026-12-02",
+            "status": "present",
+        },
+    ).status_code == 404
+
+    for method, url, kwargs in (
+        ("get", f"/api/v1/attendance/classes/{class_b['id']}", {"params": {"attendance_date": "2026-11-30"}}),
+        ("post", f"/api/v1/attendance/classes/{class_b['id']}", {"json": payload}),
+        ("get", f"/api/v1/attendance/students/{student_b['id']}", {}),
+    ):
+        assert getattr(client, method)(url, headers=headers_a, **kwargs).status_code == 404
+
+    assert client.post(
+        f"/api/v1/attendance/classes/{class_a['id']}",
+        headers=teacher_headers,
+        json={
+            "attendance_date": "2026-11-30",
+            "records": [
+                {"student_id": student_a["id"], "status": "present"},
+                {"student_id": student_a["id"], "status": "absent"},
+            ],
+        },
+    ).status_code == 422
+
+
+def test_parent_and_student_can_read_only_their_own_attendance(client, db):
+    school = register(client, "attendance-family-admin@example.com", "Attendance Family")
+    admin_headers = auth_headers(school["access_token"], school["tenant_id"])
+    school_class = create_class(client, admin_headers)
+    parent = create_school_user(
+        client, admin_headers, "attendance-parent@example.com", "Attendance Parent", "parent"
+    )
+    student_user = create_school_user(
+        client, admin_headers, "attendance-student@example.com", "Attendance Login", "student"
+    )
+    linked_student = create_attendance_student(
+        client, admin_headers, "F-ATT-1", "Linked Student", school_class["id"], student_user["id"]
+    )
+    other_student = create_attendance_student(
+        client, admin_headers, "F-ATT-2", "Other Student", school_class["id"]
+    )
+
+    link = client.post(
+        "/api/v1/parent-links",
+        headers=admin_headers,
+        json={
+            "parent_user_id": parent["id"],
+            "student_id": linked_student["id"],
+            "relationship_label": "guardian",
+        },
+    )
+    assert link.status_code == 200
+    assert client.post(
+        f"/api/v1/parent-links/{link.json()['id']}/approve",
+        headers=admin_headers,
+    ).status_code == 200
+
+    marked = client.post(
+        f"/api/v1/attendance/classes/{school_class['id']}",
+        headers=admin_headers,
+        json={
+            "attendance_date": "2026-11-30",
+            "records": [
+                {"student_id": linked_student["id"], "status": "present"},
+                {"student_id": other_student["id"], "status": "absent"},
+            ],
+        },
+    )
+    assert marked.status_code == 200
+
+    parent_headers = auth_headers(create_access_token(parent["id"]), school["tenant_id"])
+    parent_view = client.get(
+        "/api/v1/attendance/my",
+        headers=parent_headers,
+        params={"month": "2026-11"},
+    )
+    assert parent_view.status_code == 200
+    assert [row["student_id"] for row in parent_view.json()["students"]] == [linked_student["id"]]
+    assert client.get(
+        f"/api/v1/attendance/students/{other_student['id']}",
+        headers=parent_headers,
+    ).status_code == 403
+    assert client.post(
+        f"/api/v1/attendance/classes/{school_class['id']}",
+        headers=parent_headers,
+        json={
+            "attendance_date": "2026-12-01",
+            "records": [{"student_id": linked_student["id"], "status": "absent"}],
+        },
+    ).status_code == 403
+
+    student_headers = auth_headers(
+        create_access_token(student_user["id"]),
+        school["tenant_id"],
+    )
+    own_summary = client.get(
+        f"/api/v1/attendance/students/{linked_student['id']}/summary",
+        headers=student_headers,
+        params={"month": "2026-11"},
+    )
+    assert own_summary.status_code == 200
+    assert own_summary.json()["present"] == 1
+    assert [row["student_id"] for row in client.get(
+        "/api/v1/attendance/my",
+        headers=student_headers,
+        params={"month": "2026-11"},
+    ).json()["students"]] == [linked_student["id"]]
+    assert client.get(
+        f"/api/v1/attendance/students/{other_student['id']}",
+        headers=student_headers,
+    ).status_code == 403

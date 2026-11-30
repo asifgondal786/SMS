@@ -114,6 +114,31 @@ school. It accepts `email`, `password`, `full_name`, and `role`; it never accept
 a tenant ID from the request body. Only a school administrator can create these
 accounts.
 
+## Attendance
+
+Apply Alembic migrations through `head` before deploying attendance changes.
+Revision `003` adds nullable class and student-account links to existing
+students, links legacy students to a uniquely named matching class where
+possible, and creates the attendance table only if it is absent; ambiguous
+class names remain unassigned and existing attendance rows are preserved.
+Student class/account links are optional to keep existing student records valid.
+
+- `POST /api/v1/attendance/classes/{class_id}` marks or updates a class roster
+  for one date. The payload is `{"attendance_date":"YYYY-MM-DD","records":[{"student_id":"...","status":"present","note":""}]}`.
+- `GET /api/v1/attendance/classes/{class_id}?attendance_date=YYYY-MM-DD` returns
+  the class roster and statuses for administrators and teachers.
+- `GET /api/v1/attendance/students/{student_id}` returns a student's attendance
+  history, and `GET /api/v1/attendance/students/{student_id}/summary?month=YYYY-MM`
+  returns a monthly summary.
+- Parents and students can use `GET /api/v1/attendance/my?month=YYYY-MM` for
+  their verified linked children or their own linked student record.
+
+The `Attendance` dashboard supports English and Urdu. Staff attendance APIs
+require an active teacher/admin role and the tenant's `attendance.mark`
+permission. Parent access requires an approved parent-student link; student
+access requires the attendance record's student account link. Every query is
+scoped to the active tenant.
+
 ## Build and deploy
 
 Because Vercel bundles Python functions from `pyproject.toml` when it is

@@ -5,7 +5,19 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
-from app.schemas import RegisterRequest, TokenResponse, StudentCreate, StudentOut, ClassCreate, ConversationCreate, ConversationMemberCreate, MessageCreate, SchoolUserCreate
+from app.schemas import (
+    AttendanceMarkRequest,
+    AttendanceSingleMarkRequest,
+    ClassCreate,
+    ConversationCreate,
+    ConversationMemberCreate,
+    MessageCreate,
+    RegisterRequest,
+    SchoolUserCreate,
+    StudentCreate,
+    StudentOut,
+    TokenResponse,
+)
 from app.core.security import hash_password, verify_password, create_access_token
 from app.core.rate_limit import auth_rate_limit
 from app.dependencies import current_context
@@ -23,7 +35,7 @@ from app.modules.upgrade_models import (
     MeetingBooking,
     StudentTimelineEvent,
 )
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import secrets
 
 router = APIRouter(prefix="/api/v1")
@@ -123,6 +135,25 @@ def list_students(ctx=Depends(current_context), db: Session = Depends(get_db)):
 def create_student(payload: StudentCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
     if ctx["membership"].role not in ("school_admin", "principal", "teacher"):
         raise HTTPException(403, "Insufficient permissions")
+    if payload.class_id and not db.query(SchoolClass).filter_by(
+        id=payload.class_id,
+        tenant_id=ctx["tenant_id"],
+    ).first():
+        raise HTTPException(404, "Class not found")
+    if payload.user_id:
+        student_membership = db.query(Membership).filter_by(
+            tenant_id=ctx["tenant_id"],
+            user_id=payload.user_id,
+            role="student",
+            status="active",
+        ).first()
+        if not student_membership:
+            raise HTTPException(404, "Student account not found in this school")
+        if db.query(Student).filter_by(
+            tenant_id=ctx["tenant_id"],
+            user_id=payload.user_id,
+        ).first():
+            raise HTTPException(409, "Student account is already linked")
     student = Student(tenant_id=ctx["tenant_id"], **payload.model_dump())
     db.add(student)
     try:
@@ -130,7 +161,7 @@ def create_student(payload: StudentCreate, ctx=Depends(current_context), db: Ses
         db.refresh(student)
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "Admission number already exists in this school")
+        raise HTTPException(409, "Admission number or student account already exists in this school")
     return student
 
 @router.get("/classes")
@@ -260,7 +291,16 @@ def create_parent_link(payload: dict, ctx=Depends(current_context), db: Session 
         Student.id == payload.get("student_id"),
         Student.tenant_id == ctx["tenant_id"],
     ).first()
-    parent = db.query(User).filter(User.id == payload.get("parent_user_id")).first()
+    parent_membership = db.query(Membership).filter_by(
+        tenant_id=ctx["tenant_id"],
+        user_id=payload.get("parent_user_id"),
+        role="parent",
+        status="active",
+    ).first()
+    parent = db.query(User).filter_by(
+        id=payload.get("parent_user_id"),
+        is_active=True,
+    ).first() if parent_membership else None
     if not student or not parent:
         raise HTTPException(404, "Parent or student not found")
     link = ParentStudentLink(
@@ -458,25 +498,106 @@ def vote_suggestion(suggestion_id: str, ctx=Depends(current_context), db: Sessio
     return {"suggestion_id": suggestion.id, "voted": True}
 
 
-@router.post("/attendance")
-def mark_attendance(payload: dict, ctx=Depends(current_context), db: Session = Depends(get_db)):
+def _require_attendance_staff(db: Session, ctx: dict) -> None:
+    if ctx["membership"].role not in ("school_admin", "principal", "teacher"):
+        raise HTTPException(403, "Only school administrators and teachers can access class attendance")
     require_permission(db, ctx, "attendance.mark")
+
+
+def _attendance_student(student_id: str, ctx: dict, db: Session) -> Student:
     student = db.query(Student).filter(
-        Student.id == payload["student_id"],
+        Student.id == student_id,
         Student.tenant_id == ctx["tenant_id"],
     ).first()
     if not student:
         raise HTTPException(404, "Student not found")
-    if payload["status"] not in ("present", "absent", "late", "excused"):
-        raise HTTPException(400, "Invalid attendance status")
+    return student
+
+
+def _require_student_attendance_access(student: Student, ctx: dict, db: Session) -> None:
+    role = ctx["membership"].role
+    if role in ("school_admin", "principal", "teacher"):
+        return
+    if role == "student" and student.user_id == ctx["user"].id:
+        return
+    if role == "parent" and db.query(ParentStudentLink).filter_by(
+        tenant_id=ctx["tenant_id"],
+        parent_user_id=ctx["user"].id,
+        student_id=student.id,
+        verification_status="verified",
+    ).first():
+        return
+    raise HTTPException(403, "Attendance is not accessible for this student")
+
+
+def _month_bounds(month: str | None) -> tuple[str, str, str]:
+    selected_month = month or date.today().strftime("%Y-%m")
+    try:
+        start = datetime.strptime(selected_month, "%Y-%m").date()
+    except ValueError:
+        raise HTTPException(422, "Month must use YYYY-MM format")
+    if start.strftime("%Y-%m") != selected_month:
+        raise HTTPException(422, "Month must use YYYY-MM format")
+    if start.month == 12:
+        next_month = date(start.year + 1, 1, 1)
+    else:
+        next_month = date(start.year, start.month + 1, 1)
+    return start.isoformat(), next_month.isoformat(), selected_month
+
+
+def _attendance_summary(rows: list[AttendanceRecord], month: str) -> dict:
+    counts = {status: 0 for status in ("present", "absent", "late", "excused")}
+    for row in rows:
+        if row.status in counts:
+            counts[row.status] += 1
+    total = sum(counts.values())
+    attended = counts["present"] + counts["late"]
+    return {
+        "month": month,
+        "total_days": total,
+        **counts,
+        "attendance_rate": round(attended * 100 / total, 1) if total else 0.0,
+    }
+
+
+def _attendance_record_data(row: AttendanceRecord) -> dict:
+    return {
+        "id": row.id,
+        "student_id": row.student_id,
+        "class_id": row.class_id,
+        "attendance_date": row.attendance_date,
+        "status": row.status,
+        "note": row.note,
+        "marked_by": row.marked_by,
+    }
+
+
+@router.post("/attendance")
+def mark_attendance(
+    payload: AttendanceSingleMarkRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_attendance_staff(db, ctx)
+    student = _attendance_student(payload.student_id, ctx, db)
+    class_id = payload.class_id or student.class_id
+    if payload.class_id:
+        school_class = db.query(SchoolClass).filter_by(
+            id=payload.class_id,
+            tenant_id=ctx["tenant_id"],
+        ).first()
+        if not school_class:
+            raise HTTPException(404, "Class not found")
+        if student.class_id != payload.class_id:
+            raise HTTPException(400, "Student is not assigned to this class")
     row = AttendanceRecord(
         tenant_id=ctx["tenant_id"],
         student_id=student.id,
-        class_id=payload.get("class_id"),
-        attendance_date=payload["attendance_date"],
-        status=payload["status"],
+        class_id=class_id,
+        attendance_date=payload.attendance_date.isoformat(),
+        status=payload.status.value,
         marked_by=ctx["user"].id,
-        note=payload.get("note", ""),
+        note=payload.note,
     )
     db.add(row)
     try:
@@ -486,6 +607,205 @@ def mark_attendance(payload: dict, ctx=Depends(current_context), db: Session = D
         raise HTTPException(409, "Attendance already marked for this student and date")
     db.refresh(row)
     return {"id": row.id, "status": row.status, "attendance_date": row.attendance_date}
+
+
+@router.post("/attendance/classes/{class_id}")
+def mark_class_attendance(
+    class_id: str,
+    payload: AttendanceMarkRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_attendance_staff(db, ctx)
+    school_class = db.query(SchoolClass).filter_by(
+        id=class_id,
+        tenant_id=ctx["tenant_id"],
+    ).first()
+    if not school_class:
+        raise HTTPException(404, "Class not found")
+
+    student_ids = [entry.student_id for entry in payload.records]
+    if len(set(student_ids)) != len(student_ids):
+        raise HTTPException(422, "Each student may appear only once per attendance request")
+    students = db.query(Student).filter(
+        Student.tenant_id == ctx["tenant_id"],
+        Student.class_id == class_id,
+        Student.id.in_(student_ids),
+    ).all()
+    students_by_id = {student.id: student for student in students}
+    if len(students_by_id) != len(student_ids):
+        raise HTTPException(404, "One or more students are not assigned to this class")
+
+    attendance_date = payload.attendance_date.isoformat()
+    existing_rows = db.query(AttendanceRecord).filter(
+        AttendanceRecord.tenant_id == ctx["tenant_id"],
+        AttendanceRecord.student_id.in_(student_ids),
+        AttendanceRecord.attendance_date == attendance_date,
+    ).all()
+    rows_by_student = {row.student_id: row for row in existing_rows}
+    rows = []
+    for entry in payload.records:
+        row = rows_by_student.get(entry.student_id)
+        if row is None:
+            row = AttendanceRecord(
+                tenant_id=ctx["tenant_id"],
+                student_id=entry.student_id,
+                class_id=class_id,
+                attendance_date=attendance_date,
+            )
+            db.add(row)
+        row.class_id = class_id
+        row.status = entry.status.value
+        row.marked_by = ctx["user"].id
+        row.note = entry.note
+        rows.append(row)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Attendance changed concurrently; reload and try again")
+    for row in rows:
+        db.refresh(row)
+    return {"attendance_date": attendance_date, "records": [_attendance_record_data(row) for row in rows]}
+
+
+@router.get("/attendance/classes/{class_id}")
+def class_attendance(
+    class_id: str,
+    attendance_date: date,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_attendance_staff(db, ctx)
+    school_class = db.query(SchoolClass).filter_by(
+        id=class_id,
+        tenant_id=ctx["tenant_id"],
+    ).first()
+    if not school_class:
+        raise HTTPException(404, "Class not found")
+    date_value = attendance_date.isoformat()
+    students_by_id = {
+        student.id: student
+        for student in db.query(Student).filter(
+            Student.tenant_id == ctx["tenant_id"],
+            Student.class_id == class_id,
+            Student.status == "active",
+        ).all()
+    }
+    records = db.query(AttendanceRecord, Student).join(
+        Student,
+        (Student.id == AttendanceRecord.student_id)
+        & (Student.tenant_id == AttendanceRecord.tenant_id),
+    ).filter(
+        AttendanceRecord.tenant_id == ctx["tenant_id"],
+        AttendanceRecord.class_id == class_id,
+        AttendanceRecord.attendance_date == date_value,
+    ).all()
+    records_by_student = {}
+    for record, student in records:
+        students_by_id[student.id] = student
+        records_by_student[student.id] = record
+
+    roster = []
+    for student in sorted(
+        students_by_id.values(),
+        key=lambda item: (item.full_name.casefold(), item.admission_number),
+    ):
+        record = records_by_student.get(student.id)
+        roster.append({
+            "student_id": student.id,
+            "full_name": student.full_name,
+            "admission_number": student.admission_number,
+            "status": record.status if record else None,
+            "note": record.note if record else "",
+            "record_id": record.id if record else None,
+        })
+    return {
+        "class_id": class_id,
+        "attendance_date": date_value,
+        "students": roster,
+    }
+
+
+@router.get("/attendance/students/{student_id}")
+def student_attendance_history(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    rows = db.query(AttendanceRecord).filter_by(
+        tenant_id=ctx["tenant_id"],
+        student_id=student.id,
+    ).order_by(AttendanceRecord.attendance_date.desc()).all()
+    return [_attendance_record_data(row) for row in rows]
+
+
+@router.get("/attendance/students/{student_id}/summary")
+def student_attendance_summary(
+    student_id: str,
+    month: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    start_date, end_date, selected_month = _month_bounds(month)
+    rows = db.query(AttendanceRecord).filter(
+        AttendanceRecord.tenant_id == ctx["tenant_id"],
+        AttendanceRecord.student_id == student.id,
+        AttendanceRecord.attendance_date >= start_date,
+        AttendanceRecord.attendance_date < end_date,
+    ).all()
+    return {
+        "student_id": student.id,
+        "full_name": student.full_name,
+        **_attendance_summary(rows, selected_month),
+    }
+
+
+@router.get("/attendance/my")
+def my_attendance(
+    month: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    start_date, end_date, selected_month = _month_bounds(month)
+    role = ctx["membership"].role
+    if role == "student":
+        students = db.query(Student).filter_by(
+            tenant_id=ctx["tenant_id"],
+            user_id=ctx["user"].id,
+        ).all()
+    elif role == "parent":
+        students = db.query(Student).join(
+            ParentStudentLink,
+            (ParentStudentLink.student_id == Student.id)
+            & (ParentStudentLink.tenant_id == Student.tenant_id),
+        ).filter(
+            Student.tenant_id == ctx["tenant_id"],
+            ParentStudentLink.parent_user_id == ctx["user"].id,
+            ParentStudentLink.verification_status == "verified",
+        ).all()
+    else:
+        raise HTTPException(403, "Only parents and students can view personal attendance")
+
+    result = []
+    for student in students:
+        rows = db.query(AttendanceRecord).filter(
+            AttendanceRecord.tenant_id == ctx["tenant_id"],
+            AttendanceRecord.student_id == student.id,
+            AttendanceRecord.attendance_date >= start_date,
+            AttendanceRecord.attendance_date < end_date,
+        ).order_by(AttendanceRecord.attendance_date.desc()).all()
+        result.append({
+            "student_id": student.id,
+            "full_name": student.full_name,
+            "records": [_attendance_record_data(row) for row in rows],
+            "summary": _attendance_summary(rows, selected_month),
+        })
+    return {"month": selected_month, "students": result}
 
 
 @router.post("/meeting-slots")
