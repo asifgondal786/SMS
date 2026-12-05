@@ -1,14 +1,24 @@
 from datetime import date
 from enum import Enum
+import re
 
-from pydantic import BaseModel, EmailStr, Field
+from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Literal
+
+
+def _validate_password_strength(value: str) -> str:
+    if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
+        raise ValueError("Password must contain at least one letter and one digit")
+    return value
+
 
 class RegisterRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=10, max_length=128)
     full_name: str = Field(min_length=2, max_length=180)
     school_name: str = Field(min_length=2, max_length=180)
+
+    _password_strength = field_validator("password")(_validate_password_strength)
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -47,6 +57,8 @@ class SchoolUserCreate(BaseModel):
     password: str = Field(min_length=10, max_length=128)
     full_name: str = Field(min_length=2, max_length=180)
     role: Literal["teacher", "parent", "student", "accountant", "receptionist"]
+
+    _password_strength = field_validator("password")(_validate_password_strength)
 
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)

@@ -16,6 +16,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Cross-tenant, duplicate-vote and membership boundary test foundation.
 - Frontend bearer token moved from `localStorage` to session storage pending secure-cookie migration.
 - Stage F: attendance correction request/review workflow, idempotent in-app notifications, parent-teacher meeting slot/booking lifecycle, student timeline create/upsert, and matching Meetings/Timeline/notification UI.
+- Stage H (security/accessibility foundation): API security headers and HSTS, request-id propagation, CORS method/header allow-lists, `/health/ready` database readiness check, JWT issuer/audience/type/jti claims with legacy-token compatibility, login timing equalisation, password strength validation, static security headers and CSP for the Vercel frontend, skip link/focus-visible styles, dialog semantics and keyboard/Escape handling, labelled icon controls, live-region alerts, and backend end-to-end smoke coverage.
 
 ## Still requires implementation/integration
 - Production application of Alembic migrations through `005` against the Supabase direct/pooler connection.
@@ -25,7 +26,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - WebSocket messaging, notification worker and provider integrations (email/SMS/WhatsApp/push).
 - File upload scanning/private storage.
 - AI provider integration and human review workflow.
-- Automated backend/frontend/security tests for the remaining modules and production deployment hardening.
+- Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 
 ## Important
 Do not deploy this upgrade pack as a production school system until the agent has completed the checklist in `CODING_AGENT_MASTER_PROMPT.md`, generated migrations, run tests and completed a security review.
@@ -36,6 +37,20 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 - Backend pytest: 13 tests passed, including Stage F attendance corrections, linked-parent access, tenant isolation, notification idempotency, meeting lifecycle and timeline visibility.
 - Frontend production build: passed with Vite.
 - Alembic head: `005` (`attendance_corrections`, `notifications`, correction originals and active-booking guard).
+
+## Validation record — 2026-12-05 (Stage H)
+
+- Backend pytest: **26 tests passed** (13 existing + 13 Stage H tests).
+- Stage H tests cover security headers, request-id validation, CORS allow-list,
+  database readiness, development docs CSP compatibility, production HSTS/docs
+  disabling, JWT claim validation and legacy-token compatibility, password
+  strength, registration rate limiting, and an end-to-end
+  register → class → student → attendance → notification flow.
+- Frontend production build: passed with Vite.
+- `vercel.json` validated as JSON; frontend CSP allows the existing Google Fonts
+  import and same-origin API calls.
+- Production deployment and header smoke testing still need to be run after the
+  commit is pushed.
 
 ## Validation record — 2026-11-21
 

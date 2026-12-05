@@ -44,3 +44,9 @@
 .timeline-item small{display:block;font-size:10px;color:#8793a6;margin-top:3px}
 .timeline-item p{margin:7px 0 0;font-size:12px;color:#5f6d84;line-height:1.5}
 @media(max-width:650px){.notification-panel{right:-8px;width:290px}.correction-row,.booking-row,.meeting-card{align-items:flex-start;flex-direction:column}.correction-fields,.meeting-form,.timeline-form,.timeline-controls,.meeting-booking-form{align-items:stretch;flex-direction:column}.correction-fields input,.correction-fields select,.meeting-form input,.meeting-form select,.timeline-form input,.timeline-form select,.meeting-booking-form input,.meeting-booking-form select,.timeline-controls select{width:100%;min-width:0}}
+
+/* Stage H: accessibility, keyboard focus and reduced motion */
+.skip-link{position:absolute;left:-9999px;top:0;z-index:100;background:#4169e1;color:#fff;padding:10px 14px;border-radius:0 0 8px 0;font-size:13px;font-weight:600;text-decoration:none}
+.skip-link:focus{left:0}
+:where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:3px solid #4169e1;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}

@@ -35,6 +35,22 @@ client IP per hour, and login is limited to ten requests per client IP per
 limits apply across serverless instances. Apply Alembic migrations before
 deploying code that uses this limiter.
 
+## HTTP security headers and readiness
+
+Every API response carries `X-Content-Type-Options`, `X-Frame-Options`,
+`Referrer-Policy`, `Permissions-Policy`, COOP/CORP, a restrictive API CSP and a
+validated or generated `X-Request-ID`. HSTS is added when `APP_ENV=production`.
+`vercel.json` applies equivalent static headers and the frontend CSP to the Vite
+application.
+
+- `GET /api/v1/health` is the lightweight liveness probe.
+- `GET /api/v1/health/ready` runs `SELECT 1` and returns HTTP 503 when the
+  database is unavailable. Use it for deployment readiness checks.
+
+The frontend CSP allows same-origin API calls and the existing Google Fonts
+import. Keep `VITE_API_URL` unset (same-origin) in production; a cross-origin API
+URL would be blocked by `connect-src 'self'` until the CSP is updated.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
@@ -104,6 +120,7 @@ including when Deployment Protection is enabled:
 
 ```powershell
 vercel curl https://<production-domain>/api/v1/health
+vercel curl https://<production-domain>/api/v1/health/ready
 vercel curl https://<production-domain>/api/docs
 vercel curl https://<production-domain>/api/v1/auth/me -- --header "Authorization: Bearer <JWT>"
 ```

@@ -1,23 +1,80 @@
 from datetime import datetime, timedelta, timezone
-from jose import jwt, JWTError
+from uuid import uuid4
+
+from jose import JWTError, jwt
 from passlib.context import CryptContext
+
 from app.core.config import settings
 
 ALGORITHM = "HS256"
+TOKEN_TYPE = "access"
+
+# Bcrypt hash of a random password that is never used for authentication.
+# Verifying against it when an email is unknown keeps login response timing
+# closer to the known-user path and avoids a trivial account-enumeration oracle.
+DUMMY_PASSWORD_HASH = (
+    "$2b$12$lEmMwMeyuaD5GLQCbLlhWuGa4BS1ySUdpsap76LUH4fSGstgX7qYu"
+)
+
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+
 
 def hash_password(password: str) -> str:
     return pwd_context.hash(password)
 
+
 def verify_password(password: str, hashed: str) -> bool:
     return pwd_context.verify(password, hashed)
 
+
 def create_access_token(subject: str) -> str:
-    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_minutes)
-    return jwt.encode({"sub": subject, "exp": expires}, settings.jwt_secret, algorithm=ALGORITHM)
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": subject,
+        "iat": now,
+        # Small backdate tolerates clock skew between serverless instances.
+        "nbf": now - timedelta(seconds=5),
+        "exp": now + timedelta(minutes=settings.access_token_minutes),
+        "jti": uuid4().hex,
+        "typ": TOKEN_TYPE,
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+
 
 def decode_token(token: str) -> str | None:
+    """Return the subject for a valid access token.
+
+    Tokens issued before Stage H do not contain ``typ``/``iss``/``aud`` claims;
+    those legacy tokens remain valid until they expire so the hardening release
+    does not sign every existing session out at once. New tokens always carry
+    the full claim set and are checked strictly.
+    """
+
     try:
-        return jwt.decode(token, settings.jwt_secret, algorithms=[ALGORITHM]).get("sub")
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret,
+            algorithms=[ALGORITHM],
+            options={"verify_aud": False},
+        )
     except JWTError:
         return None
+
+    token_type = payload.get("typ")
+    if token_type is not None and token_type != TOKEN_TYPE:
+        return None
+
+    issuer = payload.get("iss")
+    if issuer is not None and issuer != settings.jwt_issuer:
+        return None
+
+    audience = payload.get("aud")
+    if audience is not None:
+        audiences = audience if isinstance(audience, list) else [audience]
+        if settings.jwt_audience not in audiences:
+            return None
+
+    subject = payload.get("sub")
+    return subject if isinstance(subject, str) and subject else None

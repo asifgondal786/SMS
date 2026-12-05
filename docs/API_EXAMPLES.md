@@ -165,3 +165,29 @@ POST `/api/v1/students/{id}/timeline`
 
 Providing `source_type` and `source_id` updates the existing event with the same
 source instead of creating a duplicate.
+
+## Stage H — health, security headers and tokens
+
+### Liveness
+GET `/api/v1/health` returns `{"status":"ok","service":"unified-school-api"}`.
+
+### Readiness
+GET `/api/v1/health/ready` runs `SELECT 1` and returns HTTP 503 with
+`{"status":"unavailable","database":"unavailable"}` when the database is not
+reachable.
+
+### Response headers
+API responses include `X-Request-ID`, `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, a restrictive
+`Content-Security-Policy` and a `Permissions-Policy`. HSTS is enabled in
+production. Clients may send their own `X-Request-ID`; invalid values are
+replaced with a generated id.
+
+### Access tokens
+New tokens include `sub`, `iat`, `nbf`, `exp`, `jti`, `typ=access`, `iss` and
+`aud` claims. Send them as `Authorization: Bearer <token>`. Legacy tokens
+without the Stage H claims remain valid until they expire.
+
+### Password policy
+New registration and school-user passwords must be 10–128 characters and
+contain at least one letter and one digit. Weak passwords return HTTP 422.

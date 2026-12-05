@@ -18,7 +18,12 @@ from app.schemas import (
     StudentOut,
     TokenResponse,
 )
-from app.core.security import hash_password, verify_password, create_access_token
+from app.core.security import (
+    DUMMY_PASSWORD_HASH,
+    create_access_token,
+    hash_password,
+    verify_password,
+)
 from app.core.rate_limit import auth_rate_limit
 from app.dependencies import current_context
 from app.core.authorization import seed_school_roles, ensure_role, require_permission, effective_permissions
@@ -74,7 +79,9 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
 )
 def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == form.username.lower()).first()
-    if not user or not verify_password(form.password, user.password_hash):
+    password_hash = user.password_hash if user else DUMMY_PASSWORD_HASH
+    password_valid = verify_password(form.password, password_hash)
+    if not user or not password_valid:
         raise HTTPException(401, "Incorrect email or password")
     membership = db.query(Membership).filter(Membership.user_id == user.id, Membership.status == "active").first()
     if not membership:

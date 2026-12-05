@@ -95,7 +95,9 @@ students can only read linked-child or self attendance.
 
 ## Security notes
 - Change `JWT_SECRET` before any shared deployment.
-- Use HTTPS in production.
-- Configure trusted origins explicitly.
-- Add rate limiting, email verification, password reset, MFA, backup/restore drills, file malware scanning, and security review before public launch.
+- Use HTTPS in production; HSTS and browser security headers are enabled in production.
+- Configure trusted origins explicitly with `CORS_ORIGINS`.
+- Registration and login are rate limited; new passwords require at least one letter and one digit.
+- Use `/api/v1/health` for liveness and `/api/v1/health/ready` for database readiness.
+- Still required before public launch: email verification, password reset, MFA, session revocation, audit logging, backup/restore drills, file malware scanning, and an external security review.
 - The starter uses tenant-scoped queries in service functions. Extend this consistently to every new endpoint.

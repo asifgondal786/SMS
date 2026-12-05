@@ -1,16 +1,42 @@
-# Security checklist before production
+# Security checklist
 
-- Replace all example secrets; use a secrets manager.
-- Enforce HTTPS and secure cookie/token storage strategy.
-- Add email verification, password reset, MFA and rate limiting.
+## Implemented
+
+- Tenant-scoped queries and explicit `X-Tenant-Id` membership verification.
+- Role/permission and delegated-permission evaluation for protected workflows.
+- JWT access tokens with `sub`, `iat`, `nbf`, `exp`, `jti`, `typ`, `iss` and
+  `aud` claims. Legacy tokens without the Stage H claims remain valid until they
+  expire; new tokens are validated strictly.
+- Password hashing with bcrypt, a 10-character minimum, and a letter+digit
+  strength requirement for new passwords.
+- Login timing equalisation for unknown emails, and database-backed rate limits
+  for registration and login.
+- API security headers: `X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`, `Permissions-Policy`, COOP/CORP, a restrictive API CSP and
+  production HSTS.
+- CORS method/header allow-lists instead of wildcard methods and headers.
+- `X-Request-ID` propagation for support and incident correlation.
+- `/api/v1/health` liveness and `/api/v1/health/ready` database readiness checks.
+- Production API documentation endpoints disabled.
+- Frontend security headers and CSP configured in `vercel.json`; bearer tokens
+  are kept in `sessionStorage` rather than `localStorage`.
+- Accessible sign-in dialog, skip link, keyboard focus styles and labelled
+  icon-only controls.
+
+## Remaining before production hardening is complete
+
+- Replace example secrets and store them in a managed secrets service.
+- Enforce secure cookie authentication or refresh-token rotation; add CSRF
+  protection if cookies are introduced.
+- Add email verification, password reset, MFA and session revocation.
 - Add PostgreSQL RLS and tenant-aware composite foreign keys.
-- Add explicit tenant selection for multi-school users.
 - Add fine-grained permission checks to every route.
 - Restrict conversation membership changes to authorized users.
-- Add audit logs for sensitive actions.
-- Validate and malware-scan uploads.
-- Add CSRF protections if cookie-based auth is introduced.
-- Add dependency scanning, SAST and penetration testing.
+- Add audit logs for all sensitive actions.
+- Validate and malware-scan uploads; use private storage and signed URLs.
+- Add dependency scanning, SAST, container scanning, CSP reporting and an
+  external penetration test.
 - Implement backup encryption, retention and restore drills.
 - Establish student-data retention, guardian consent and deletion workflows.
-- Do not allow LLMs direct database access; execute typed tools through authorized services.
+- Do not allow LLMs direct database access; execute typed tools through
+  authorized services.

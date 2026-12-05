@@ -1,10 +1,24 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+
 from app.core.config import settings
-from app.database import Base, engine
+from app.core.http_hardening import (
+    BASE_SECURITY_HEADERS,
+    HSTS_HEADER,
+    RequestIDMiddleware,
+    SecurityHeadersMiddleware,
+)
+from app.database import Base, SessionLocal, engine
 from app.models import models  # noqa: F401
 from app.modules import upgrade_models  # noqa: F401
 from app.api.routes import router
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(app_env: str | None = None) -> FastAPI:
@@ -27,15 +41,57 @@ def create_app(app_env: str | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=origins,
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Tenant-Id", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+        max_age=600,
     )
+    application.add_middleware(
+        SecurityHeadersMiddleware,
+        enable_hsts=production,
+    )
+    application.add_middleware(RequestIDMiddleware)
     application.include_router(router)
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception(request: Request, exc: Exception):
+        request_id = getattr(request.state, "request_id", None)
+        logger.exception("Unhandled application error (request_id=%s)", request_id)
+        headers = {**BASE_SECURITY_HEADERS, "X-Request-ID": request_id or ""}
+        if production:
+            headers["Strict-Transport-Security"] = HSTS_HEADER
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error", "request_id": request_id},
+            headers=headers,
+        )
 
     @application.get("/health")
     @application.get("/api/v1/health")
     def health():
         return {"status": "ok", "service": "unified-school-api"}
+
+    @application.get("/health/ready")
+    @application.get("/api/v1/health/ready")
+    def readiness():
+        try:
+            with SessionLocal() as db:
+                db.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            logger.exception("Readiness database check failed")
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "unavailable",
+                    "service": "unified-school-api",
+                    "database": "unavailable",
+                },
+            )
+        return {
+            "status": "ok",
+            "service": "unified-school-api",
+            "database": "ok",
+        }
 
     return application
 
