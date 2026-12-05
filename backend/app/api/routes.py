@@ -31,6 +31,8 @@ from app.modules.upgrade_models import (
     Suggestion,
     SuggestionVote,
     AttendanceRecord,
+    AttendanceCorrection,
+    Notification,
     MeetingSlot,
     MeetingBooking,
     StudentTimelineEvent,
@@ -334,6 +336,34 @@ def approve_parent_link(link_id: str, ctx=Depends(current_context), db: Session 
     return {"id": link.id, "verification_status": link.verification_status}
 
 
+@router.get("/parent-links")
+def list_parent_links(ctx=Depends(current_context), db: Session = Depends(get_db)):
+    role = ctx["membership"].role
+    if role not in ("school_admin", "principal", "teacher", "parent"):
+        raise HTTPException(403, "Parent links are not accessible")
+    query = db.query(ParentStudentLink, Student, User).join(
+        Student,
+        (Student.id == ParentStudentLink.student_id)
+        & (Student.tenant_id == ParentStudentLink.tenant_id),
+    ).join(User, User.id == ParentStudentLink.parent_user_id).filter(
+        ParentStudentLink.tenant_id == ctx["tenant_id"]
+    )
+    if role == "parent":
+        query = query.filter(ParentStudentLink.parent_user_id == ctx["user"].id)
+    return [
+        {
+            "id": link.id,
+            "parent_user_id": link.parent_user_id,
+            "parent_name": parent.full_name,
+            "student_id": link.student_id,
+            "student_name": student.full_name,
+            "relationship_label": link.relationship_label,
+            "verification_status": link.verification_status,
+        }
+        for link, student, parent in query.order_by(Student.full_name.asc()).all()
+    ]
+
+
 @router.post("/communication-requests")
 def create_communication_request(payload: dict, ctx=Depends(current_context), db: Session = Depends(get_db)):
     target = db.query(User).filter(User.id == payload.get("target_user_id")).first()
@@ -528,6 +558,127 @@ def _require_student_attendance_access(student: Student, ctx: dict, db: Session)
     ).first():
         return
     raise HTTPException(403, "Attendance is not accessible for this student")
+
+
+ATTENDANCE_STATUS_VALUES = {"present", "absent", "late", "excused"}
+
+
+def _is_reviewer(ctx: dict) -> bool:
+    return ctx["membership"].role in ("school_admin", "principal")
+
+
+def _require_reviewer(ctx: dict) -> None:
+    if not _is_reviewer(ctx):
+        raise HTTPException(
+            403, "Only school administrators can review attendance corrections"
+        )
+
+
+def _create_notification(
+    db: Session,
+    tenant_id: str,
+    user_id: str,
+    category: str,
+    title: str,
+    body: str = "",
+    resource_type: str = "",
+    resource_id: str | None = None,
+    dedupe_key: str | None = None,
+) -> Notification:
+    if dedupe_key:
+        existing = db.query(Notification).filter_by(
+            tenant_id=tenant_id,
+            user_id=user_id,
+            dedupe_key=dedupe_key,
+        ).first()
+        if existing:
+            return existing
+    row = Notification(
+        tenant_id=tenant_id,
+        user_id=user_id,
+        category=category,
+        title=title,
+        body=body,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        dedupe_key=dedupe_key,
+    )
+    db.add(row)
+    db.flush()
+    return row
+
+
+def _notification_data(row: Notification) -> dict:
+    return {
+        "id": row.id,
+        "category": row.category,
+        "title": row.title,
+        "body": row.body,
+        "resource_type": row.resource_type,
+        "resource_id": row.resource_id,
+        "read": row.read_at is not None,
+        "read_at": row.read_at.isoformat() if row.read_at else None,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+def _upsert_timeline_event(
+    db: Session,
+    tenant_id: str,
+    student_id: str,
+    created_by: str,
+    event_type: str,
+    title: str,
+    description: str = "",
+    visibility: str = "parent_visible",
+    source_type: str = "manual",
+    source_id: str | None = None,
+) -> StudentTimelineEvent:
+    row = None
+    if source_id:
+        row = db.query(StudentTimelineEvent).filter_by(
+            tenant_id=tenant_id,
+            student_id=student_id,
+            source_type=source_type,
+            source_id=source_id,
+        ).first()
+    if row is None:
+        row = StudentTimelineEvent(
+            tenant_id=tenant_id,
+            student_id=student_id,
+            event_type=event_type,
+            title=title,
+            description=description,
+            visibility=visibility,
+            source_type=source_type,
+            source_id=source_id,
+            created_by=created_by,
+        )
+        db.add(row)
+    else:
+        row.event_type = event_type
+        row.title = title
+        row.description = description
+        row.visibility = visibility
+    db.flush()
+    return row
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def _timeline_event_data(row: StudentTimelineEvent) -> dict:
+    return {
+        "id": row.id,
+        "event_type": row.event_type,
+        "title": row.title,
+        "description": row.description,
+        "visibility": row.visibility,
+        "source_type": row.source_type,
+        "source_id": row.source_id,
+        "created_at": row.created_at.isoformat(),
+    }
 
 
 def _month_bounds(month: str | None) -> tuple[str, str, str]:
@@ -815,6 +966,8 @@ def create_meeting_slot(payload: dict, ctx=Depends(current_context), db: Session
     ends_at = datetime.fromisoformat(payload["ends_at"].replace("Z", "+00:00"))
     if starts_at >= ends_at:
         raise HTTPException(400, "Meeting end must be after start")
+    if _aware(ends_at) <= datetime.now(timezone.utc):
+        raise HTTPException(400, "Meeting slot must be in the future")
     row = MeetingSlot(
         tenant_id=ctx["tenant_id"],
         teacher_id=ctx["user"].id,
@@ -824,11 +977,20 @@ def create_meeting_slot(payload: dict, ctx=Depends(current_context), db: Session
     db.add(row)
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "starts_at": row.starts_at.isoformat(), "ends_at": row.ends_at.isoformat()}
+    return {
+        "id": row.id,
+        "teacher_id": row.teacher_id,
+        "teacher_name": ctx["user"].full_name,
+        "starts_at": row.starts_at.isoformat(),
+        "ends_at": row.ends_at.isoformat(),
+        "status": row.status,
+    }
 
 
 @router.post("/meeting-bookings")
 def book_meeting(payload: dict, ctx=Depends(current_context), db: Session = Depends(get_db)):
+    if ctx["membership"].role != "parent":
+        raise HTTPException(403, "Only parents can book parent-teacher meetings")
     slot = db.query(MeetingSlot).filter(
         MeetingSlot.id == payload["slot_id"],
         MeetingSlot.tenant_id == ctx["tenant_id"],
@@ -836,6 +998,8 @@ def book_meeting(payload: dict, ctx=Depends(current_context), db: Session = Depe
     ).first()
     if not slot:
         raise HTTPException(404, "Available meeting slot not found")
+    if _aware(slot.starts_at) <= datetime.now(timezone.utc):
+        raise HTTPException(400, "Meeting slot is no longer available")
     link = db.query(ParentStudentLink).filter(
         ParentStudentLink.tenant_id == ctx["tenant_id"],
         ParentStudentLink.parent_user_id == ctx["user"].id,
@@ -870,9 +1034,20 @@ def book_meeting(payload: dict, ctx=Depends(current_context), db: Session = Depe
         source_id=row.id,
         created_by=ctx["user"].id,
     ))
+    _create_notification(
+        db,
+        ctx["tenant_id"],
+        slot.teacher_id,
+        "meeting",
+        "New parent-teacher meeting request",
+        f"{ctx['user'].full_name} requested a meeting.",
+        resource_type="meeting_booking",
+        resource_id=row.id,
+        dedupe_key=f"meeting-booking:{row.id}:requested",
+    )
     db.commit()
     db.refresh(row)
-    return {"id": row.id, "status": row.status}
+    return {"id": row.id, "status": row.status, "slot_id": row.slot_id}
 
 
 @router.get("/students/{student_id}/timeline")
@@ -900,13 +1075,556 @@ def student_timeline(student_id: str, ctx=Depends(current_context), db: Session 
     if ctx["membership"].role not in ("school_admin", "principal", "teacher"):
         query = query.filter(StudentTimelineEvent.visibility == "parent_visible")
     return [
-        {
-            "id": row.id,
-            "event_type": row.event_type,
-            "title": row.title,
-            "description": row.description,
-            "visibility": row.visibility,
-            "created_at": row.created_at.isoformat(),
-        }
+        _timeline_event_data(row)
         for row in query.order_by(StudentTimelineEvent.created_at.desc()).all()
     ]
+
+
+@router.post("/students/{student_id}/timeline")
+def create_student_timeline_event(
+    student_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role not in ("school_admin", "principal", "teacher"):
+        raise HTTPException(403, "Only school staff can add timeline events")
+    student = db.query(Student).filter(
+        Student.id == student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not student:
+        raise HTTPException(404, "Student not found")
+    title = (payload.get("title") or "").strip()
+    if not title:
+        raise HTTPException(422, "Timeline title is required")
+    event_type = (payload.get("event_type") or "note").strip() or "note"
+    visibility = payload.get("visibility", "parent_visible")
+    if visibility not in ("parent_visible", "staff_only"):
+        raise HTTPException(422, "Visibility must be parent_visible or staff_only")
+    row = _upsert_timeline_event(
+        db,
+        ctx["tenant_id"],
+        student.id,
+        ctx["user"].id,
+        event_type,
+        title[:180],
+        payload.get("description", ""),
+        visibility,
+        payload.get("source_type", "manual"),
+        payload.get("source_id"),
+    )
+    db.commit()
+    db.refresh(row)
+    return _timeline_event_data(row)
+
+
+@router.get("/notifications")
+def list_notifications(
+    unread_only: bool = False,
+    limit: int = 50,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    limit = max(1, min(limit, 100))
+    query = db.query(Notification).filter(
+        Notification.tenant_id == ctx["tenant_id"],
+        Notification.user_id == ctx["user"].id,
+    )
+    if unread_only:
+        query = query.filter(Notification.read_at.is_(None))
+    rows = query.order_by(Notification.created_at.desc()).limit(limit).all()
+    unread = db.query(Notification).filter(
+        Notification.tenant_id == ctx["tenant_id"],
+        Notification.user_id == ctx["user"].id,
+        Notification.read_at.is_(None),
+    ).count()
+    return {
+        "unread": unread,
+        "notifications": [_notification_data(row) for row in rows],
+    }
+
+
+@router.post("/notifications/{notification_id}/read")
+def mark_notification_read(
+    notification_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = db.query(Notification).filter(
+        Notification.id == notification_id,
+        Notification.tenant_id == ctx["tenant_id"],
+        Notification.user_id == ctx["user"].id,
+    ).first()
+    if not row:
+        raise HTTPException(404, "Notification not found")
+    if row.read_at is None:
+        row.read_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(row)
+    return _notification_data(row)
+
+
+@router.post("/notifications/read-all")
+def mark_all_notifications_read(
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    updated = db.query(Notification).filter(
+        Notification.tenant_id == ctx["tenant_id"],
+        Notification.user_id == ctx["user"].id,
+        Notification.read_at.is_(None),
+    ).update(
+        {Notification.read_at: datetime.now(timezone.utc)},
+        synchronize_session=False,
+    )
+    db.commit()
+    return {"updated": updated}
+
+
+def _attendance_record_for_tenant(
+    record_id: str | None, ctx: dict, db: Session
+) -> AttendanceRecord:
+    row = db.query(AttendanceRecord).filter(
+        AttendanceRecord.id == record_id,
+        AttendanceRecord.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Attendance record not found")
+    return row
+
+
+def _require_correction_access(
+    record: AttendanceRecord, ctx: dict, db: Session
+) -> None:
+    role = ctx["membership"].role
+    if role in ("school_admin", "principal", "teacher"):
+        return
+    student = db.query(Student).filter(
+        Student.id == record.student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not student:
+        raise HTTPException(404, "Student not found")
+    if role == "student" and student.user_id == ctx["user"].id:
+        return
+    if role == "parent" and db.query(ParentStudentLink).filter_by(
+        tenant_id=ctx["tenant_id"],
+        parent_user_id=ctx["user"].id,
+        student_id=student.id,
+        verification_status="verified",
+    ).first():
+        return
+    raise HTTPException(
+        403, "Attendance correction is not accessible for this student"
+    )
+
+
+def _correction_data(
+    correction: AttendanceCorrection,
+    record: AttendanceRecord,
+    student: Student,
+) -> dict:
+    return {
+        "id": correction.id,
+        "attendance_record_id": correction.attendance_record_id,
+        "student_id": record.student_id,
+        "student_name": student.full_name,
+        "attendance_date": record.attendance_date,
+        "current_status": record.status,
+        "requested_status": correction.requested_status,
+        "reason": correction.reason,
+        "status": correction.status,
+        "requested_by": correction.requested_by,
+        "reviewed_by": correction.reviewed_by,
+        "reviewed_at": (
+            correction.reviewed_at.isoformat() if correction.reviewed_at else None
+        ),
+        "review_note": correction.review_note,
+        "created_at": correction.created_at.isoformat(),
+    }
+
+
+@router.post("/attendance/corrections")
+def request_attendance_correction(
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    record = _attendance_record_for_tenant(
+        payload.get("attendance_record_id"), ctx, db
+    )
+    _require_correction_access(record, ctx, db)
+    requested_status = payload.get("requested_status")
+    if requested_status not in ATTENDANCE_STATUS_VALUES:
+        raise HTTPException(422, "Requested status is not valid")
+    if record.status == requested_status:
+        raise HTTPException(400, "Attendance already has the requested status")
+    reason = (payload.get("reason") or "").strip()
+    if not reason:
+        raise HTTPException(422, "Correction reason is required")
+    existing = db.query(AttendanceCorrection).filter(
+        AttendanceCorrection.tenant_id == ctx["tenant_id"],
+        AttendanceCorrection.attendance_record_id == record.id,
+        AttendanceCorrection.status == "pending",
+    ).first()
+    if existing:
+        raise HTTPException(409, "A pending correction already exists for this record")
+    student = db.query(Student).filter(
+        Student.id == record.student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    row = AttendanceCorrection(
+        tenant_id=ctx["tenant_id"],
+        attendance_record_id=record.id,
+        requested_by=ctx["user"].id,
+        requested_status=requested_status,
+        reason=reason,
+    )
+    db.add(row)
+    db.flush()
+    reviewers = db.query(Membership).filter(
+        Membership.tenant_id == ctx["tenant_id"],
+        Membership.role.in_(("school_admin", "principal")),
+        Membership.status == "active",
+    ).all()
+    for reviewer in reviewers:
+        _create_notification(
+            db,
+            ctx["tenant_id"],
+            reviewer.user_id,
+            "attendance_correction",
+            "Attendance correction requested",
+            f"{student.full_name if student else 'A student'} · "
+            f"{record.attendance_date}: {record.status} → {requested_status}",
+            resource_type="attendance_correction",
+            resource_id=row.id,
+            dedupe_key=f"attendance-correction:{row.id}:requested",
+        )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "status": row.status,
+        "attendance_record_id": row.attendance_record_id,
+        "requested_status": row.requested_status,
+    }
+
+
+@router.get("/attendance/corrections")
+def list_attendance_corrections(
+    status: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if status and status not in ("pending", "approved", "rejected"):
+        raise HTTPException(422, "Correction status filter is not valid")
+    query = db.query(AttendanceCorrection, AttendanceRecord, Student).join(
+        AttendanceRecord,
+        (AttendanceRecord.id == AttendanceCorrection.attendance_record_id)
+        & (AttendanceRecord.tenant_id == AttendanceCorrection.tenant_id),
+    ).join(
+        Student,
+        (Student.id == AttendanceRecord.student_id)
+        & (Student.tenant_id == AttendanceRecord.tenant_id),
+    ).filter(AttendanceCorrection.tenant_id == ctx["tenant_id"])
+    if not _is_reviewer(ctx):
+        query = query.filter(
+            AttendanceCorrection.requested_by == ctx["user"].id
+        )
+    if status:
+        query = query.filter(AttendanceCorrection.status == status)
+    rows = query.order_by(AttendanceCorrection.created_at.desc()).all()
+    return [
+        _correction_data(correction, record, student)
+        for correction, record, student in rows
+    ]
+
+
+@router.post("/attendance/corrections/{correction_id}/review")
+def review_attendance_correction(
+    correction_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_reviewer(ctx)
+    correction = db.query(AttendanceCorrection).filter(
+        AttendanceCorrection.id == correction_id,
+        AttendanceCorrection.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not correction:
+        raise HTTPException(404, "Attendance correction not found")
+    if correction.status != "pending":
+        raise HTTPException(409, "Attendance correction has already been reviewed")
+    decision = payload.get("decision")
+    if decision not in ("approved", "rejected"):
+        raise HTTPException(400, "Decision must be approved or rejected")
+    record = _attendance_record_for_tenant(
+        correction.attendance_record_id, ctx, db
+    )
+    review_note = (payload.get("review_note") or "").strip()
+    if decision == "approved":
+        record.status = correction.requested_status
+        record.marked_by = ctx["user"].id
+        if review_note:
+            record.note = review_note
+        _upsert_timeline_event(
+            db,
+            ctx["tenant_id"],
+            record.student_id,
+            ctx["user"].id,
+            "attendance",
+            "Attendance corrected",
+            f"{record.attendance_date}: {correction.requested_status}"
+            + (f" · {review_note}" if review_note else ""),
+            "parent_visible",
+            "attendance_correction",
+            correction.id,
+        )
+    correction.status = decision
+    correction.reviewed_by = ctx["user"].id
+    correction.reviewed_at = datetime.now(timezone.utc)
+    correction.review_note = review_note
+    _create_notification(
+        db,
+        ctx["tenant_id"],
+        correction.requested_by,
+        "attendance_correction",
+        f"Attendance correction {decision}",
+        review_note
+        or f"Your correction request for {record.attendance_date} was {decision}.",
+        resource_type="attendance_correction",
+        resource_id=correction.id,
+        dedupe_key=f"attendance-correction:{correction.id}:review",
+    )
+    db.commit()
+    db.refresh(correction)
+    return {
+        "id": correction.id,
+        "status": correction.status,
+        "attendance_record_id": correction.attendance_record_id,
+        "requested_status": correction.requested_status,
+        "review_note": correction.review_note,
+    }
+
+
+@router.get("/meeting-slots")
+def list_meeting_slots(
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    if role not in (
+        "school_admin",
+        "principal",
+        "teacher",
+        "parent",
+        "student",
+    ):
+        raise HTTPException(403, "Meeting slots are not accessible")
+    query = db.query(MeetingSlot, User).join(
+        User, User.id == MeetingSlot.teacher_id
+    ).filter(MeetingSlot.tenant_id == ctx["tenant_id"])
+    if role == "teacher":
+        query = query.filter(MeetingSlot.teacher_id == ctx["user"].id)
+    rows = query.order_by(MeetingSlot.starts_at.asc()).all()
+    if role in ("parent", "student"):
+        now = datetime.now(timezone.utc)
+        rows = [
+            (slot, teacher)
+            for slot, teacher in rows
+            if slot.status == "available" and _aware(slot.ends_at) >= now
+        ]
+    return [
+        {
+            "id": slot.id,
+            "teacher_id": slot.teacher_id,
+            "teacher_name": teacher.full_name,
+            "starts_at": slot.starts_at.isoformat(),
+            "ends_at": slot.ends_at.isoformat(),
+            "status": slot.status,
+        }
+        for slot, teacher in rows
+    ]
+
+
+@router.post("/meeting-slots/{slot_id}/cancel")
+def cancel_meeting_slot(
+    slot_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    require_permission(db, ctx, "meetings.manage_slots")
+    slot = db.query(MeetingSlot).filter(
+        MeetingSlot.id == slot_id,
+        MeetingSlot.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not slot:
+        raise HTTPException(404, "Meeting slot not found")
+    if (
+        slot.teacher_id != ctx["user"].id
+        and ctx["membership"].role not in ("school_admin", "principal")
+    ):
+        raise HTTPException(403, "Only the slot owner can cancel this slot")
+    if slot.status != "available":
+        raise HTTPException(409, "Only available slots can be cancelled")
+    slot.status = "cancelled"
+    db.commit()
+    return {"id": slot.id, "status": slot.status}
+
+
+@router.get("/meeting-bookings")
+def list_meeting_bookings(
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    if role not in (
+        "school_admin",
+        "principal",
+        "teacher",
+        "parent",
+    ):
+        raise HTTPException(403, "Meeting bookings are not accessible")
+    query = db.query(MeetingBooking, MeetingSlot, Student, User).join(
+        MeetingSlot, MeetingSlot.id == MeetingBooking.slot_id
+    ).join(
+        Student,
+        (Student.id == MeetingBooking.student_id)
+        & (Student.tenant_id == MeetingBooking.tenant_id),
+    ).join(User, User.id == MeetingBooking.parent_id).filter(
+        MeetingBooking.tenant_id == ctx["tenant_id"]
+    )
+    if role == "parent":
+        query = query.filter(MeetingBooking.parent_id == ctx["user"].id)
+    elif role == "teacher":
+        query = query.filter(MeetingSlot.teacher_id == ctx["user"].id)
+    rows = query.order_by(MeetingSlot.starts_at.asc()).all()
+    teacher_ids = {slot.teacher_id for _, slot, _, _ in rows}
+    teacher_names = {}
+    if teacher_ids:
+        teacher_names = {
+            teacher.id: teacher.full_name
+            for teacher in db.query(User).filter(User.id.in_(teacher_ids)).all()
+        }
+    return [
+        {
+            "id": booking.id,
+            "slot_id": booking.slot_id,
+            "teacher_id": slot.teacher_id,
+            "teacher_name": teacher_names.get(slot.teacher_id, ""),
+            "parent_id": booking.parent_id,
+            "parent_name": parent.full_name,
+            "student_id": booking.student_id,
+            "student_name": student.full_name,
+            "starts_at": slot.starts_at.isoformat(),
+            "ends_at": slot.ends_at.isoformat(),
+            "status": booking.status,
+            "parent_note": booking.parent_note,
+            "teacher_note": booking.teacher_note,
+            "created_at": booking.created_at.isoformat(),
+        }
+        for booking, slot, student, parent in rows
+    ]
+
+
+@router.post("/meeting-bookings/{booking_id}/status")
+def update_meeting_booking_status(
+    booking_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    new_status = payload.get("status")
+    if new_status not in ("confirmed", "cancelled", "completed"):
+        raise HTTPException(
+            400, "Status must be confirmed, cancelled or completed"
+        )
+    booking = db.query(MeetingBooking).filter(
+        MeetingBooking.id == booking_id,
+        MeetingBooking.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not booking:
+        raise HTTPException(404, "Meeting booking not found")
+    slot = db.query(MeetingSlot).filter(
+        MeetingSlot.id == booking.slot_id,
+        MeetingSlot.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not slot:
+        raise HTTPException(404, "Meeting slot not found")
+    role = ctx["membership"].role
+    transitions = {
+        "requested": {"confirmed", "cancelled"},
+        "confirmed": {"completed", "cancelled"},
+    }
+    if role == "parent":
+        if booking.parent_id != ctx["user"].id:
+            raise HTTPException(403, "This booking belongs to another parent")
+        if new_status != "cancelled":
+            raise HTTPException(403, "Parents can only cancel their booking")
+        if booking.status not in ("requested", "confirmed"):
+            raise HTTPException(409, "Booking cannot be cancelled")
+    elif role == "teacher":
+        if slot.teacher_id != ctx["user"].id:
+            raise HTTPException(403, "Only the meeting teacher can update this booking")
+        if new_status not in transitions.get(booking.status, set()):
+            raise HTTPException(409, "Invalid booking status transition")
+    elif role in ("school_admin", "principal"):
+        if new_status not in transitions.get(booking.status, set()):
+            raise HTTPException(409, "Invalid booking status transition")
+    else:
+        raise HTTPException(403, "Meeting bookings are not accessible")
+
+    booking.status = new_status
+    if payload.get("teacher_note") is not None:
+        booking.teacher_note = payload.get("teacher_note")
+    if new_status == "confirmed":
+        slot.status = "booked"
+    elif new_status == "cancelled":
+        slot.status = "available"
+    else:
+        slot.status = "completed"
+
+    titles = {
+        "confirmed": "Parent-teacher meeting confirmed",
+        "cancelled": "Parent-teacher meeting cancelled",
+        "completed": "Parent-teacher meeting completed",
+    }
+    _upsert_timeline_event(
+        db,
+        ctx["tenant_id"],
+        booking.student_id,
+        ctx["user"].id,
+        "meeting",
+        titles[new_status],
+        f"Meeting status changed to {new_status}.",
+        "parent_visible",
+        "meeting_booking",
+        booking.id,
+    )
+    if new_status == "cancelled" and ctx["user"].id == booking.parent_id:
+        notify_user_id = slot.teacher_id
+        notify_title = "Parent cancelled a meeting"
+    else:
+        notify_user_id = booking.parent_id
+        notify_title = titles[new_status]
+    _create_notification(
+        db,
+        ctx["tenant_id"],
+        notify_user_id,
+        "meeting",
+        notify_title,
+        f"Meeting status: {new_status}.",
+        resource_type="meeting_booking",
+        resource_id=booking.id,
+        dedupe_key=f"meeting-booking:{booking.id}:{new_status}",
+    )
+    db.commit()
+    db.refresh(booking)
+    return {
+        "id": booking.id,
+        "status": booking.status,
+        "slot_id": booking.slot_id,
+        "teacher_note": booking.teacher_note,
+    }

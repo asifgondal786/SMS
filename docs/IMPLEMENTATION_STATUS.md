@@ -15,19 +15,27 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Alembic configuration and baseline metadata migration.
 - Cross-tenant, duplicate-vote and membership boundary test foundation.
 - Frontend bearer token moved from `localStorage` to session storage pending secure-cookie migration.
+- Stage F: attendance correction request/review workflow, idempotent in-app notifications, parent-teacher meeting slot/booking lifecycle, student timeline create/upsert, and matching Meetings/Timeline/notification UI.
 
 ## Still requires implementation/integration
-- Alembic baseline and incremental migrations.
+- Production application of Alembic migrations through `004` against the Supabase direct connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
-- Frontend dashboards and complete workflows for all new modules.
-- WebSocket messaging, notification worker and provider integrations.
+- Frontend dashboards for remaining modules (homework, exams, finance, complaints/suggestions).
+- WebSocket messaging, notification worker and provider integrations (email/SMS/WhatsApp/push).
 - File upload scanning/private storage.
 - AI provider integration and human review workflow.
-- Automated backend/frontend/security tests and production deployment hardening.
+- Automated backend/frontend/security tests for the remaining modules and production deployment hardening.
 
 ## Important
 Do not deploy this upgrade pack as a production school system until the agent has completed the checklist in `CODING_AGENT_MASTER_PROMPT.md`, generated migrations, run tests and completed a security review.
+
+## Validation record — 2026-12-05 (Stage F)
+
+- Backend Python compilation: passed.
+- Backend pytest: 13 tests passed, including Stage F attendance corrections, linked-parent access, tenant isolation, notification idempotency, meeting lifecycle and timeline visibility.
+- Frontend production build: passed with Vite.
+- Alembic head: `004` (`attendance_corrections`, `notifications`).
 
 ## Validation record — 2026-11-21
 
@@ -43,7 +51,7 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - full complaint assignment/status history and attachment private-storage workflows;
 - WebSocket messaging and removed-member history enforcement;
 - normalized academic models and CSV imports;
-- complete attendance corrections and notification idempotency;
+- complete attendance corrections and notification idempotency (now implemented for attendance/meetings; provider delivery remains);
 - AI adapter, review workflow and safeguards;
 - secure HttpOnly cookie authentication or refresh-token rotation;
 - upload malware scanning and signed URLs;

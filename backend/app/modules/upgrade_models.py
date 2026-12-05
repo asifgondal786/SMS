@@ -169,6 +169,53 @@ class AttendanceRecord(Base):
     __table_args__ = (UniqueConstraint("tenant_id", "student_id", "attendance_date", name="uq_student_attendance_day"),)
 
 
+class AttendanceCorrection(Base):
+    __tablename__ = "attendance_corrections"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    attendance_record_id: Mapped[str] = mapped_column(
+        ForeignKey("attendance_records.id"), index=True
+    )
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    requested_status: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
+    reviewed_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index("ix_attendance_correction_tenant_status", "tenant_id", "status"),
+    )
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    category: Mapped[str] = mapped_column(String(60), default="general")
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="")
+    resource_type: Mapped[str] = mapped_column(String(60), default="")
+    resource_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    dedupe_key: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    read_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "user_id", "dedupe_key", name="uq_notification_dedupe"
+        ),
+        Index("ix_notification_user_unread", "tenant_id", "user_id", "read_at"),
+    )
+
+
 class MeetingSlot(Base):
     __tablename__ = "meeting_slots"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)

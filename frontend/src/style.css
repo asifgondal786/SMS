@@ -4,3 +4,43 @@
 @media(max-width:650px){.sidebar{width:65px;padding:16px 8px}.brand{padding:0 5px 22px}.brand>div:last-child,.school-switch>span:not(.school-avatar),.nav-label,.nav-item span,.nav-item .dot,.help-card,.user-mini>div:last-child{display:none}.school-switch{padding:8px;justify-content:center}.nav-item{justify-content:center;padding:12px 5px}.user-mini{justify-content:center}.topbar{padding:0 13px}.content{padding:22px 13px}.welcome-row{align-items:flex-start;gap:12px}.welcome-row h1{font-size:20px}.welcome-row>.primary{font-size:0;padding:10px}.stats{gap:9px}.stat-card{padding:12px}.stat-card strong{font-size:21px}.chat-layout{grid-template-columns:1fr}.chat-list{min-height:140px}.chat-window{min-height:390px}.crumb span,.crumb b{display:none}}
 .attendance-panel{padding:22px}.attendance-controls{display:flex;align-items:end;gap:14px;margin-bottom:19px}.attendance-controls label{display:flex;flex-direction:column;gap:7px;min-width:190px;color:#66748b;font-size:11px;font-weight:600}.attendance-controls select,.attendance-controls input,.attendance-table select,.attendance-table input{height:38px;border:1px solid #dfe5ef;border-radius:8px;background:#fff;padding:0 10px;color:#26344e;font:inherit;font-size:12px}.attendance-controls input{min-width:170px}.attendance-table-wrap{overflow-x:auto}.attendance-table{width:100%;border-collapse:collapse;min-width:640px}.attendance-table th{text-align:left;padding:11px 10px;color:#8793a6;font-size:10px;font-weight:600;border-bottom:1px solid #e9edf4}.attendance-table td{padding:11px 10px;border-bottom:1px solid #f0f2f6;font-size:12px;color:#35435c}.attendance-table td:first-child{font-weight:600;color:#25334d}.attendance-table select,.attendance-table input{width:100%;min-width:130px}.attendance-actions{display:flex;align-items:center;justify-content:space-between;margin-top:17px;color:#8793a6;font-size:11px}.attendance-actions .primary:disabled{opacity:.55;cursor:not-allowed}.attendance-alert{margin:0 0 15px;padding:10px 12px;border-radius:8px;font-size:12px}.attendance-alert.error{color:#a73535;background:#fff0ef}.attendance-alert.success{color:#18744f;background:#eaf8f1}.personal-controls{justify-content:flex-end}.family-attendance{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}.family-attendance-card{border:1px solid #e9edf4;border-radius:10px;padding:16px}.family-attendance-card .panel-head{margin-bottom:13px}.family-attendance-card .panel-head h3{margin:0 0 5px}.attendance-rate{font-size:18px;font-weight:700;color:#4169df}.attendance-summary{display:flex;gap:18px;padding:10px 0;border-top:1px solid #edf0f5;border-bottom:1px solid #edf0f5;color:#8290a5;font-size:10px}.attendance-summary b{color:#35435c}.history-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f0f2f6;font-size:11px}.history-row time{color:#76839a}.history-row>span{color:#8994a6;overflow-wrap:anywhere}.status-pill{margin-left:auto;border-radius:20px;padding:4px 8px;font-size:10px}.status-pill.present{background:#e9f8f1;color:#21966b}.status-pill.absent{background:#fff0ef;color:#bc4c43}.status-pill.late{background:#fff5df;color:#a87412}.status-pill.excused{background:#eff2f8;color:#65728a}.rtl .attendance-controls,.rtl .attendance-actions,.rtl .attendance-summary{flex-direction:row-reverse}.rtl .attendance-controls label{text-align:right}.rtl .attendance-table th,.rtl .attendance-table td{text-align:right}.rtl .attendance-table select,.rtl .attendance-table input{direction:rtl}.rtl .status-pill{margin-left:0;margin-right:auto}
 @media(max-width:650px){.attendance-panel{padding:14px}.attendance-controls{align-items:stretch;flex-direction:column}.attendance-controls label{min-width:0}.attendance-controls input,.attendance-controls select{width:100%}.attendance-actions{align-items:flex-end;gap:12px}.attendance-actions .primary{white-space:nowrap}.family-attendance{grid-template-columns:1fr}.attendance-summary{gap:10px;justify-content:space-between}}
+
+/* Stage F: notifications, corrections, meetings and timeline */
+.notification-wrap{position:relative}
+.notification-panel{position:absolute;right:0;top:44px;width:330px;max-height:420px;overflow:auto;background:#fff;border:1px solid #e3e8f2;border-radius:12px;box-shadow:0 18px 40px rgba(23,32,51,.16);z-index:40;padding:8px}
+.notification-head{display:flex;align-items:center;justify-content:space-between;padding:8px 9px 10px;border-bottom:1px solid #edf0f6;font-size:12px}
+.notification-row{display:flex;flex-direction:column;gap:3px;width:100%;border:0;background:none;text-align:left;padding:10px 9px;border-radius:8px;font:inherit;cursor:pointer}
+.notification-row:hover{background:#f5f7fc}
+.notification-row.read{opacity:.62}
+.notification-row b{font-size:12px;color:#22304a}
+.notification-row small{font-size:11px;color:#71809a;line-height:1.4}
+.notification-row time{font-size:10px;color:#98a3b5}
+.text-btn.danger{color:#b23b3b}
+.outline-btn:disabled,.text-btn:disabled{opacity:.5;cursor:not-allowed}
+.corrections-panel,.meetings-panel,.timeline-panel{margin-top:18px}
+.corrections-panel{padding:18px;border:1px solid #e9edf4;border-radius:10px;background:#fbfcfe}
+.correction-form{margin-top:16px;padding:16px;border:1px solid #dbe4f5;border-radius:10px;background:#f7faff}
+.correction-fields,.meeting-form,.timeline-form,.meeting-booking-form,.timeline-controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap}
+.correction-fields label,.meeting-form label,.timeline-form label,.meeting-booking-form label,.timeline-controls label{display:flex;flex-direction:column;gap:6px;color:#66748b;font-size:11px;font-weight:600}
+.correction-fields input,.correction-fields select,.meeting-form input,.meeting-form select,.timeline-form input,.timeline-form select,.meeting-booking-form input,.meeting-booking-form select,.timeline-controls select{height:38px;border:1px solid #dfe5ef;border-radius:8px;background:#fff;padding:0 10px;color:#26344e;font:inherit;font-size:12px;min-width:170px}
+.correction-fields .primary,.meeting-form .primary,.timeline-form .primary{align-self:end}
+.correction-list,.booking-list,.timeline-list{display:flex;flex-direction:column;gap:9px;margin-top:12px}
+.correction-row,.booking-row{display:flex;align-items:center;gap:14px;padding:12px 14px;border:1px solid #e9edf4;border-radius:9px;background:#fff}
+.correction-row b,.booking-row b{font-size:12px;color:#25334d;display:block}
+.correction-row small,.booking-row small{font-size:11px;color:#7b879b;display:block;margin-top:3px;line-height:1.45}
+.correction-actions,.booking-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.meeting-form,.timeline-form,.timeline-controls{margin:14px 0 18px;padding:14px;border:1px solid #e9edf4;border-radius:10px;background:#fbfcfe}
+.meeting-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:12px}
+.meeting-card{display:flex;align-items:center;justify-content:space-between;gap:12px;border:1px solid #e9edf4;border-radius:10px;padding:14px;background:#fff}
+.meeting-card b{display:block;font-size:12px;color:#25334d}
+.meeting-card small{display:block;font-size:11px;color:#7b879b;margin-top:4px}
+.meeting-booking-form{margin-top:16px;padding:14px;border:1px dashed #d7e0ef;border-radius:10px;background:#fbfcfe}
+.timeline-list{position:relative;padding-left:18px}
+.timeline-list::before{content:"";position:absolute;left:5px;top:6px;bottom:6px;width:2px;background:#e4eaf5}
+.timeline-item{position:relative;display:flex;gap:12px;padding:12px 14px;border:1px solid #e9edf4;border-radius:10px;background:#fff}
+.timeline-item.staff_only{background:#fbfbfd;border-style:dashed}
+.timeline-dot{position:absolute;left:-18px;top:17px;width:10px;height:10px;border-radius:50%;background:#4169df;border:2px solid #fff;box-shadow:0 0 0 2px #dbe5ff}
+.timeline-item b{display:block;font-size:12px;color:#25334d}
+.timeline-item small{display:block;font-size:10px;color:#8793a6;margin-top:3px}
+.timeline-item p{margin:7px 0 0;font-size:12px;color:#5f6d84;line-height:1.5}
+@media(max-width:650px){.notification-panel{right:-8px;width:290px}.correction-row,.booking-row,.meeting-card{align-items:flex-start;flex-direction:column}.correction-fields,.meeting-form,.timeline-form,.timeline-controls,.meeting-booking-form{align-items:stretch;flex-direction:column}.correction-fields input,.correction-fields select,.meeting-form input,.meeting-form select,.timeline-form input,.timeline-form select,.meeting-booking-form input,.meeting-booking-form select,.timeline-controls select{width:100%;min-width:0}}

@@ -40,3 +40,124 @@ POST `/api/v1/chat/conversations/{id}/messages`
 ```json
 {"content": "Welcome to the class board."}
 ```
+
+## Stage F — attendance corrections
+
+All requests use `Authorization: Bearer <access_token>` and, when a user
+belongs to multiple schools, `X-Tenant-Id: <tenant_id>`.
+
+### List parent/student links
+GET `/api/v1/parent-links`
+
+- School staff receive all links in the tenant.
+- A parent receives only their own verified/pending links.
+- Response includes `student_id`, `student_name`, `parent_user_id`,
+  `parent_name`, `relationship_label` and `verification_status`.
+
+### Request an attendance correction
+POST `/api/v1/attendance/corrections`
+```json
+{
+  "attendance_record_id": "<attendance record id>",
+  "requested_status": "present",
+  "reason": "Student was present but marked absent by mistake."
+}
+```
+
+### List correction requests
+GET `/api/v1/attendance/corrections?status=pending`
+
+Reviewers (`school_admin`, `principal`) see all tenant corrections; other roles
+see only requests they created.
+
+### Review a correction
+POST `/api/v1/attendance/corrections/{id}/review`
+```json
+{"decision": "approved", "review_note": "Verified with the class teacher."}
+```
+
+Approving updates the attendance record and creates a parent-visible timeline
+event. A record can have only one pending correction at a time.
+
+## Stage F — in-app notifications
+
+### List notifications
+GET `/api/v1/notifications?unread_only=false&limit=50`
+
+Returns `unread` count and the current user's notifications. Notification
+creation is idempotent through a tenant/user-scoped dedupe key.
+
+### Mark one as read
+POST `/api/v1/notifications/{id}/read`
+
+### Mark all as read
+POST `/api/v1/notifications/read-all`
+
+## Stage F — parent-teacher meetings
+
+### Create a slot (staff)
+POST `/api/v1/meeting-slots`
+```json
+{
+  "starts_at": "2026-12-10T09:00:00+05:00",
+  "ends_at": "2026-12-10T09:30:00+05:00"
+}
+```
+
+### List slots
+GET `/api/v1/meeting-slots`
+
+Parents/students see only future `available` slots. Teachers see their own
+slots. Administrators see all tenant slots.
+
+### Book a slot (parent)
+POST `/api/v1/meeting-bookings`
+```json
+{
+  "slot_id": "<slot id>",
+  "student_id": "<verified linked student id>",
+  "parent_note": "Please discuss progress."
+}
+```
+
+### List bookings
+GET `/api/v1/meeting-bookings`
+
+Parents see their own bookings; teachers see bookings for their slots;
+administrators see all tenant bookings.
+
+### Update booking status
+POST `/api/v1/meeting-bookings/{id}/status`
+```json
+{"status": "confirmed", "teacher_note": "See you then."}
+```
+
+Allowed transitions:
+- `requested` → `confirmed` or `cancelled`
+- `confirmed` → `completed` or `cancelled`
+- Parents may only cancel their own `requested`/`confirmed` booking.
+
+### Cancel an available slot
+POST `/api/v1/meeting-slots/{id}/cancel`
+
+## Stage F — student timeline
+
+### Read a timeline
+GET `/api/v1/students/{id}/timeline`
+
+Staff see parent-visible and staff-only events. Verified parents see only
+`parent_visible` events. Students see their own parent-visible events.
+
+### Add or upsert an event (staff)
+POST `/api/v1/students/{id}/timeline`
+```json
+{
+  "event_type": "note",
+  "title": "Parent meeting scheduled",
+  "description": "Discussed progress and attendance.",
+  "visibility": "parent_visible"
+}
+```
+
+Providing `source_type` and `source_id` updates the existing event with the same
+source instead of creating a duplicate.

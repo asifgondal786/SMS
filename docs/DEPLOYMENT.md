@@ -62,7 +62,13 @@ Supabase dashboard; do not put this migration URL in Vercel's runtime
 cd backend
 $env:DATABASE_URL = "<direct Supabase SQLAlchemy URL>"
 alembic upgrade head
+alembic heads
 ```
+
+The current head is `004` and adds `attendance_corrections` and
+`notifications`. Migration `004` is idempotent: it checks for existing tables
+before creating them, so it is safe to run against a database where
+`create_all()` already created the same tables in development.
 
 ## Deployment and automatic CI/CD
 
