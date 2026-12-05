@@ -52,6 +52,18 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 - Production deployment and header smoke testing still need to be run after the
   commit is pushed.
 
+### Production smoke — 2026-12-05 (Stage H)
+
+- Vercel production deployment: Ready; both production aliases point to the
+  Stage H build.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200 with `database: ok`.
+- `/`: 200 with the frontend CSP; `/api/docs`: 404.
+- `X-Request-ID` echo, `X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy` and HSTS verified on the production API.
+- Unauthenticated and invalid-token requests to `/api/v1/auth/me`: 401.
+- CORS preflight for the canonical production alias: 200 with the expected
+  allowed headers; `CORS_ORIGINS` includes both production aliases.
+
 ## Validation record — 2026-11-21
 
 - Backend Python compilation: passed.

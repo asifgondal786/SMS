@@ -18,9 +18,11 @@ if desired):
 - `CORS_ORIGINS`
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
-characters, and the deployed frontend origin for `CORS_ORIGINS`. Keep localhost
-origins in local development configuration only. `VITE_API_URL` is intentionally
-unset in production so the browser uses the same-origin API.
+characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
+production hostname that may call the API from a browser, separated by commas
+(for example, both the canonical Vercel alias and any custom domain). Keep
+localhost origins in local development configuration only. `VITE_API_URL` is
+intentionally unset in production so the browser uses the same-origin API.
 
 Do not commit `.env` or paste secret values into source files. Keep
 `DATABASE_URL` and `JWT_SECRET` sensitive in Vercel, and never expose a Supabase
