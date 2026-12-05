@@ -22,6 +22,11 @@
   are kept in `sessionStorage` rather than `localStorage`.
 - Accessible sign-in dialog, skip link, keyboard focus styles and labelled
   icon-only controls.
+- AI progress assistant safeguards: provider-independent adapter, disabled by
+  default with no fabricated output, tenant-scoped inputs, human review before
+  parent visibility, immutable approved snapshots, sanitised untrusted text,
+  prompt-injection flags, and blocking of medical, punitive, ranking or
+  demeaning language before publication.
 
 ## Remaining before production hardening is complete
 

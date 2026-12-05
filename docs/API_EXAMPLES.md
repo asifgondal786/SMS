@@ -191,3 +191,91 @@ without the Stage H claims remain valid until they expire.
 ### Password policy
 New registration and school-user passwords must be 10–128 characters and
 contain at least one letter and one digit. Weak passwords return HTTP 422.
+
+## Stage G — AI student progress assistant
+
+AI is advisory only. A generated report is stored as a `draft` and is never
+visible to parents or students until an authorised reviewer approves it. The
+approved snapshot is stored separately in `parent_visible_version`, so later
+edits cannot silently change what a parent saw.
+
+### Provider status
+GET `/api/v1/ai/status`
+
+Returns `provider`, `available`, `model` and `prompt_version`. With the default
+`AI_PROVIDER=disabled` (or an OpenAI-compatible provider without a key) it
+returns `available: false`. The rest of the app remains functional.
+
+### Generate a draft report (staff)
+POST `/api/v1/students/{student_id}/ai-progress-reports`
+
+- Allowed for `school_admin`, `principal` and `teacher` in the active tenant.
+- Uses only recent attendance aggregates/trend, parent-visible timeline
+  observations and the student's class label.
+- Stores provider, model, prompt version, input references, structured content
+  and safety flags.
+- Returns HTTP 503 when no provider is configured and HTTP 502 when a configured
+  provider fails or returns invalid output. It never returns a fabricated report.
+
+Structured content:
+```json
+{
+  "summary": "…",
+  "strengths": ["…"],
+  "areas_to_review": ["…"],
+  "attendance_trend": "…",
+  "subject_trends": [],
+  "suggested_learning_support": ["…"],
+  "evidence_references": ["attendance:2026-12", "teacher_observations:2"]
+}
+```
+
+### List reports for a student
+GET `/api/v1/students/{student_id}/ai-progress-reports`
+
+Staff see drafts and reviewed reports. Verified parents and the linked student
+see only `approved` reports, and receive the approved snapshot without provider
+or draft metadata.
+
+### Read one report
+GET `/api/v1/ai-progress-reports/{report_id}`
+
+Parents/students receive HTTP 404 for non-approved reports.
+
+### Review a draft (admin/principal)
+POST `/api/v1/ai-progress-reports/{report_id}/review`
+```json
+{
+  "decision": "approved",
+  "review_note": "Reviewed with the class teacher.",
+  "content": {
+    "summary": "Edited parent-facing summary.",
+    "strengths": ["Consistent participation."],
+    "areas_to_review": ["Attendance follow-up."],
+    "attendance_trend": "Attendance is 92% across 25 recorded days.",
+    "subject_trends": [],
+    "suggested_learning_support": ["Short daily reading practice."],
+    "evidence_references": ["attendance:2026-12"]
+  }
+}
+```
+
+- Only `school_admin` and `principal` may review.
+- Only `draft` reports can be reviewed; a second review returns HTTP 409.
+- `content` is optional on approval; when omitted the stored draft content is
+  used.
+- Approval re-runs the safety-language check. Medical, punitive, ranking or
+  demeaning language returns HTTP 422 with `safety_flags`.
+- Rejection stores `status: rejected` and a review note; the report stays hidden.
+- Approval creates idempotent in-app `ai_progress` notifications for verified
+  parents and the linked student account.
+
+### Safety and privacy
+- Student names, class labels and timeline observations are sanitised and
+  treated as untrusted input.
+- Prompt-injection patterns in observations add a
+  `prompt_injection_suspected` flag for the reviewer.
+- Providers are adapter-based (`disabled`, `mock`, OpenAI-compatible); no
+  provider is hard-coded into the domain routes.
+- AI output cannot diagnose conditions, rank/fail students, or recommend
+  admission, retention, expulsion or discipline.

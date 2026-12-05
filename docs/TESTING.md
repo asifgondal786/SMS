@@ -10,13 +10,18 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 26 tests:
+The current suite contains 32 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial and
   database-enforced duplicate suggestion voting.
 - `test_stage_f.py` — attendance corrections, linked-parent access, tenant
   isolation, notification idempotency, meeting lifecycle and timeline
   visibility.
+- `test_stage_g.py` — disabled AI provider returns 503 without creating a
+  report, mock generation creates a draft, human review is required before
+  parent visibility, rejection stays hidden, banned medical/ranking language
+  blocks approval, prompt-injection observations are flagged, and role/tenant
+  isolation is enforced.
 - `test_stage_h.py` — security headers, request-id handling, CORS allow-list,
   database readiness, development docs CSP compatibility, production
   HSTS/docs disabling, JWT claims and legacy-token compatibility, password

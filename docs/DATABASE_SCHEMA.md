@@ -1,4 +1,4 @@
-# Database schema — MVP plus Stage F
+# Database schema — MVP plus Stage F and Stage G
 
 Core MVP tables:
 - tenants
@@ -25,6 +25,9 @@ Upgrade/Stage F tables (Alembic `001`–`005`):
 - student_timeline_events
 - audit_logs
 
+Stage G table (Alembic `006`):
+- ai_progress_reports
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -41,6 +44,11 @@ Core relationships:
   (`requested`/`confirmed`) booking per slot.
 - `student_timeline_events` supports parent-visible and staff-only visibility and
   can be upserted by `source_type` + `source_id`.
+- `ai_progress_reports` stores advisory report content, provider/model, prompt
+  version, input references, safety flags, reviewer and review status. Drafts
+  are never parent-visible. On approval, `parent_visible_version` stores the
+  exact approved JSON snapshot and `published_at` records publication. Indexes
+  cover tenant/student and tenant/status lookups.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
 campuses, academic_sessions, sections, subjects, teacher_assignments,

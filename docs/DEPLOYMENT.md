@@ -16,6 +16,9 @@ if desired):
 - `JWT_SECRET`
 - `ACCESS_TOKEN_MINUTES`
 - `CORS_ORIGINS`
+- `AI_PROVIDER` (optional; default `disabled`)
+- `AI_API_KEY` (optional; only for a real provider)
+- `AI_MODEL`, `AI_BASE_URL`, `AI_TIMEOUT_SECONDS`, `AI_MAX_INPUT_CHARS`, `AI_PROMPT_VERSION` (optional)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -83,12 +86,13 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `005`. Migration `004` adds `attendance_corrections` and
+The current head is `006`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
-(`requested`/`confirmed`) booking per meeting slot. Both migrations are
-idempotent and safe to run against a database where `create_all()` already
-created the same structures in development.
+(`requested`/`confirmed`) booking per meeting slot; migration `006` adds
+`ai_progress_reports` with its tenant/student and tenant/status indexes. All
+three migrations are idempotent and safe to run against a database where
+`create_all()` already created the same structures in development.
 
 If the direct `db.<project-ref>.supabase.co` host is not resolvable (some
 projects have direct IPv4 disabled), use the Supabase **session-mode** pooler
@@ -170,6 +174,25 @@ require an active teacher/admin role and the tenant's `attendance.mark`
 permission. Parent access requires an approved parent-student link; student
 access requires the attendance record's student account link. Every query is
 scoped to the active tenant.
+
+## AI student progress assistant
+
+The AI adapter is provider-independent and disabled by default. No AI key is
+required to deploy or run the application.
+
+- `AI_PROVIDER=disabled` (default): `/api/v1/ai/status` reports
+  `available: false`, and generating a report returns HTTP 503. No report is
+  created and no fake content is returned.
+- `AI_PROVIDER=mock`: deterministic local/test provider. Do not enable it in
+  production; it exists to exercise the review workflow without a vendor.
+- `AI_PROVIDER=openai` or `openai_compatible`: requires `AI_API_KEY`. Set
+  `AI_BASE_URL` for a compatible gateway and `AI_MODEL` for the model name.
+  `AI_MAX_INPUT_CHARS` caps the payload sent to the provider.
+
+Generated reports are always drafts. Only `school_admin`/`principal` reviewers
+can approve them, and parents see only the approved snapshot. Provider failures
+return HTTP 502; missing configuration returns HTTP 503. Store any real provider
+key as a sensitive Vercel environment variable and never commit it.
 
 ## Build and deploy
 

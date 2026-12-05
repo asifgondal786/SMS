@@ -16,16 +16,17 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Cross-tenant, duplicate-vote and membership boundary test foundation.
 - Frontend bearer token moved from `localStorage` to session storage pending secure-cookie migration.
 - Stage F: attendance correction request/review workflow, idempotent in-app notifications, parent-teacher meeting slot/booking lifecycle, student timeline create/upsert, and matching Meetings/Timeline/notification UI.
+- Stage G (AI student progress assistant): provider-independent adapter (`disabled` by default, deterministic `mock`, and OpenAI-compatible), structured advisory reports with cited attendance evidence, human review/approval before parent visibility, immutable approved snapshots, safety-language and prompt-injection flags, parent notifications on publication, and an AI Reports screen with generate/review/publish/reject controls.
 - Stage H (security/accessibility foundation): API security headers and HSTS, request-id propagation, CORS method/header allow-lists, `/health/ready` database readiness check, JWT issuer/audience/type/jti claims with legacy-token compatibility, login timing equalisation, password strength validation, static security headers and CSP for the Vercel frontend, skip link/focus-visible styles, dialog semantics and keyboard/Escape handling, labelled icon controls, live-region alerts, and backend end-to-end smoke coverage.
 
 ## Still requires implementation/integration
-- Production application of Alembic migrations through `005` against the Supabase direct/pooler connection.
+- Production application of Alembic migrations through `006` against the Supabase direct/pooler connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
 - Frontend dashboards for remaining modules (homework, exams, finance, complaints/suggestions).
 - WebSocket messaging, notification worker and provider integrations (email/SMS/WhatsApp/push).
 - File upload scanning/private storage.
-- AI provider integration and human review workflow.
+- Real AI provider credentials and configuration; subject/homework/exam data is not yet modelled, so subject trends remain empty until those modules exist. Background AI job/retry worker is also outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 
 ## Important
@@ -71,6 +72,22 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 - Frontend production build: passed with Vite.
 - Docker Compose configuration and live health checks: not yet run in this implementation pass.
 
+## Validation record — 2026-12-05 (Stage G)
+
+- Backend Python compilation: passed.
+- Backend pytest: **32 tests passed** (26 existing + 6 Stage G tests).
+- Stage G tests cover: disabled provider returns 503 and creates no report,
+  mock generation creates a draft, parent visibility is blocked until approval,
+  rejection keeps reports hidden, banned medical/ranking language blocks
+  approval, prompt-injection observations are flagged, and role/tenant
+  isolation is enforced.
+- Frontend production build: passed with Vite.
+- Alembic head: `006` (`ai_progress_reports`).
+- AI is disabled by default (`AI_PROVIDER=disabled`); `/api/v1/ai/status`
+  reports `available: false` and generation returns HTTP 503 until a real
+  provider is configured. The app remains functional without any AI key and
+  never fabricates a report.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
@@ -79,7 +96,7 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - WebSocket messaging and removed-member history enforcement;
 - normalized academic models and CSV imports;
 - complete attendance corrections and notification idempotency (now implemented for attendance/meetings; provider delivery remains);
-- AI adapter, review workflow and safeguards;
+- AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and richer subject/homework evidence remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;
 - upload malware scanning and signed URLs;
 - password reset, email verification, rate limits and session revocation;
