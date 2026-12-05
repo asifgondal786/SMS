@@ -175,6 +175,7 @@ def test_attendance_correction_workflow_notifications_and_timeline(client, db):
     assert parent_list.status_code == 200
     assert [row["id"] for row in parent_list.json()] == [correction_id]
     assert parent_list.json()[0]["current_status"] == "absent"
+    assert parent_list.json()[0]["original_status"] == "absent"
 
     assert client.post(
         f"/api/v1/attendance/corrections/{correction_id}/review",
@@ -199,6 +200,11 @@ def test_attendance_correction_workflow_notifications_and_timeline(client, db):
     )
     assert approved.status_code == 200, approved.text
     assert approved.json()["status"] == "approved"
+    approved_rows = client.get(
+        "/api/v1/attendance/corrections", headers=admin_headers
+    ).json()
+    assert approved_rows[0]["original_status"] == "absent"
+    assert approved_rows[0]["current_status"] == "present"
 
     history = client.get(
         f"/api/v1/attendance/students/{student['id']}", headers=admin_headers
@@ -428,6 +434,50 @@ def test_meeting_lifecycle_timeline_upsert_and_notification_idempotency(client, 
     assert cancelled.status_code == 200
     assert cancelled.json()["status"] == "cancelled"
     assert db.query(MeetingSlot).filter_by(id=second_slot["id"]).one().status == "available"
+
+    third_slot = client.post("/api/v1/meeting-slots", headers=teacher_headers, json={
+        "starts_at": future_iso(180),
+        "ends_at": future_iso(210),
+    }).json()
+    third_booking = client.post("/api/v1/meeting-bookings", headers=parent_headers, json={
+        "slot_id": third_slot["id"],
+        "student_id": student["id"],
+    }).json()
+    assert client.post(
+        f"/api/v1/meeting-bookings/{third_booking['id']}/status",
+        headers=teacher_headers,
+        json={"status": "confirmed"},
+    ).status_code == 200
+    no_show = client.post(
+        f"/api/v1/meeting-bookings/{third_booking['id']}/status",
+        headers=teacher_headers,
+        json={"status": "no_show"},
+    )
+    assert no_show.status_code == 200
+    assert no_show.json()["status"] == "no_show"
+    assert db.query(MeetingSlot).filter_by(id=third_slot["id"]).one().status == "completed"
+
+    fourth_slot = client.post("/api/v1/meeting-slots", headers=teacher_headers, json={
+        "starts_at": future_iso(240),
+        "ends_at": future_iso(270),
+    }).json()
+    fourth_booking = client.post("/api/v1/meeting-bookings", headers=parent_headers, json={
+        "slot_id": fourth_slot["id"],
+        "student_id": student["id"],
+    }).json()
+    assert client.post(
+        f"/api/v1/meeting-bookings/{fourth_booking['id']}/status",
+        headers=teacher_headers,
+        json={"status": "confirmed"},
+    ).status_code == 200
+    rescheduled = client.post(
+        f"/api/v1/meeting-bookings/{fourth_booking['id']}/status",
+        headers=teacher_headers,
+        json={"status": "rescheduled"},
+    )
+    assert rescheduled.status_code == 200
+    assert rescheduled.json()["status"] == "rescheduled"
+    assert db.query(MeetingSlot).filter_by(id=fourth_slot["id"]).one().status == "available"
 
     _create_notification(
         db, school["tenant_id"], parent["id"], "test", "Duplicate", dedupe_key="stagef-dup"

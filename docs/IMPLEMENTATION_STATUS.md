@@ -18,7 +18,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Stage F: attendance correction request/review workflow, idempotent in-app notifications, parent-teacher meeting slot/booking lifecycle, student timeline create/upsert, and matching Meetings/Timeline/notification UI.
 
 ## Still requires implementation/integration
-- Production application of Alembic migrations through `004` against the Supabase direct connection.
+- Production application of Alembic migrations through `005` against the Supabase direct/pooler connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
 - Frontend dashboards for remaining modules (homework, exams, finance, complaints/suggestions).
@@ -35,7 +35,7 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 - Backend Python compilation: passed.
 - Backend pytest: 13 tests passed, including Stage F attendance corrections, linked-parent access, tenant isolation, notification idempotency, meeting lifecycle and timeline visibility.
 - Frontend production build: passed with Vite.
-- Alembic head: `004` (`attendance_corrections`, `notifications`).
+- Alembic head: `005` (`attendance_corrections`, `notifications`, correction originals and active-booking guard).
 
 ## Validation record — 2026-11-21
 

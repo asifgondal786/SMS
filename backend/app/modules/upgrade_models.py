@@ -6,7 +6,7 @@ migrations before deploying; do not rely on create_all in production.
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (String, Boolean, DateTime, ForeignKey, Text, Integer,
-                        UniqueConstraint, Index, JSON)
+                        UniqueConstraint, Index, JSON, text)
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -177,6 +177,7 @@ class AttendanceCorrection(Base):
         ForeignKey("attendance_records.id"), index=True
     )
     requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    original_status: Mapped[str] = mapped_column(String(20), default="")
     requested_status: Mapped[str] = mapped_column(String(20), nullable=False)
     reason: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(30), default="pending", index=True)
@@ -237,6 +238,15 @@ class MeetingBooking(Base):
     parent_note: Mapped[str] = mapped_column(Text, default="")
     teacher_note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index(
+            "uq_meeting_booking_active_slot",
+            "slot_id",
+            unique=True,
+            postgresql_where=text("status in ('requested', 'confirmed')"),
+            sqlite_where=text("status in ('requested', 'confirmed')"),
+        ),
+    )
 
 
 class StudentTimelineEvent(Base):

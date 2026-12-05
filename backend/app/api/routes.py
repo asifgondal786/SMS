@@ -1022,30 +1022,34 @@ def book_meeting(payload: dict, ctx=Depends(current_context), db: Session = Depe
         parent_note=payload.get("parent_note", ""),
     )
     db.add(row)
-    db.flush()
-    db.add(StudentTimelineEvent(
-        tenant_id=ctx["tenant_id"],
-        student_id=payload["student_id"],
-        event_type="meeting",
-        title="Parent-teacher meeting requested",
-        description="A meeting booking was requested.",
-        visibility="parent_visible",
-        source_type="meeting_booking",
-        source_id=row.id,
-        created_by=ctx["user"].id,
-    ))
-    _create_notification(
-        db,
-        ctx["tenant_id"],
-        slot.teacher_id,
-        "meeting",
-        "New parent-teacher meeting request",
-        f"{ctx['user'].full_name} requested a meeting.",
-        resource_type="meeting_booking",
-        resource_id=row.id,
-        dedupe_key=f"meeting-booking:{row.id}:requested",
-    )
-    db.commit()
+    try:
+        db.flush()
+        db.add(StudentTimelineEvent(
+            tenant_id=ctx["tenant_id"],
+            student_id=payload["student_id"],
+            event_type="meeting",
+            title="Parent-teacher meeting requested",
+            description="A meeting booking was requested.",
+            visibility="parent_visible",
+            source_type="meeting_booking",
+            source_id=row.id,
+            created_by=ctx["user"].id,
+        ))
+        _create_notification(
+            db,
+            ctx["tenant_id"],
+            slot.teacher_id,
+            "meeting",
+            "New parent-teacher meeting request",
+            f"{ctx['user'].full_name} requested a meeting.",
+            resource_type="meeting_booking",
+            resource_id=row.id,
+            dedupe_key=f"meeting-booking:{row.id}:requested",
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Meeting slot is already booked")
     db.refresh(row)
     return {"id": row.id, "status": row.status, "slot_id": row.slot_id}
 
@@ -1232,6 +1236,7 @@ def _correction_data(
         "student_name": student.full_name,
         "attendance_date": record.attendance_date,
         "current_status": record.status,
+        "original_status": correction.original_status,
         "requested_status": correction.requested_status,
         "reason": correction.reason,
         "status": correction.status,
@@ -1278,6 +1283,7 @@ def request_attendance_correction(
         tenant_id=ctx["tenant_id"],
         attendance_record_id=record.id,
         requested_by=ctx["user"].id,
+        original_status=record.status,
         requested_status=requested_status,
         reason=reason,
     )
@@ -1537,9 +1543,16 @@ def update_meeting_booking_status(
     db: Session = Depends(get_db),
 ):
     new_status = payload.get("status")
-    if new_status not in ("confirmed", "cancelled", "completed"):
+    if new_status not in (
+        "confirmed",
+        "cancelled",
+        "completed",
+        "no_show",
+        "rescheduled",
+    ):
         raise HTTPException(
-            400, "Status must be confirmed, cancelled or completed"
+            400,
+            "Status must be confirmed, cancelled, completed, no_show or rescheduled",
         )
     booking = db.query(MeetingBooking).filter(
         MeetingBooking.id == booking_id,
@@ -1555,8 +1568,8 @@ def update_meeting_booking_status(
         raise HTTPException(404, "Meeting slot not found")
     role = ctx["membership"].role
     transitions = {
-        "requested": {"confirmed", "cancelled"},
-        "confirmed": {"completed", "cancelled"},
+        "requested": {"confirmed", "cancelled", "rescheduled"},
+        "confirmed": {"completed", "cancelled", "no_show", "rescheduled"},
     }
     if role == "parent":
         if booking.parent_id != ctx["user"].id:
@@ -1581,7 +1594,7 @@ def update_meeting_booking_status(
         booking.teacher_note = payload.get("teacher_note")
     if new_status == "confirmed":
         slot.status = "booked"
-    elif new_status == "cancelled":
+    elif new_status in ("cancelled", "rescheduled"):
         slot.status = "available"
     else:
         slot.status = "completed"
@@ -1590,6 +1603,8 @@ def update_meeting_booking_status(
         "confirmed": "Parent-teacher meeting confirmed",
         "cancelled": "Parent-teacher meeting cancelled",
         "completed": "Parent-teacher meeting completed",
+        "no_show": "Parent-teacher meeting marked no-show",
+        "rescheduled": "Parent-teacher meeting rescheduled",
     }
     _upsert_timeline_event(
         db,

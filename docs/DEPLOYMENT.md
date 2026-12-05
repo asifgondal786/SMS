@@ -65,10 +65,12 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `004` and adds `attendance_corrections` and
-`notifications`. Migration `004` is idempotent: it checks for existing tables
-before creating them, so it is safe to run against a database where
-`create_all()` already created the same tables in development.
+The current head is `005`. Migration `004` adds `attendance_corrections` and
+`notifications`; migration `005` adds the original attendance status on
+corrections and a partial unique index that allows only one active
+(`requested`/`confirmed`) booking per meeting slot. Both migrations are
+idempotent and safe to run against a database where `create_all()` already
+created the same structures in development.
 
 ## Deployment and automatic CI/CD
 

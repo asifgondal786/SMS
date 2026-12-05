@@ -11,7 +11,7 @@ Core MVP tables:
 - messages
 - auth_rate_limit_buckets
 
-Upgrade/Stage F tables (Alembic `001`–`004`):
+Upgrade/Stage F tables (Alembic `001`–`005`):
 - roles, permissions, role_permissions, user_roles, delegated_permissions
 - parent_student_links
 - communication_requests
@@ -31,13 +31,14 @@ Core relationships:
 - Conversation has many members and messages.
 - Message belongs to a sender and conversation.
 - `attendance_records` is unique per tenant/student/date.
-- `attendance_corrections` references one attendance record and has
-  `pending`/`approved`/`rejected` status; only one pending correction per record
-  is enforced by the API.
+- `attendance_corrections` references one attendance record, stores the original
+  and requested status, and has `pending`/`approved`/`rejected` status; only one
+  pending correction per record is enforced by the API.
 - `notifications` is unique per tenant/user/dedupe key, giving idempotent
   notification creation.
 - `meeting_bookings` references a slot, parent and student; status transitions
-  are validated by the API.
+  are validated by the API and a partial unique index allows only one active
+  (`requested`/`confirmed`) booking per slot.
 - `student_timeline_events` supports parent-visible and staff-only visibility and
   can be upserted by `source_type` + `source_id`.
 

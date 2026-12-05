@@ -68,7 +68,9 @@ POST `/api/v1/attendance/corrections`
 GET `/api/v1/attendance/corrections?status=pending`
 
 Reviewers (`school_admin`, `principal`) see all tenant corrections; other roles
-see only requests they created.
+see only requests they created. Each row includes `original_status`,
+`current_status` and `requested_status` so the original attendance value is
+preserved even after approval.
 
 ### Review a correction
 POST `/api/v1/attendance/corrections/{id}/review`
@@ -133,9 +135,11 @@ POST `/api/v1/meeting-bookings/{id}/status`
 ```
 
 Allowed transitions:
-- `requested` → `confirmed` or `cancelled`
-- `confirmed` → `completed` or `cancelled`
+- `requested` → `confirmed`, `cancelled` or `rescheduled`
+- `confirmed` → `completed`, `cancelled`, `no_show` or `rescheduled`
 - Parents may only cancel their own `requested`/`confirmed` booking.
+- `cancelled` and `rescheduled` release the slot; `completed` and `no_show`
+  close it.
 
 ### Cancel an available slot
 POST `/api/v1/meeting-slots/{id}/cancel`
