@@ -6,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from app.database import get_db
 from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
 from app.schemas import (
+    AIReportReviewRequest,
     AttendanceMarkRequest,
     AttendanceSingleMarkRequest,
     ClassCreate,
@@ -24,6 +25,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.core.config import settings
 from app.core.rate_limit import auth_rate_limit
 from app.dependencies import current_context
 from app.core.authorization import seed_school_roles, ensure_role, require_permission, effective_permissions
@@ -41,8 +43,21 @@ from app.modules.upgrade_models import (
     MeetingSlot,
     MeetingBooking,
     StudentTimelineEvent,
+    AIProgressReport,
 )
-from datetime import date, datetime, timezone
+from app.modules.ai_provider import (
+    AIProviderError,
+    AIUnavailableError,
+    ai_status,
+    build_progress_payload,
+    generate_with_provider,
+)
+from app.modules.ai_safety import (
+    AIReportContent,
+    find_safety_flags,
+    sanitize_text,
+)
+from datetime import date, datetime, timedelta, timezone
 import secrets
 
 router = APIRouter(prefix="/api/v1")
@@ -1650,3 +1665,338 @@ def update_meeting_booking_status(
         "slot_id": booking.slot_id,
         "teacher_note": booking.teacher_note,
     }
+
+
+# ---------------------------------------------------------------------------
+# Stage G — AI student progress assistant (advisory, human-reviewed)
+# ---------------------------------------------------------------------------
+
+AI_STAFF_ROLES = ("school_admin", "principal", "teacher")
+AI_REVIEWER_ROLES = ("school_admin", "principal")
+
+
+def _require_ai_staff(ctx: dict) -> None:
+    if ctx["membership"].role not in AI_STAFF_ROLES:
+        raise HTTPException(403, "Only school staff can generate progress reports")
+
+
+def _require_ai_reviewer(ctx: dict) -> None:
+    if ctx["membership"].role not in AI_REVIEWER_ROLES:
+        raise HTTPException(
+            403, "Only school administrators and principals can review progress reports"
+        )
+
+
+def _require_ai_read_access(student: Student, ctx: dict, db: Session) -> None:
+    role = ctx["membership"].role
+    if role in AI_STAFF_ROLES:
+        return
+    if role == "student" and student.user_id == ctx["user"].id:
+        return
+    if role == "parent" and db.query(ParentStudentLink).filter_by(
+        tenant_id=ctx["tenant_id"],
+        parent_user_id=ctx["user"].id,
+        student_id=student.id,
+        verification_status="verified",
+    ).first():
+        return
+    raise HTTPException(403, "Progress reports are not accessible for this student")
+
+
+def _ai_monthly_trend(records: list[AttendanceRecord], months: int = 3) -> list[dict]:
+    buckets: dict[str, list[AttendanceRecord]] = {}
+    for row in records:
+        buckets.setdefault(row.attendance_date[:7], []).append(row)
+    trend = []
+    for month in sorted(buckets)[-months:]:
+        summary = _attendance_summary(buckets[month], month)
+        trend.append({
+            "month": month,
+            "total_days": summary["total_days"],
+            "attendance_rate": summary["attendance_rate"],
+        })
+    return trend
+
+
+def _ai_report_content(row: AIProgressReport) -> AIReportContent:
+    return AIReportContent(
+        summary=row.summary or "",
+        strengths=row.strengths or [],
+        areas_to_review=row.areas_to_review or [],
+        attendance_trend=row.attendance_trend or "",
+        subject_trends=row.subject_trends or [],
+        suggested_learning_support=row.suggested_learning_support or [],
+        evidence_references=row.evidence_references or [],
+    )
+
+
+def _ai_report_data(row: AIProgressReport, *, parent_view: bool = False) -> dict:
+    if parent_view:
+        content = row.parent_visible_version or {}
+        return {
+            "id": row.id,
+            "student_id": row.student_id,
+            "status": row.status,
+            "summary": content.get("summary", ""),
+            "strengths": content.get("strengths", []),
+            "areas_to_review": content.get("areas_to_review", []),
+            "attendance_trend": content.get("attendance_trend", ""),
+            "subject_trends": content.get("subject_trends", []),
+            "suggested_learning_support": content.get("suggested_learning_support", []),
+            "evidence_references": content.get("evidence_references", []),
+            "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+            "published_at": row.published_at.isoformat() if row.published_at else None,
+            "parent_visible": True,
+        }
+    return {
+        "id": row.id,
+        "student_id": row.student_id,
+        "status": row.status,
+        "provider": row.provider,
+        "model": row.model,
+        "prompt_version": row.prompt_version,
+        "input_refs": row.input_refs or {},
+        "summary": row.summary,
+        "strengths": row.strengths or [],
+        "areas_to_review": row.areas_to_review or [],
+        "attendance_trend": row.attendance_trend,
+        "subject_trends": row.subject_trends or [],
+        "suggested_learning_support": row.suggested_learning_support or [],
+        "evidence_references": row.evidence_references or [],
+        "safety_flags": row.safety_flags or [],
+        "generated_at": row.generated_at.isoformat() if row.generated_at else None,
+        "requested_by": row.requested_by,
+        "reviewed_by": row.reviewed_by,
+        "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+        "review_note": row.review_note,
+        "parent_visible_version": row.parent_visible_version,
+        "published_at": row.published_at.isoformat() if row.published_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+@router.get("/ai/status")
+def get_ai_status(ctx=Depends(current_context)):
+    return ai_status()
+
+
+@router.post("/students/{student_id}/ai-progress-reports")
+def generate_ai_progress_report(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_ai_staff(ctx)
+    student = _attendance_student(student_id, ctx, db)
+
+    today = date.today()
+    start = today - timedelta(days=60)
+    records = db.query(AttendanceRecord).filter(
+        AttendanceRecord.tenant_id == ctx["tenant_id"],
+        AttendanceRecord.student_id == student.id,
+        AttendanceRecord.attendance_date >= start.isoformat(),
+        AttendanceRecord.attendance_date <= today.isoformat(),
+    ).order_by(AttendanceRecord.attendance_date.desc()).all()
+
+    class_label = student.class_name or ""
+    if student.class_id:
+        school_class = db.query(SchoolClass).filter_by(
+            id=student.class_id,
+            tenant_id=ctx["tenant_id"],
+        ).first()
+        if school_class:
+            class_label = f"{school_class.name} · {school_class.section}"
+
+    observations = db.query(StudentTimelineEvent).filter(
+        StudentTimelineEvent.tenant_id == ctx["tenant_id"],
+        StudentTimelineEvent.student_id == student.id,
+        StudentTimelineEvent.visibility == "parent_visible",
+    ).order_by(StudentTimelineEvent.created_at.desc()).limit(20).all()
+
+    payload = build_progress_payload(
+        student_id=student.id,
+        display_name=student.full_name,
+        class_label=class_label,
+        attendance_summary=_attendance_summary(records, today.strftime("%Y-%m")),
+        monthly_trend=_ai_monthly_trend(records),
+        recent_records=[
+            {"date": row.attendance_date, "status": row.status}
+            for row in records[:10]
+        ],
+        observations=[
+            {
+                "title": sanitize_text(row.title, 180),
+                "description": sanitize_text(row.description, 500),
+            }
+            for row in observations
+        ],
+    )
+
+    try:
+        provider, content, flags = generate_with_provider(payload)
+    except AIUnavailableError:
+        raise HTTPException(503, "AI provider is not configured")
+    except AIProviderError:
+        raise HTTPException(502, "AI provider request failed")
+
+    if not content.summary.strip():
+        raise HTTPException(502, "AI provider returned an empty summary")
+
+    row = AIProgressReport(
+        tenant_id=ctx["tenant_id"],
+        student_id=student.id,
+        requested_by=ctx["user"].id,
+        status="draft",
+        provider=provider.name,
+        model=provider.model,
+        prompt_version=settings.ai_prompt_version,
+        input_refs={
+            "student_id": student.id,
+            "attendance_start": start.isoformat(),
+            "attendance_end": today.isoformat(),
+            "attendance_record_ids": [item.id for item in records[:50]],
+            "timeline_event_ids": [item.id for item in observations],
+        },
+        summary=content.summary,
+        strengths=content.strengths,
+        areas_to_review=content.areas_to_review,
+        attendance_trend=content.attendance_trend,
+        subject_trends=content.subject_trends,
+        suggested_learning_support=content.suggested_learning_support,
+        evidence_references=content.evidence_references,
+        safety_flags=flags,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _ai_report_data(row)
+
+
+@router.get("/students/{student_id}/ai-progress-reports")
+def list_ai_progress_reports(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_ai_read_access(student, ctx, db)
+    parent_view = ctx["membership"].role in ("parent", "student")
+    query = db.query(AIProgressReport).filter(
+        AIProgressReport.tenant_id == ctx["tenant_id"],
+        AIProgressReport.student_id == student.id,
+    )
+    if parent_view:
+        query = query.filter(AIProgressReport.status == "approved")
+    rows = query.order_by(AIProgressReport.created_at.desc()).all()
+    return [_ai_report_data(row, parent_view=parent_view) for row in rows]
+
+
+@router.get("/ai-progress-reports/{report_id}")
+def get_ai_progress_report(
+    report_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = db.query(AIProgressReport).filter(
+        AIProgressReport.id == report_id,
+        AIProgressReport.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Progress report not found")
+    student = _attendance_student(row.student_id, ctx, db)
+    _require_ai_read_access(student, ctx, db)
+    parent_view = ctx["membership"].role in ("parent", "student")
+    if parent_view and row.status != "approved":
+        raise HTTPException(404, "Progress report not found")
+    return _ai_report_data(row, parent_view=parent_view)
+
+
+@router.post("/ai-progress-reports/{report_id}/review")
+def review_ai_progress_report(
+    report_id: str,
+    payload: AIReportReviewRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_ai_reviewer(ctx)
+    row = db.query(AIProgressReport).filter(
+        AIProgressReport.id == report_id,
+        AIProgressReport.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Progress report not found")
+    if row.status != "draft":
+        raise HTTPException(409, "Only draft reports can be reviewed")
+
+    reviewed_at = datetime.now(timezone.utc)
+    if payload.decision == "rejected":
+        row.status = "rejected"
+        row.reviewed_by = ctx["user"].id
+        row.reviewed_at = reviewed_at
+        row.review_note = payload.review_note
+        db.commit()
+        db.refresh(row)
+        return _ai_report_data(row)
+
+    content = payload.content or _ai_report_content(row)
+    if not content.summary.strip():
+        raise HTTPException(422, "A report summary is required before approval")
+    safety_flags = find_safety_flags(content)
+    if safety_flags:
+        raise HTTPException(
+            422,
+            {
+                "message": (
+                    "Report contains language that cannot be published. "
+                    "Edit the report or reject it."
+                ),
+                "safety_flags": safety_flags,
+            },
+        )
+
+    row.summary = content.summary
+    row.strengths = content.strengths
+    row.areas_to_review = content.areas_to_review
+    row.attendance_trend = content.attendance_trend
+    row.subject_trends = content.subject_trends
+    row.suggested_learning_support = content.suggested_learning_support
+    row.evidence_references = content.evidence_references
+    row.safety_flags = []
+    row.status = "approved"
+    row.reviewed_by = ctx["user"].id
+    row.reviewed_at = reviewed_at
+    row.review_note = payload.review_note
+    row.parent_visible_version = content.model_dump()
+    row.published_at = reviewed_at
+
+    student = db.query(Student).filter(
+        Student.id == row.student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    if student:
+        recipients = {
+            link.parent_user_id
+            for link in db.query(ParentStudentLink).filter_by(
+                tenant_id=ctx["tenant_id"],
+                student_id=student.id,
+                verification_status="verified",
+            ).all()
+        }
+        if student.user_id:
+            recipients.add(student.user_id)
+        for user_id in recipients:
+            _create_notification(
+                db,
+                ctx["tenant_id"],
+                user_id,
+                "ai_progress",
+                "New reviewed progress report available",
+                f"A reviewed progress report for {student.full_name} is now available.",
+                resource_type="ai_progress_report",
+                resource_id=row.id,
+                dedupe_key=f"ai-progress:{row.id}:published",
+            )
+
+    db.commit()
+    db.refresh(row)
+    return _ai_report_data(row)

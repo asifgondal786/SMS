@@ -275,3 +275,43 @@ class AuditLog(Base):
     metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
     ip_address: Mapped[str] = mapped_column(String(64), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
+class AIProgressReport(Base):
+    """Advisory, human-reviewed student progress report.
+
+    A generated report is never parent-visible until an authorised reviewer
+    approves it. ``parent_visible_version`` stores the exact approved snapshot
+    so later edits to the draft cannot silently change what parents saw.
+    """
+
+    __tablename__ = "ai_progress_reports"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    student_id: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[str] = mapped_column(String(30), default="draft", index=True)
+    provider: Mapped[str] = mapped_column(String(60), default="disabled")
+    model: Mapped[str] = mapped_column(String(120), default="")
+    prompt_version: Mapped[str] = mapped_column(String(40), default="progress-v1")
+    input_refs: Mapped[dict] = mapped_column(JSON, default=dict)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    strengths: Mapped[list] = mapped_column(JSON, default=list)
+    areas_to_review: Mapped[list] = mapped_column(JSON, default=list)
+    attendance_trend: Mapped[str] = mapped_column(Text, default="")
+    subject_trends: Mapped[list] = mapped_column(JSON, default=list)
+    suggested_learning_support: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_references: Mapped[list] = mapped_column(JSON, default=list)
+    safety_flags: Mapped[list] = mapped_column(JSON, default=list)
+    generated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    reviewed_by: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    parent_visible_version: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, onupdate=now)
+    __table_args__ = (
+        Index("ix_ai_report_tenant_student", "tenant_id", "student_id"),
+        Index("ix_ai_report_tenant_status", "tenant_id", "status"),
+    )

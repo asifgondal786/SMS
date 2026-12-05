@@ -5,6 +5,8 @@ import re
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from typing import Literal
 
+from app.modules.ai_safety import AIReportContent
+
 
 def _validate_password_strength(value: str) -> str:
     if not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
@@ -63,6 +65,12 @@ class SchoolUserCreate(BaseModel):
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
     message_type: str = "text"
+
+
+class AIReportReviewRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    review_note: str = Field(default="", max_length=2000)
+    content: AIReportContent | None = None
 
 
 class AttendanceStatus(str, Enum):

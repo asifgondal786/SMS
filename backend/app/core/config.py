@@ -8,6 +8,13 @@ class Settings(BaseSettings):
     jwt_audience: str = "unified-school-api"
     cors_origins: str = "http://localhost:5173"
     app_env: str = "development"
+    ai_provider: str = "disabled"
+    ai_api_key: str = ""
+    ai_model: str = "gpt-4o-mini"
+    ai_base_url: str = "https://api.openai.com/v1"
+    ai_timeout_seconds: int = 30
+    ai_max_input_chars: int = 12000
+    ai_prompt_version: str = "progress-v1"
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

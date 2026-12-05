@@ -8,8 +8,9 @@ const reviewerRoles = ['school_admin', 'principal'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Teachers', Users],
   ['Attendance', CalendarCheck], ['Meetings', CalendarClock], ['Timeline', History],
-  ['Homework', BookOpen], ['Finance', Wallet], ['Chatboard', MessageSquare]
+  ['AI Reports', Sparkles], ['Homework', BookOpen], ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
+const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
 
 export default function App() {
   const [active, setActive] = useState('Overview');
@@ -62,6 +63,15 @@ export default function App() {
   const [correctionStatus, setCorrectionStatus] = useState('present');
   const [correctionReason, setCorrectionReason] = useState('');
   const [correctionBusy, setCorrectionBusy] = useState(false);
+  const [aiStatus, setAiStatus] = useState({ available: false, provider: 'disabled', model: '', prompt_version: '' });
+  const [aiStudents, setAiStudents] = useState([]);
+  const [aiStudentId, setAiStudentId] = useState('');
+  const [aiReports, setAiReports] = useState([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiError, setAiError] = useState('');
+  const [aiNotice, setAiNotice] = useState('');
+  const [aiEditing, setAiEditing] = useState(null);
+  const [aiDraft, setAiDraft] = useState({ summary: '', strengths: '', areas_to_review: '', attendance_trend: '', subject_trends: '', suggested_learning_support: '', evidence_references: '', review_note: '' });
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -82,7 +92,16 @@ export default function App() {
 
   async function request(path, options={}) {
     const res = await fetch(`${API}${path}`, { ...options, headers: { 'Content-Type':'application/json', ...(token ? {Authorization:`Bearer ${token}`} : {}), ...(options.headers || {}) } });
-    if (!res.ok) throw new Error((await res.json().catch(()=>({detail:'Request failed'}))).detail || 'Request failed');
+    if (!res.ok) {
+      const data = await res.json().catch(()=>({detail:'Request failed'}));
+      let detail = data.detail || 'Request failed';
+      if (typeof detail !== 'string') {
+        const flags = detail.safety_flags || data.safety_flags;
+        detail = detail.message || JSON.stringify(detail);
+        if (flags?.length) detail += ` (${flags.join(', ')})`;
+      }
+      throw new Error(detail);
+    }
     return res.json();
   }
   async function refresh() {
@@ -152,6 +171,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Attendance' || !me?.role) return;
     loadCorrections();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'AI Reports' || !me?.role) return;
+    loadAiStudents();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -438,6 +462,118 @@ export default function App() {
     }
   }
 
+  async function loadAiReports(studentId) {
+    const id = studentId || aiStudentId;
+    if (!id) {
+      setAiReports([]);
+      return;
+    }
+    setAiBusy(true);
+    setAiError('');
+    try {
+      const [status, reports] = await Promise.all([
+        request('/api/v1/ai/status'),
+        request(`/api/v1/students/${id}/ai-progress-reports`),
+      ]);
+      setAiStatus(status);
+      setAiReports(reports);
+    } catch (error) {
+      setAiError(error.message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+  async function loadAiStudents() {
+    if (!token || !me?.role) return;
+    setAiError('');
+    try {
+      let options = [];
+      if (staffRoles.includes(me.role)) {
+        const list = students.length ? students : await request('/api/v1/students');
+        if (!students.length) setStudents(list);
+        options = list.map(student => ({id: student.id, name: student.full_name}));
+      } else if (me.role === 'parent') {
+        const links = await request('/api/v1/parent-links');
+        const verified = links.filter(link => link.verification_status === 'verified');
+        setLinkedStudents(verified);
+        options = verified.map(link => ({id: link.student_id, name: link.student_name}));
+      } else {
+        const data = await request('/api/v1/attendance/my');
+        options = (data.students || []).map(item => ({id: item.student_id, name: item.full_name}));
+      }
+      setAiStudents(options);
+      const id = options.some(item => item.id === aiStudentId) ? aiStudentId : (options[0]?.id || '');
+      setAiStudentId(id);
+      if (id) await loadAiReports(id);
+      else setAiReports([]);
+    } catch (error) {
+      setAiError(error.message);
+    }
+  }
+  async function generateAiReport() {
+    if (!aiStudentId) return;
+    setAiBusy(true);
+    setAiError('');
+    setAiNotice('');
+    try {
+      await request(`/api/v1/students/${aiStudentId}/ai-progress-reports`, {method: 'POST'});
+      setAiNotice('Draft report generated. Review it before publishing to parents.');
+      await loadAiReports(aiStudentId);
+    } catch (error) {
+      setAiError(error.message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+  function openAiReview(report) {
+    setAiEditing(report.id);
+    setAiError('');
+    setAiNotice('');
+    setAiDraft({
+      summary: report.summary || '',
+      strengths: (report.strengths || []).join('\n'),
+      areas_to_review: (report.areas_to_review || []).join('\n'),
+      attendance_trend: report.attendance_trend || '',
+      subject_trends: (report.subject_trends || []).join('\n'),
+      suggested_learning_support: (report.suggested_learning_support || []).join('\n'),
+      evidence_references: (report.evidence_references || []).join('\n'),
+      review_note: '',
+    });
+  }
+  async function submitAiReview(decision) {
+    if (!aiEditing) return;
+    setAiBusy(true);
+    setAiError('');
+    setAiNotice('');
+    const body = {decision, review_note: aiDraft.review_note};
+    if (decision === 'approved') {
+      body.content = {
+        summary: aiDraft.summary,
+        strengths: splitLines(aiDraft.strengths),
+        areas_to_review: splitLines(aiDraft.areas_to_review),
+        attendance_trend: aiDraft.attendance_trend,
+        subject_trends: splitLines(aiDraft.subject_trends),
+        suggested_learning_support: splitLines(aiDraft.suggested_learning_support),
+        evidence_references: splitLines(aiDraft.evidence_references),
+      };
+    }
+    try {
+      await request(`/api/v1/ai-progress-reports/${aiEditing}/review`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      setAiNotice(decision === 'approved'
+        ? 'Report approved and published to parents.'
+        : 'Report rejected and remains hidden from parents.');
+      setAiEditing(null);
+      await loadAiReports(aiStudentId);
+    } catch (error) {
+      setAiError(error.message);
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
     description: 'کلاس کے طلبہ کی روزانہ حاضری درج کریں۔',
@@ -581,8 +717,60 @@ export default function App() {
             {timelineBusy?<div className="empty small">Loading timeline…</div>:<div className="timeline-list">{timelineEvents.map(event=><article className={`timeline-item ${event.visibility}`} key={event.id}><span className="timeline-dot"/><div><b>{event.title}</b><small>{new Date(event.created_at).toLocaleString()} · {event.event_type} · {event.visibility}</small>{event.description&&<p>{event.description}</p>}</div></article>)}{!timelineEvents.length&&<div className="empty small">No timeline events yet.</div>}</div>}
           </>}
         </section>}
+        {active==='AI Reports'&&<section className="panel ai-panel">
+          {!token?<div className="empty"><Sparkles size={30}/><b>Sign in to use the progress assistant.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {aiError&&<div className="attendance-alert error" role="alert">{aiError}</div>}
+            {aiNotice&&<div className="attendance-alert success" role="status">{aiNotice}</div>}
+            <div className={`ai-status-bar ${aiStatus.available?'ready':'off'}`}>
+              <span className="ai-badge">{aiStatus.available?'AI available':'AI unavailable'}</span>
+              <small>{aiStatus.available
+                ? `Provider: ${aiStatus.provider}${aiStatus.model?` · ${aiStatus.model}`:''} · prompt ${aiStatus.prompt_version}`
+                : 'No AI provider is configured. Reports cannot be generated until an administrator configures one.'}</small>
+            </div>
+            <div className="ai-controls">
+              <label>Student<select value={aiStudentId} onChange={event=>{setAiStudentId(event.target.value);loadAiReports(event.target.value);}}>{aiStudents.map(student=><option key={student.id} value={student.id}>{student.name}</option>)}{!aiStudents.length&&<option value="">No students available</option>}</select></label>
+              {staffRoles.includes(me?.role)&&<button className="primary" onClick={generateAiReport} disabled={aiBusy||!aiStudentId||!aiStatus.available}>{aiBusy?'Working…':'Generate report'}</button>}
+              <button className="outline-btn" onClick={()=>loadAiReports(aiStudentId)} disabled={aiBusy||!aiStudentId}>Refresh</button>
+            </div>
+            {staffRoles.includes(me?.role)&&!aiStatus.available&&<div className="ai-hint">The AI adapter is provider-independent. Set <code>AI_PROVIDER</code> and a key on the server to enable generation. Drafts are never shown to parents until a reviewer approves them.</div>}
+            {aiBusy&&!aiReports.length?<div className="empty small">Loading reports…</div>:<div className="ai-report-list">
+              {aiReports.map(report=><article className={`ai-report-card ${report.status}`} key={report.id}>
+                <div className="panel-head">
+                  <div><h3>{report.status==='approved'?'Published progress report':`${report.status} progress report`}</h3><p>{report.status==='approved'&&report.published_at?`Published ${new Date(report.published_at).toLocaleString()}`:report.generated_at?`Generated ${new Date(report.generated_at).toLocaleString()}`:''}{report.provider?` · ${report.provider}`:''}</p></div>
+                  <span className={`status-pill ${report.status}`}>{report.status}</span>
+                </div>
+                {report.summary&&<p className="ai-summary">{report.summary}</p>}
+                {report.attendance_trend&&<p className="ai-trend"><b>Attendance trend:</b> {report.attendance_trend}</p>}
+                <div className="ai-columns">
+                  {!!(report.strengths||[]).length&&<div><h4>Strengths</h4><ul>{report.strengths.map((item,index)=><li key={index}>{item}</li>)}</ul></div>}
+                  {!!(report.areas_to_review||[]).length&&<div><h4>Areas to review</h4><ul>{report.areas_to_review.map((item,index)=><li key={index}>{item}</li>)}</ul></div>}
+                  {!!(report.subject_trends||[]).length&&<div><h4>Subject trends</h4><ul>{report.subject_trends.map((item,index)=><li key={index}>{item}</li>)}</ul></div>}
+                  {!!(report.suggested_learning_support||[]).length&&<div><h4>Suggested support</h4><ul>{report.suggested_learning_support.map((item,index)=><li key={index}>{item}</li>)}</ul></div>}
+                </div>
+                {!!(report.safety_flags||[]).length&&<div className="ai-safety" role="alert">Safety review flags: {report.safety_flags.join(', ')}. A reviewer must resolve these before publishing.</div>}
+                {report.review_note&&<p className="ai-note">Review note: {report.review_note}</p>}
+                {reviewerRoles.includes(me?.role)&&report.status==='draft'&&<div className="ai-actions"><button className="primary" onClick={()=>openAiReview(report)}>Review & publish</button></div>}
+              </article>)}
+              {!aiReports.length&&!aiBusy&&<div className="empty small">{staffRoles.includes(me?.role)?'No progress reports yet. Generate one for this student.':'No published progress reports yet.'}</div>}
+            </div>}
+            {aiEditing&&<div className="ai-editor">
+              <div className="panel-head"><div><h3>Review draft report</h3><p>Edit the advisory content, then approve to publish. Parents only ever see the approved snapshot.</p></div><button className="text-btn" onClick={()=>setAiEditing(null)}>Close</button></div>
+              <label>Summary<textarea value={aiDraft.summary} onChange={event=>setAiDraft(current=>({...current,summary:event.target.value}))} rows={4} maxLength={2000}/></label>
+              <label>Attendance trend<textarea value={aiDraft.attendance_trend} onChange={event=>setAiDraft(current=>({...current,attendance_trend:event.target.value}))} rows={2} maxLength={1000}/></label>
+              <div className="ai-editor-grid">
+                <label>Strengths (one per line)<textarea value={aiDraft.strengths} onChange={event=>setAiDraft(current=>({...current,strengths:event.target.value}))} rows={4}/></label>
+                <label>Areas to review (one per line)<textarea value={aiDraft.areas_to_review} onChange={event=>setAiDraft(current=>({...current,areas_to_review:event.target.value}))} rows={4}/></label>
+                <label>Subject trends (one per line)<textarea value={aiDraft.subject_trends} onChange={event=>setAiDraft(current=>({...current,subject_trends:event.target.value}))} rows={3}/></label>
+                <label>Suggested support (one per line)<textarea value={aiDraft.suggested_learning_support} onChange={event=>setAiDraft(current=>({...current,suggested_learning_support:event.target.value}))} rows={3}/></label>
+                <label>Evidence references (one per line)<textarea value={aiDraft.evidence_references} onChange={event=>setAiDraft(current=>({...current,evidence_references:event.target.value}))} rows={3}/></label>
+                <label>Review note<textarea value={aiDraft.review_note} onChange={event=>setAiDraft(current=>({...current,review_note:event.target.value}))} rows={3} maxLength={2000}/></label>
+              </div>
+              <div className="ai-actions"><button className="primary" onClick={()=>submitAiReview('approved')} disabled={aiBusy}>Approve & publish</button><button className="text-btn danger" onClick={()=>submitAiReview('rejected')} disabled={aiBusy}>Reject</button></div>
+            </div>}
+          </>}
+        </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">Sign in to create a conversation.</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

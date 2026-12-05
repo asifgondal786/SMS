@@ -50,3 +50,45 @@
 .skip-link:focus{left:0}
 :where(a,button,input,select,textarea,[tabindex]):focus-visible{outline:3px solid #4169e1;outline-offset:2px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
+
+/* Stage G: AI student progress assistant */
+.ai-panel{padding:22px}
+.ai-status-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 14px;border-radius:10px;border:1px solid #e9edf4;background:#fbfcfe;margin-bottom:16px}
+.ai-status-bar.ready{border-color:#bfe8d4;background:#f1fbf6}
+.ai-status-bar.off{border-color:#f0dcc4;background:#fff9f1}
+.ai-status-bar small{font-size:11px;color:#6b7a92;line-height:1.5}
+.ai-badge{font-size:11px;font-weight:700;padding:5px 10px;border-radius:999px;background:#e7eefb;color:#3158ad;white-space:nowrap}
+.ai-status-bar.ready .ai-badge{background:#dcf5e8;color:#18744f}
+.ai-status-bar.off .ai-badge{background:#fbe9d2;color:#9a5a12}
+.ai-controls{display:flex;align-items:end;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.ai-controls label{display:flex;flex-direction:column;gap:6px;color:#66748b;font-size:11px;font-weight:600;min-width:220px}
+.ai-controls select{height:38px;border:1px solid #dfe5ef;border-radius:8px;background:#fff;padding:0 10px;color:#26344e;font:inherit;font-size:12px}
+.ai-hint{padding:11px 13px;border:1px dashed #d7e0ef;border-radius:9px;background:#fbfcfe;color:#6b7a92;font-size:11px;line-height:1.55;margin-bottom:16px}
+.ai-hint code{background:#eef2fa;border-radius:4px;padding:1px 5px;font-size:10px;color:#3158ad}
+.ai-report-list{display:flex;flex-direction:column;gap:14px}
+.ai-report-card{border:1px solid #e9edf4;border-radius:12px;padding:16px;background:#fff}
+.ai-report-card.draft{border-color:#dbe4f5;background:#fbfdff}
+.ai-report-card.rejected{opacity:.78;background:#fbfbfd;border-style:dashed}
+.ai-report-card.approved{border-color:#bfe8d4}
+.ai-report-card .panel-head{margin-bottom:10px}
+.ai-report-card .panel-head h3{margin:0 0 4px}
+.ai-summary{margin:0 0 10px;font-size:13px;color:#35435c;line-height:1.6}
+.ai-trend{margin:0 0 12px;font-size:12px;color:#5f6d84;line-height:1.55}
+.ai-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;margin-bottom:10px}
+.ai-columns h4{margin:0 0 6px;font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:#8793a6}
+.ai-columns ul{margin:0;padding-left:17px;color:#4c5a72;font-size:12px;line-height:1.55}
+.ai-columns li{margin-bottom:4px}
+.ai-safety{margin:10px 0;padding:9px 11px;border-radius:8px;background:#fff0ef;color:#a73535;font-size:11px;line-height:1.5}
+.ai-note{margin:8px 0 0;font-size:11px;color:#7b879b}
+.ai-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.ai-editor{margin-top:18px;padding:16px;border:1px solid #dbe4f5;border-radius:12px;background:#f7faff}
+.ai-editor label{display:flex;flex-direction:column;gap:6px;color:#66748b;font-size:11px;font-weight:600;margin-bottom:12px}
+.ai-editor textarea{border:1px solid #dfe5ef;border-radius:8px;background:#fff;padding:9px 10px;color:#26344e;font:inherit;font-size:12px;line-height:1.5;resize:vertical}
+.ai-editor-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:0 14px}
+.status-pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:10px;font-weight:700;text-transform:capitalize;background:#eef2fa;color:#3158ad}
+.status-pill.approved,.status-pill.present{background:#dcf5e8;color:#18744f}
+.status-pill.draft,.status-pill.pending{background:#fdf3dc;color:#8a6210}
+.status-pill.rejected,.status-pill.absent{background:#fde8e6;color:#a73535}
+.status-pill.late{background:#fdf3dc;color:#8a6210}
+.status-pill.excused{background:#e7eefb;color:#3158ad}
+@media(max-width:650px){.ai-panel{padding:14px}.ai-controls{align-items:stretch;flex-direction:column}.ai-controls label{min-width:0}.ai-controls select{width:100%}.ai-report-card{padding:13px}.ai-editor-grid{grid-template-columns:1fr}}
