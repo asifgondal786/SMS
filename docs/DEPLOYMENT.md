@@ -86,12 +86,14 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `006`. Migration `004` adds `attendance_corrections` and
+The current head is `007`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
-`ai_progress_reports` with its tenant/student and tenant/status indexes. All
-three migrations are idempotent and safe to run against a database where
+`ai_progress_reports` with its tenant/student and tenant/status indexes;
+migration `007` adds `subjects`, `homework`, `homework_submissions`, `exams`
+and `exam_results` with their unique constraints and tenant/class indexes. All
+migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 
 If the direct `db.<project-ref>.supabase.co` host is not resolvable (some

@@ -1,4 +1,4 @@
-# Database schema — MVP plus Stage F and Stage G
+# Database schema — MVP, Stage F/G and P1 academic operations
 
 Core MVP tables:
 - tenants
@@ -28,6 +28,13 @@ Upgrade/Stage F tables (Alembic `001`–`005`):
 Stage G table (Alembic `006`):
 - ai_progress_reports
 
+P1 academic tables (Alembic `007`):
+- subjects
+- homework
+- homework_submissions
+- exams
+- exam_results
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -49,12 +56,23 @@ Core relationships:
   are never parent-visible. On approval, `parent_visible_version` stores the
   exact approved JSON snapshot and `published_at` records publication. Indexes
   cover tenant/student and tenant/status lookups.
+- `subjects` is unique per tenant/class/name and links homework and exams to an
+  optional subject.
+- `homework` belongs to one class, optionally one subject, and stores title,
+  description, due date, status and the creating staff user.
+- `homework_submissions` is unique per tenant/homework/student, stores content,
+  status, grade, feedback and grading metadata; a parent/student may resubmit
+  and a staff member may grade.
+- `exams` belongs to one class, optionally one subject, and stores exam date,
+  total marks and a `scheduled`/`published` status.
+- `exam_results` is unique per tenant/exam/student and stores marks, grade,
+  remarks and the recording staff user. Only published exams are visible to
+  parents/students.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
-campuses, academic_sessions, sections, subjects, teacher_assignments,
-enrollments, attendance_sessions, homework, homework_submissions, examinations,
-exam_results, fee_structures, invoices, invoice_items, payments,
-payment_allocations, announcements, notification_deliveries, files,
+campuses, academic_sessions, sections, teacher_assignments,
+enrollments, attendance_sessions, fee_structures, invoices, invoice_items,
+payments, payment_allocations, announcements, notification_deliveries, files,
 consent_records, subscriptions and AI action records.
 
 Use UUID primary keys, NUMERIC for money, timezone-aware timestamps,

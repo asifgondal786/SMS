@@ -10,6 +10,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - Redis for future caching, queues and fanout
 - Object storage adapter planned for attachments
 - Provider-independent AI adapter (`disabled`/`mock`/OpenAI-compatible) with a human review workflow
+- Tenant-scoped academic operations (subjects, homework/submissions, exams/results) with publication-gated parent visibility
 
 ## Tenancy
 Shared database/schema with tenant_id on tenant-owned rows. All queries must scope to tenant. Production should add PostgreSQL Row-Level Security, composite tenant-aware foreign keys and automated isolation tests.

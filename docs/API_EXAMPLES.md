@@ -279,3 +279,103 @@ POST `/api/v1/ai-progress-reports/{report_id}/review`
   provider is hard-coded into the domain routes.
 - AI output cannot diagnose conditions, rank/fail students, or recommend
   admission, retention, expulsion or discipline.
+
+## Homework and exams
+
+All academic routes require a tenant header (`X-Tenant-Id`) and a bearer token.
+`school_admin`, `principal` and `teacher` manage records; verified parents and
+linked students read their own child/student data.
+
+### Create a subject (admin/principal)
+POST `/api/v1/subjects`
+```json
+{
+  "class_id": "<class-id>",
+  "name": "Mathematics",
+  "code": "MATH"
+}
+```
+`GET /api/v1/subjects?class_id=<class-id>` lists subjects. Names are unique per
+class and duplicates return HTTP 409.
+
+### Assign homework (staff)
+POST `/api/v1/homework`
+```json
+{
+  "class_id": "<class-id>",
+  "subject_id": "<subject-id>",
+  "title": "Fractions worksheet",
+  "description": "Complete exercises 1 to 10.",
+  "due_date": "2026-12-10"
+}
+```
+`GET /api/v1/homework?class_id=<class-id>` lists homework with submission
+counts. Assignment creates idempotent in-app notifications for verified parents
+and linked student accounts.
+
+### Parent/student homework view
+GET `/api/v1/students/{student_id}/homework`
+
+Returns the class homework with the student's own `submission` object, including
+status, grade and feedback. Access requires a verified parent link, the linked
+student account or staff permission.
+
+### Submit or resubmit homework
+POST `/api/v1/homework/{homework_id}/submissions`
+```json
+{
+  "student_id": "<student-id>",
+  "content": "Completed all exercises."
+}
+```
+Resubmitting updates the existing submission and clears any previous grade.
+Staff can list submissions with `GET /api/v1/homework/{homework_id}/submissions`.
+
+### Grade a submission (staff)
+POST `/api/v1/homework-submissions/{submission_id}/grade`
+```json
+{
+  "grade": "A",
+  "feedback": "Nice work"
+}
+```
+
+### Create an exam (staff)
+POST `/api/v1/exams`
+```json
+{
+  "class_id": "<class-id>",
+  "subject_id": "<subject-id>",
+  "title": "Midterm",
+  "exam_date": "2026-12-15",
+  "total_marks": 100
+}
+```
+`GET /api/v1/exams?class_id=<class-id>` lists exams with result counts and
+`scheduled`/`published` status.
+
+### Record results (staff)
+POST `/api/v1/exams/{exam_id}/results`
+```json
+{
+  "records": [
+    {
+      "student_id": "<student-id>",
+      "marks_obtained": 85,
+      "grade": "A",
+      "remarks": "Strong performance"
+    }
+  ]
+}
+```
+Marks cannot exceed the exam total (HTTP 422), students must belong to the exam
+class (HTTP 400) and duplicate students in one payload are rejected. Staff can
+read saved results with `GET /api/v1/exams/{exam_id}/results`.
+
+### Publish results (staff)
+POST `/api/v1/exams/{exam_id}/publish`
+
+Publishing is one-way; a second publish returns HTTP 409. It creates
+idempotent in-app notifications for verified parents and linked students.
+Parents/students only see published exams via
+`GET /api/v1/students/{student_id}/exams`, and only their own result row.

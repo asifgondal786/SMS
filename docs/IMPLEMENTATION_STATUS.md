@@ -18,15 +18,16 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Stage F: attendance correction request/review workflow, idempotent in-app notifications, parent-teacher meeting slot/booking lifecycle, student timeline create/upsert, and matching Meetings/Timeline/notification UI.
 - Stage G (AI student progress assistant): provider-independent adapter (`disabled` by default, deterministic `mock`, and OpenAI-compatible), structured advisory reports with cited attendance evidence, human review/approval before parent visibility, immutable approved snapshots, safety-language and prompt-injection flags, parent notifications on publication, and an AI Reports screen with generate/review/publish/reject controls.
 - Stage H (security/accessibility foundation): API security headers and HSTS, request-id propagation, CORS method/header allow-lists, `/health/ready` database readiness check, JWT issuer/audience/type/jti claims with legacy-token compatibility, login timing equalisation, password strength validation, static security headers and CSP for the Vercel frontend, skip link/focus-visible styles, dialog semantics and keyboard/Escape handling, labelled icon controls, live-region alerts, and backend end-to-end smoke coverage.
+- P1 Homework & Exams vertical slice: tenant-scoped subjects, homework assignment with verified-parent/student notifications, homework submission/resubmission and staff grading, exams with scheduled/published states, per-student result entry with total-marks validation, result publication notifications, parent/student visibility limited to published results, and matching Homework/Exams screens for staff, parents and students.
 
 ## Still requires implementation/integration
-- Production application of Alembic migrations through `006` against the Supabase direct/pooler connection.
+- Production application of Alembic migrations through `007` against the Supabase direct/pooler connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
-- Frontend dashboards for remaining modules (homework, exams, finance, complaints/suggestions).
+- Frontend dashboards for remaining modules (finance, complaints/suggestions).
 - WebSocket messaging, notification worker and provider integrations (email/SMS/WhatsApp/push).
 - File upload scanning/private storage.
-- Real AI provider credentials and configuration; subject/homework/exam data is not yet modelled, so subject trends remain empty until those modules exist. Background AI job/retry worker is also outstanding.
+- Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 
 ## Important
@@ -106,15 +107,31 @@ Do not deploy this upgrade pack as a production school system until the agent ha
   exposed a missing module; the corrected deployment serves API requests
   normally.
 
+## Validation record — 2026-12-05 (P1 Homework & Exams)
+
+- Backend Python compilation: passed.
+- Backend pytest: **37 tests passed** (32 existing + 5 Homework & Exams tests).
+- Homework & Exams tests cover subject uniqueness and role checks, homework
+  assignment and parent visibility, submission/resubmission and staff grading,
+  exam result validation against total marks, publication gating for
+  parents/students, publish notifications, class-enrolment checks and
+  cross-tenant isolation.
+- Frontend production build: passed with Vite; Homework and Exams screens added
+  for staff, parents and students.
+- Alembic head: `007` (`subjects`, `homework`, `homework_submissions`, `exams`,
+  `exam_results`).
+- Migration chain `001` → `007` and all new indexes verified on a temporary
+  SQLite database.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
 - full complaint assignment/status history and attachment private-storage workflows;
 - WebSocket messaging and removed-member history enforcement;
-- normalized academic models and CSV imports;
+- CSV imports for academic data and per-class teacher assignment/scoping (academic management currently uses role-level staff permissions);
 - complete attendance corrections and notification idempotency (now implemented for attendance/meetings; provider delivery remains);
-- AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and richer subject/homework evidence remain);
+- AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;
 - upload malware scanning and signed URLs;
 - password reset, email verification, rate limits and session revocation;

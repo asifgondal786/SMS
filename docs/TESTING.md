@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 32 tests:
+The current suite contains 37 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial and
   database-enforced duplicate suggestion voting.
@@ -27,6 +27,11 @@ The current suite contains 32 tests:
   HSTS/docs disabling, JWT claims and legacy-token compatibility, password
   strength, registration rate limiting, and an end-to-end
   register → class → student → attendance → notification flow.
+- `test_homework_exams.py` — subject creation and duplicate handling, homework
+  assignment and parent visibility, homework submission/resubmission and staff
+  grading, exam result entry with total-marks validation, result publication
+  and parent visibility gating, parent notifications on publish, role
+  boundaries, class-enrolment checks and cross-tenant isolation.
 
 ## Frontend
 
