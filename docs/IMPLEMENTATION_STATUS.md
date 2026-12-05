@@ -88,6 +88,24 @@ Do not deploy this upgrade pack as a production school system until the agent ha
   provider is configured. The app remains functional without any AI key and
   never fabricates a report.
 
+### Production smoke — 2026-12-05 (Stage G)
+
+- Production migration applied through `006` using the Supabase session-mode
+  pooler; `alembic current` reports `006 (head)`.
+- Vercel production deployment: Ready; both production aliases point to the
+  Stage G build.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200 with `database: ok`.
+- `/api/v1/ai/status` and `/api/v1/students/{id}/ai-progress-reports` return
+  401 without a token, confirming the Stage G routes are deployed and protected.
+- `/api/docs`: 404; `/`: 200 with the frontend CSP and HSTS; CORS preflight for
+  `/api/v1/ai/status`: 200.
+- The disabled-provider 503 behaviour and full review workflow are covered by
+  the Stage G backend tests. An authenticated production generation check was
+  not run to avoid creating a test tenant in the live school database.
+- `httpx` was added to the root runtime dependencies after the first deployment
+  exposed a missing module; the corrected deployment serves API requests
+  normally.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
