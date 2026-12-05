@@ -12,11 +12,17 @@ from app.schemas import (
     ClassCreate,
     ConversationCreate,
     ConversationMemberCreate,
+    ExamCreate,
+    ExamResultsRequest,
+    HomeworkCreate,
+    HomeworkGradeRequest,
+    HomeworkSubmissionCreate,
     MessageCreate,
     RegisterRequest,
     SchoolUserCreate,
     StudentCreate,
     StudentOut,
+    SubjectCreate,
     TokenResponse,
 )
 from app.core.security import (
@@ -44,6 +50,11 @@ from app.modules.upgrade_models import (
     MeetingBooking,
     StudentTimelineEvent,
     AIProgressReport,
+    Subject,
+    Homework,
+    HomeworkSubmission,
+    Exam,
+    ExamResult,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -2000,3 +2011,664 @@ def review_ai_progress_report(
     db.commit()
     db.refresh(row)
     return _ai_report_data(row)
+
+
+# ---------------------------------------------------------------------------
+# P1 — Academic operations: subjects, homework and exams
+# ---------------------------------------------------------------------------
+
+ACADEMIC_STAFF_ROLES = ("school_admin", "principal", "teacher")
+
+
+def _require_academic_staff(ctx: dict) -> None:
+    if ctx["membership"].role not in ACADEMIC_STAFF_ROLES:
+        raise HTTPException(403, "Only school staff can manage academic records")
+
+
+def _academic_class(class_id: str, ctx: dict, db: Session) -> SchoolClass:
+    row = db.query(SchoolClass).filter(
+        SchoolClass.id == class_id,
+        SchoolClass.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Class not found")
+    return row
+
+
+def _academic_subject(subject_id: str, class_id: str, ctx: dict, db: Session) -> Subject:
+    row = db.query(Subject).filter(
+        Subject.id == subject_id,
+        Subject.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row or row.class_id != class_id:
+        raise HTTPException(404, "Subject not found for this class")
+    return row
+
+
+def _academic_homework(homework_id: str, ctx: dict, db: Session) -> Homework:
+    row = db.query(Homework).filter(
+        Homework.id == homework_id,
+        Homework.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Homework not found")
+    return row
+
+
+def _academic_exam(exam_id: str, ctx: dict, db: Session) -> Exam:
+    row = db.query(Exam).filter(
+        Exam.id == exam_id,
+        Exam.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Exam not found")
+    return row
+
+
+def _class_labels(db: Session, tenant_id: str, class_ids: set[str]) -> dict[str, str]:
+    if not class_ids:
+        return {}
+    rows = db.query(SchoolClass).filter(
+        SchoolClass.tenant_id == tenant_id,
+        SchoolClass.id.in_(class_ids),
+    ).all()
+    return {row.id: f"{row.name} · {row.section}" for row in rows}
+
+
+def _subject_names(db: Session, tenant_id: str, subject_ids: set[str]) -> dict[str, str]:
+    if not subject_ids:
+        return {}
+    rows = db.query(Subject).filter(
+        Subject.tenant_id == tenant_id,
+        Subject.id.in_(subject_ids),
+    ).all()
+    return {row.id: row.name for row in rows}
+
+
+def _homework_submission_data(row: HomeworkSubmission | None) -> dict | None:
+    if not row:
+        return None
+    return {
+        "id": row.id,
+        "homework_id": row.homework_id,
+        "student_id": row.student_id,
+        "status": row.status,
+        "content": row.content,
+        "grade": row.grade,
+        "feedback": row.feedback,
+        "submitted_at": row.submitted_at.isoformat() if row.submitted_at else None,
+        "graded_at": row.graded_at.isoformat() if row.graded_at else None,
+    }
+
+
+def _homework_data(
+    row: Homework,
+    *,
+    class_label: str = "",
+    subject_name: str = "",
+    submission: HomeworkSubmission | None = None,
+    include_submission: bool = False,
+    submission_count: int | None = None,
+) -> dict:
+    data = {
+        "id": row.id,
+        "class_id": row.class_id,
+        "class_label": class_label,
+        "subject_id": row.subject_id,
+        "subject_name": subject_name,
+        "title": row.title,
+        "description": row.description,
+        "due_date": row.due_date,
+        "status": row.status,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+    if include_submission:
+        data["submission"] = _homework_submission_data(submission)
+    if submission_count is not None:
+        data["submission_count"] = submission_count
+    return data
+
+
+def _exam_result_data(row: ExamResult | None) -> dict | None:
+    if not row:
+        return None
+    return {
+        "id": row.id,
+        "exam_id": row.exam_id,
+        "student_id": row.student_id,
+        "marks_obtained": row.marks_obtained,
+        "grade": row.grade,
+        "remarks": row.remarks,
+        "recorded_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _exam_data(
+    row: Exam,
+    *,
+    class_label: str = "",
+    subject_name: str = "",
+    result: ExamResult | None = None,
+    include_result: bool = False,
+    result_count: int | None = None,
+) -> dict:
+    data = {
+        "id": row.id,
+        "class_id": row.class_id,
+        "class_label": class_label,
+        "subject_id": row.subject_id,
+        "subject_name": subject_name,
+        "title": row.title,
+        "exam_date": row.exam_date,
+        "total_marks": row.total_marks,
+        "status": row.status,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+    if include_result:
+        data["result"] = _exam_result_data(result)
+    if result_count is not None:
+        data["result_count"] = result_count
+    return data
+
+
+def _notify_class_guardians(
+    db: Session,
+    ctx: dict,
+    class_id: str,
+    category: str,
+    title: str,
+    body: str,
+    resource_type: str,
+    resource_id: str,
+    dedupe_key: str,
+) -> None:
+    students = db.query(Student).filter(
+        Student.tenant_id == ctx["tenant_id"],
+        Student.class_id == class_id,
+    ).all()
+    student_ids = [row.id for row in students]
+    recipients = {row.user_id for row in students if row.user_id}
+    if student_ids:
+        recipients.update(
+            link.parent_user_id
+            for link in db.query(ParentStudentLink).filter(
+                ParentStudentLink.tenant_id == ctx["tenant_id"],
+                ParentStudentLink.student_id.in_(student_ids),
+                ParentStudentLink.verification_status == "verified",
+            ).all()
+        )
+    for user_id in recipients:
+        _create_notification(
+            db,
+            ctx["tenant_id"],
+            user_id,
+            category,
+            title,
+            body,
+            resource_type=resource_type,
+            resource_id=resource_id,
+            dedupe_key=dedupe_key,
+        )
+
+
+@router.post("/subjects")
+def create_subject(
+    payload: SubjectCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role not in ("school_admin", "principal"):
+        raise HTTPException(403, "Only school administrators can manage subjects")
+    _academic_class(payload.class_id, ctx, db)
+    row = Subject(
+        tenant_id=ctx["tenant_id"],
+        class_id=payload.class_id,
+        name=payload.name.strip(),
+        code=payload.code.strip(),
+    )
+    db.add(row)
+    try:
+        db.commit()
+        db.refresh(row)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Subject already exists for this class")
+    return {
+        "id": row.id,
+        "class_id": row.class_id,
+        "name": row.name,
+        "code": row.code,
+    }
+
+
+@router.get("/subjects")
+def list_subjects(
+    class_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Subject).filter(Subject.tenant_id == ctx["tenant_id"])
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.filter(Subject.class_id == class_id)
+    rows = query.order_by(Subject.name.asc()).all()
+    return [
+        {"id": row.id, "class_id": row.class_id, "name": row.name, "code": row.code}
+        for row in rows
+    ]
+
+
+@router.post("/homework")
+def create_homework(
+    payload: HomeworkCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    _academic_class(payload.class_id, ctx, db)
+    subject_name = ""
+    if payload.subject_id:
+        subject = _academic_subject(payload.subject_id, payload.class_id, ctx, db)
+        subject_name = subject.name
+    row = Homework(
+        tenant_id=ctx["tenant_id"],
+        class_id=payload.class_id,
+        subject_id=payload.subject_id,
+        title=payload.title.strip(),
+        description=payload.description,
+        due_date=payload.due_date.isoformat(),
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    _notify_class_guardians(
+        db,
+        ctx,
+        row.class_id,
+        "homework",
+        "New homework assigned",
+        f"{row.title} is due on {row.due_date}.",
+        resource_type="homework",
+        resource_id=row.id,
+        dedupe_key=f"homework:{row.id}:assigned",
+    )
+    db.commit()
+    return _homework_data(
+        row,
+        class_label=_class_labels(db, ctx["tenant_id"], {row.class_id}).get(row.class_id, ""),
+        subject_name=subject_name,
+        submission_count=0,
+    )
+
+
+@router.get("/homework")
+def list_homework(
+    class_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    query = db.query(Homework).filter(Homework.tenant_id == ctx["tenant_id"])
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.filter(Homework.class_id == class_id)
+    rows = query.order_by(Homework.due_date.desc(), Homework.created_at.desc()).all()
+    labels = _class_labels(db, ctx["tenant_id"], {row.class_id for row in rows})
+    subjects = _subject_names(
+        db, ctx["tenant_id"], {row.subject_id for row in rows if row.subject_id}
+    )
+    counts: dict[str, int] = {}
+    if rows:
+        for submission in db.query(HomeworkSubmission).filter(
+            HomeworkSubmission.tenant_id == ctx["tenant_id"],
+            HomeworkSubmission.homework_id.in_([row.id for row in rows]),
+        ).all():
+            counts[submission.homework_id] = counts.get(submission.homework_id, 0) + 1
+    return [
+        _homework_data(
+            row,
+            class_label=labels.get(row.class_id, ""),
+            subject_name=subjects.get(row.subject_id or "", ""),
+            submission_count=counts.get(row.id, 0),
+        )
+        for row in rows
+    ]
+
+
+@router.get("/students/{student_id}/homework")
+def list_student_homework(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    if not student.class_id:
+        return []
+    rows = db.query(Homework).filter(
+        Homework.tenant_id == ctx["tenant_id"],
+        Homework.class_id == student.class_id,
+    ).order_by(Homework.due_date.desc(), Homework.created_at.desc()).all()
+    submissions = {
+        row.homework_id: row
+        for row in db.query(HomeworkSubmission).filter(
+            HomeworkSubmission.tenant_id == ctx["tenant_id"],
+            HomeworkSubmission.student_id == student.id,
+            HomeworkSubmission.homework_id.in_([item.id for item in rows]),
+        ).all()
+    } if rows else {}
+    labels = _class_labels(db, ctx["tenant_id"], {student.class_id})
+    subjects = _subject_names(
+        db, ctx["tenant_id"], {row.subject_id for row in rows if row.subject_id}
+    )
+    return [
+        _homework_data(
+            row,
+            class_label=labels.get(row.class_id, ""),
+            subject_name=subjects.get(row.subject_id or "", ""),
+            submission=submissions.get(row.id),
+            include_submission=True,
+        )
+        for row in rows
+    ]
+
+
+@router.post("/homework/{homework_id}/submissions")
+def submit_homework(
+    homework_id: str,
+    payload: HomeworkSubmissionCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    homework = _academic_homework(homework_id, ctx, db)
+    student = _attendance_student(payload.student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    if not student.class_id or student.class_id != homework.class_id:
+        raise HTTPException(400, "Homework is not assigned to this student's class")
+    row = db.query(HomeworkSubmission).filter(
+        HomeworkSubmission.tenant_id == ctx["tenant_id"],
+        HomeworkSubmission.homework_id == homework.id,
+        HomeworkSubmission.student_id == student.id,
+    ).first()
+    if row:
+        row.content = payload.content
+        row.status = "submitted"
+        row.grade = ""
+        row.feedback = ""
+        row.graded_by = None
+        row.graded_at = None
+        row.submitted_at = datetime.now(timezone.utc)
+    else:
+        row = HomeworkSubmission(
+            tenant_id=ctx["tenant_id"],
+            homework_id=homework.id,
+            student_id=student.id,
+            content=payload.content,
+        )
+        db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _homework_submission_data(row)
+
+
+@router.get("/homework/{homework_id}/submissions")
+def list_homework_submissions(
+    homework_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    homework = _academic_homework(homework_id, ctx, db)
+    rows = db.query(HomeworkSubmission, Student).join(
+        Student, Student.id == HomeworkSubmission.student_id
+    ).filter(
+        HomeworkSubmission.tenant_id == ctx["tenant_id"],
+        HomeworkSubmission.homework_id == homework.id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).order_by(Student.full_name.asc()).all()
+    return [
+        {**_homework_submission_data(submission), "student_name": student.full_name}
+        for submission, student in rows
+    ]
+
+
+@router.post("/homework-submissions/{submission_id}/grade")
+def grade_homework_submission(
+    submission_id: str,
+    payload: HomeworkGradeRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    row = db.query(HomeworkSubmission).filter(
+        HomeworkSubmission.id == submission_id,
+        HomeworkSubmission.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Homework submission not found")
+    row.grade = payload.grade.strip()
+    row.feedback = payload.feedback
+    row.status = "graded"
+    row.graded_by = ctx["user"].id
+    row.graded_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(row)
+    return _homework_submission_data(row)
+
+
+@router.post("/exams")
+def create_exam(
+    payload: ExamCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    _academic_class(payload.class_id, ctx, db)
+    subject_name = ""
+    if payload.subject_id:
+        subject = _academic_subject(payload.subject_id, payload.class_id, ctx, db)
+        subject_name = subject.name
+    row = Exam(
+        tenant_id=ctx["tenant_id"],
+        class_id=payload.class_id,
+        subject_id=payload.subject_id,
+        title=payload.title.strip(),
+        exam_date=payload.exam_date.isoformat(),
+        total_marks=payload.total_marks,
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _exam_data(
+        row,
+        class_label=_class_labels(db, ctx["tenant_id"], {row.class_id}).get(row.class_id, ""),
+        subject_name=subject_name,
+        result_count=0,
+    )
+
+
+@router.get("/exams")
+def list_exams(
+    class_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    query = db.query(Exam).filter(Exam.tenant_id == ctx["tenant_id"])
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.filter(Exam.class_id == class_id)
+    rows = query.order_by(Exam.exam_date.desc(), Exam.created_at.desc()).all()
+    labels = _class_labels(db, ctx["tenant_id"], {row.class_id for row in rows})
+    subjects = _subject_names(
+        db, ctx["tenant_id"], {row.subject_id for row in rows if row.subject_id}
+    )
+    counts: dict[str, int] = {}
+    if rows:
+        for result in db.query(ExamResult).filter(
+            ExamResult.tenant_id == ctx["tenant_id"],
+            ExamResult.exam_id.in_([row.id for row in rows]),
+        ).all():
+            counts[result.exam_id] = counts.get(result.exam_id, 0) + 1
+    return [
+        _exam_data(
+            row,
+            class_label=labels.get(row.class_id, ""),
+            subject_name=subjects.get(row.subject_id or "", ""),
+            result_count=counts.get(row.id, 0),
+        )
+        for row in rows
+    ]
+
+
+@router.get("/students/{student_id}/exams")
+def list_student_exams(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    if not student.class_id:
+        return []
+    is_staff = ctx["membership"].role in ACADEMIC_STAFF_ROLES
+    query = db.query(Exam).filter(
+        Exam.tenant_id == ctx["tenant_id"],
+        Exam.class_id == student.class_id,
+    )
+    if not is_staff:
+        query = query.filter(Exam.status == "published")
+    rows = query.order_by(Exam.exam_date.desc(), Exam.created_at.desc()).all()
+    results = {
+        row.exam_id: row
+        for row in db.query(ExamResult).filter(
+            ExamResult.tenant_id == ctx["tenant_id"],
+            ExamResult.student_id == student.id,
+            ExamResult.exam_id.in_([item.id for item in rows]),
+        ).all()
+    } if rows else {}
+    labels = _class_labels(db, ctx["tenant_id"], {student.class_id})
+    subjects = _subject_names(
+        db, ctx["tenant_id"], {row.subject_id for row in rows if row.subject_id}
+    )
+    return [
+        _exam_data(
+            row,
+            class_label=labels.get(row.class_id, ""),
+            subject_name=subjects.get(row.subject_id or "", ""),
+            result=results.get(row.id),
+            include_result=True,
+        )
+        for row in rows
+    ]
+
+
+@router.post("/exams/{exam_id}/results")
+def record_exam_results(
+    exam_id: str,
+    payload: ExamResultsRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    exam = _academic_exam(exam_id, ctx, db)
+    seen: set[str] = set()
+    validated = []
+    for entry in payload.records:
+        if entry.student_id in seen:
+            raise HTTPException(422, "Duplicate student in results payload")
+        seen.add(entry.student_id)
+        if entry.marks_obtained > exam.total_marks:
+            raise HTTPException(
+                422,
+                f"Marks for {entry.student_id} cannot exceed the exam total of {exam.total_marks}",
+            )
+        student = _attendance_student(entry.student_id, ctx, db)
+        if student.class_id != exam.class_id:
+            raise HTTPException(
+                400, "Student is not enrolled in the exam's class"
+            )
+        validated.append((entry, student))
+    for entry, student in validated:
+        row = db.query(ExamResult).filter(
+            ExamResult.tenant_id == ctx["tenant_id"],
+            ExamResult.exam_id == exam.id,
+            ExamResult.student_id == student.id,
+        ).first()
+        if row:
+            row.marks_obtained = entry.marks_obtained
+            row.grade = entry.grade.strip()
+            row.remarks = entry.remarks
+            row.recorded_by = ctx["user"].id
+        else:
+            db.add(ExamResult(
+                tenant_id=ctx["tenant_id"],
+                exam_id=exam.id,
+                student_id=student.id,
+                marks_obtained=entry.marks_obtained,
+                grade=entry.grade.strip(),
+                remarks=entry.remarks,
+                recorded_by=ctx["user"].id,
+            ))
+    db.commit()
+    rows = db.query(ExamResult).filter(
+        ExamResult.tenant_id == ctx["tenant_id"],
+        ExamResult.exam_id == exam.id,
+    ).all()
+    return [_exam_result_data(row) for row in rows]
+
+
+@router.get("/exams/{exam_id}/results")
+def list_exam_results(
+    exam_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    exam = _academic_exam(exam_id, ctx, db)
+    rows = db.query(ExamResult, Student).join(
+        Student, Student.id == ExamResult.student_id
+    ).filter(
+        ExamResult.tenant_id == ctx["tenant_id"],
+        ExamResult.exam_id == exam.id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).order_by(Student.full_name.asc()).all()
+    return [
+        {**_exam_result_data(result), "student_name": student.full_name}
+        for result, student in rows
+    ]
+
+
+@router.post("/exams/{exam_id}/publish")
+def publish_exam(
+    exam_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_academic_staff(ctx)
+    exam = _academic_exam(exam_id, ctx, db)
+    if exam.status == "published":
+        raise HTTPException(409, "Exam results are already published")
+    exam.status = "published"
+    _notify_class_guardians(
+        db,
+        ctx,
+        exam.class_id,
+        "exam",
+        "Exam results published",
+        f"Results for {exam.title} are now available.",
+        resource_type="exam",
+        resource_id=exam.id,
+        dedupe_key=f"exam:{exam.id}:published",
+    )
+    db.commit()
+    db.refresh(exam)
+    return _exam_data(
+        exam,
+        class_label=_class_labels(db, ctx["tenant_id"], {exam.class_id}).get(exam.class_id, ""),
+        subject_name=_subject_names(
+            db, ctx["tenant_id"], {exam.subject_id} if exam.subject_id else set()
+        ).get(exam.subject_id or "", ""),
+    )

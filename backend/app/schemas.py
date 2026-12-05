@@ -47,6 +47,42 @@ class ClassCreate(BaseModel):
     name: str
     section: str = "A"
 
+class SubjectCreate(BaseModel):
+    class_id: str = Field(min_length=1, max_length=36)
+    name: str = Field(min_length=1, max_length=100)
+    code: str = Field(default="", max_length=30)
+
+class HomeworkCreate(BaseModel):
+    class_id: str = Field(min_length=1, max_length=36)
+    subject_id: str | None = Field(default=None, max_length=36)
+    title: str = Field(min_length=1, max_length=180)
+    description: str = Field(default="", max_length=5000)
+    due_date: date
+
+class HomeworkSubmissionCreate(BaseModel):
+    student_id: str = Field(min_length=1, max_length=36)
+    content: str = Field(default="", max_length=10000)
+
+class HomeworkGradeRequest(BaseModel):
+    grade: str = Field(default="", max_length=20)
+    feedback: str = Field(default="", max_length=2000)
+
+class ExamCreate(BaseModel):
+    class_id: str = Field(min_length=1, max_length=36)
+    subject_id: str | None = Field(default=None, max_length=36)
+    title: str = Field(min_length=1, max_length=180)
+    exam_date: date
+    total_marks: int = Field(default=100, ge=1, le=10000)
+
+class ExamResultEntry(BaseModel):
+    student_id: str = Field(min_length=1, max_length=36)
+    marks_obtained: int = Field(ge=0, le=10000)
+    grade: str = Field(default="", max_length=20)
+    remarks: str = Field(default="", max_length=2000)
+
+class ExamResultsRequest(BaseModel):
+    records: list[ExamResultEntry] = Field(min_length=1, max_length=500)
+
 class ConversationCreate(BaseModel):
     title: str
     kind: str = "group"

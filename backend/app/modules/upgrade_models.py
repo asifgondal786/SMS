@@ -315,3 +315,112 @@ class AIProgressReport(Base):
         Index("ix_ai_report_tenant_student", "tenant_id", "student_id"),
         Index("ix_ai_report_tenant_status", "tenant_id", "status"),
     )
+
+
+class Subject(Base):
+    __tablename__ = "subjects"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "class_id", "name", name="uq_subject_class_name"),
+        Index("ix_subject_tenant_class", "tenant_id", "class_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id"), index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    code: Mapped[str] = mapped_column(String(30), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class Homework(Base):
+    __tablename__ = "homework"
+    __table_args__ = (
+        Index("ix_homework_tenant_class", "tenant_id", "class_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id"), index=True)
+    subject_id: Mapped[str | None] = mapped_column(
+        ForeignKey("subjects.id"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="assigned", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+
+
+class HomeworkSubmission(Base):
+    __tablename__ = "homework_submissions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id", "homework_id", "student_id", name="uq_homework_student"
+        ),
+        Index("ix_homework_submission_tenant_homework", "tenant_id", "homework_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    homework_id: Mapped[str] = mapped_column(
+        ForeignKey("homework.id"), index=True
+    )
+    student_id: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
+    status: Mapped[str] = mapped_column(String(20), default="submitted")
+    content: Mapped[str] = mapped_column(Text, default="")
+    grade: Mapped[str] = mapped_column(String(20), default="")
+    feedback: Mapped[str] = mapped_column(Text, default="")
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    graded_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    graded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+
+
+class Exam(Base):
+    __tablename__ = "exams"
+    __table_args__ = (
+        Index("ix_exam_tenant_class", "tenant_id", "class_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id"), index=True)
+    subject_id: Mapped[str | None] = mapped_column(
+        ForeignKey("subjects.id"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    exam_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    total_marks: Mapped[int] = mapped_column(Integer, default=100)
+    status: Mapped[str] = mapped_column(String(20), default="scheduled", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+
+
+class ExamResult(Base):
+    __tablename__ = "exam_results"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "exam_id", "student_id", name="uq_exam_student"),
+        Index("ix_exam_result_tenant_exam", "tenant_id", "exam_id"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    exam_id: Mapped[str] = mapped_column(ForeignKey("exams.id"), index=True)
+    student_id: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
+    marks_obtained: Mapped[int] = mapped_column(Integer, default=0)
+    grade: Mapped[str] = mapped_column(String(20), default="")
+    remarks: Mapped[str] = mapped_column(Text, default="")
+    recorded_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )

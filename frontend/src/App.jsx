@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -8,9 +8,14 @@ const reviewerRoles = ['school_admin', 'principal'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Teachers', Users],
   ['Attendance', CalendarCheck], ['Meetings', CalendarClock], ['Timeline', History],
-  ['AI Reports', Sparkles], ['Homework', BookOpen], ['Finance', Wallet], ['Chatboard', MessageSquare]
+  ['AI Reports', Sparkles], ['Homework', BookOpen], ['Exams', ClipboardList],
+  ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
+const isoToday = () => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};
 
 export default function App() {
   const [active, setActive] = useState('Overview');
@@ -72,6 +77,40 @@ export default function App() {
   const [aiNotice, setAiNotice] = useState('');
   const [aiEditing, setAiEditing] = useState(null);
   const [aiDraft, setAiDraft] = useState({ summary: '', strengths: '', areas_to_review: '', attendance_trend: '', subject_trends: '', suggested_learning_support: '', evidence_references: '', review_note: '' });
+  const [homeworkClassId, setHomeworkClassId] = useState('');
+  const [homeworkSubjects, setHomeworkSubjects] = useState([]);
+  const [homeworkSubjectId, setHomeworkSubjectId] = useState('');
+  const [homeworkTitle, setHomeworkTitle] = useState('');
+  const [homeworkDescription, setHomeworkDescription] = useState('');
+  const [homeworkDueDate, setHomeworkDueDate] = useState(isoToday);
+  const [homeworkList, setHomeworkList] = useState([]);
+  const [homeworkBusy, setHomeworkBusy] = useState(false);
+  const [homeworkError, setHomeworkError] = useState('');
+  const [homeworkNotice, setHomeworkNotice] = useState('');
+  const [homeworkStudentId, setHomeworkStudentId] = useState('');
+  const [homeworkStudentOptions, setHomeworkStudentOptions] = useState([]);
+  const [homeworkSelectedId, setHomeworkSelectedId] = useState('');
+  const [homeworkSubmissions, setHomeworkSubmissions] = useState([]);
+  const [homeworkSubmitTarget, setHomeworkSubmitTarget] = useState(null);
+  const [homeworkSubmitContent, setHomeworkSubmitContent] = useState('');
+  const [homeworkGradeTarget, setHomeworkGradeTarget] = useState(null);
+  const [homeworkGradeValue, setHomeworkGradeValue] = useState('');
+  const [homeworkGradeFeedback, setHomeworkGradeFeedback] = useState('');
+  const [examClassId, setExamClassId] = useState('');
+  const [examSubjects, setExamSubjects] = useState([]);
+  const [examSubjectId, setExamSubjectId] = useState('');
+  const [examTitle, setExamTitle] = useState('');
+  const [examDate, setExamDate] = useState(isoToday);
+  const [examTotalMarks, setExamTotalMarks] = useState(100);
+  const [examList, setExamList] = useState([]);
+  const [examBusy, setExamBusy] = useState(false);
+  const [examError, setExamError] = useState('');
+  const [examNotice, setExamNotice] = useState('');
+  const [examStudentId, setExamStudentId] = useState('');
+  const [examStudentOptions, setExamStudentOptions] = useState([]);
+  const [examSelectedId, setExamSelectedId] = useState('');
+  const [examRoster, setExamRoster] = useState([]);
+  const [examStudentResults, setExamStudentResults] = useState([]);
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -176,6 +215,16 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'AI Reports' || !me?.role) return;
     loadAiStudents();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Homework' || !me?.role) return;
+    loadHomework();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Exams' || !me?.role) return;
+    loadExams();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -574,6 +623,331 @@ export default function App() {
     }
   }
 
+  async function loadAcademicStudentOptions() {
+    if (staffRoles.includes(me?.role)) {
+      const list = students.length ? students : await request('/api/v1/students');
+      if (!students.length) setStudents(list);
+      return list.map(student => ({id: student.id, name: student.full_name, class_id: student.class_id || ''}));
+    }
+    if (me?.role === 'parent') {
+      const links = await request('/api/v1/parent-links');
+      const verified = links.filter(link => link.verification_status === 'verified');
+      setLinkedStudents(verified);
+      return verified.map(link => ({id: link.student_id, name: link.student_name, class_id: ''}));
+    }
+    const data = await request('/api/v1/attendance/my');
+    return (data.students || []).map(item => ({id: item.student_id, name: item.full_name, class_id: ''}));
+  }
+  async function loadHomework(studentIdOverride) {
+    if (!token || !me?.role) return;
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    try {
+      const options = await loadAcademicStudentOptions();
+      setHomeworkStudentOptions(options);
+      if (staffRoles.includes(me.role)) {
+        let classes = schoolClasses;
+        if (!classes.length) {
+          classes = await request('/api/v1/classes');
+          setSchoolClasses(classes);
+        }
+        const classId = classes.some(item => item.id === homeworkClassId) ? homeworkClassId : (classes[0]?.id || '');
+        setHomeworkClassId(classId);
+        if (!classId) {
+          setHomeworkSubjects([]);
+          setHomeworkList([]);
+          return;
+        }
+        const [subjects, list] = await Promise.all([
+          request(`/api/v1/subjects?class_id=${encodeURIComponent(classId)}`),
+          request(`/api/v1/homework?class_id=${encodeURIComponent(classId)}`),
+        ]);
+        setHomeworkSubjects(subjects);
+        setHomeworkSubjectId(current => subjects.some(item => item.id === current) ? current : '');
+        setHomeworkList(list);
+      } else {
+        const id = options.some(item => item.id === (studentIdOverride || homeworkStudentId)) ? (studentIdOverride || homeworkStudentId) : (options[0]?.id || '');
+        setHomeworkStudentId(id);
+        setHomeworkList(id ? await request(`/api/v1/students/${id}/homework`) : []);
+      }
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function changeHomeworkClass(classId) {
+    setHomeworkClassId(classId);
+    setHomeworkSelectedId('');
+    setHomeworkSubmissions([]);
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    try {
+      const [subjects, list] = await Promise.all([
+        request(`/api/v1/subjects?class_id=${encodeURIComponent(classId)}`),
+        request(`/api/v1/homework?class_id=${encodeURIComponent(classId)}`),
+      ]);
+      setHomeworkSubjects(subjects);
+      setHomeworkSubjectId('');
+      setHomeworkList(list);
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function assignHomework(event) {
+    event.preventDefault();
+    if (!homeworkClassId || !homeworkTitle.trim()) return;
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    setHomeworkNotice('');
+    try {
+      await request('/api/v1/homework', {method: 'POST', body: JSON.stringify({
+        class_id: homeworkClassId,
+        subject_id: homeworkSubjectId || null,
+        title: homeworkTitle,
+        description: homeworkDescription,
+        due_date: homeworkDueDate,
+      })});
+      setHomeworkTitle('');
+      setHomeworkDescription('');
+      setHomeworkNotice('Homework assigned and parents notified.');
+      await changeHomeworkClass(homeworkClassId);
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function addSubject() {
+    if (!homeworkClassId) return;
+    const name = prompt('Subject name?');
+    if (!name) return;
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    setHomeworkNotice('');
+    try {
+      await request('/api/v1/subjects', {method: 'POST', body: JSON.stringify({class_id: homeworkClassId, name, code: ''})});
+      setHomeworkNotice('Subject added.');
+      await changeHomeworkClass(homeworkClassId);
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function selectHomework(homework) {
+    setHomeworkSelectedId(homework.id);
+    setHomeworkSubmissions([]);
+    setHomeworkGradeTarget(null);
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    try {
+      setHomeworkSubmissions(await request(`/api/v1/homework/${homework.id}/submissions`));
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function gradeHomeworkSubmission(submission) {
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    setHomeworkNotice('');
+    try {
+      await request(`/api/v1/homework-submissions/${submission.id}/grade`, {method: 'POST', body: JSON.stringify({
+        grade: homeworkGradeValue,
+        feedback: homeworkGradeFeedback,
+      })});
+      setHomeworkGradeTarget(null);
+      setHomeworkGradeValue('');
+      setHomeworkGradeFeedback('');
+      setHomeworkNotice('Submission graded.');
+      await selectHomework({id: homeworkSelectedId});
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function submitHomework(event) {
+    event.preventDefault();
+    if (!homeworkSubmitTarget || !homeworkStudentId) return;
+    setHomeworkBusy(true);
+    setHomeworkError('');
+    setHomeworkNotice('');
+    try {
+      await request(`/api/v1/homework/${homeworkSubmitTarget.id}/submissions`, {method: 'POST', body: JSON.stringify({
+        student_id: homeworkStudentId,
+        content: homeworkSubmitContent,
+      })});
+      setHomeworkSubmitTarget(null);
+      setHomeworkSubmitContent('');
+      setHomeworkNotice('Homework submitted.');
+      await loadHomework();
+    } catch (error) {
+      setHomeworkError(error.message);
+    } finally {
+      setHomeworkBusy(false);
+    }
+  }
+  async function loadExams(studentIdOverride) {
+    if (!token || !me?.role) return;
+    setExamBusy(true);
+    setExamError('');
+    try {
+      const options = await loadAcademicStudentOptions();
+      setExamStudentOptions(options);
+      if (staffRoles.includes(me.role)) {
+        let classes = schoolClasses;
+        if (!classes.length) {
+          classes = await request('/api/v1/classes');
+          setSchoolClasses(classes);
+        }
+        const classId = classes.some(item => item.id === examClassId) ? examClassId : (classes[0]?.id || '');
+        setExamClassId(classId);
+        if (!classId) {
+          setExamSubjects([]);
+          setExamList([]);
+          return;
+        }
+        const [subjects, list] = await Promise.all([
+          request(`/api/v1/subjects?class_id=${encodeURIComponent(classId)}`),
+          request(`/api/v1/exams?class_id=${encodeURIComponent(classId)}`),
+        ]);
+        setExamSubjects(subjects);
+        setExamSubjectId(current => subjects.some(item => item.id === current) ? current : '');
+        setExamList(list);
+      } else {
+        const id = options.some(item => item.id === (studentIdOverride || examStudentId)) ? (studentIdOverride || examStudentId) : (options[0]?.id || '');
+        setExamStudentId(id);
+        setExamStudentResults(id ? await request(`/api/v1/students/${id}/exams`) : []);
+      }
+    } catch (error) {
+      setExamError(error.message);
+    } finally {
+      setExamBusy(false);
+    }
+  }
+  async function changeExamClass(classId) {
+    setExamClassId(classId);
+    setExamSelectedId('');
+    setExamRoster([]);
+    setExamBusy(true);
+    setExamError('');
+    try {
+      const [subjects, list] = await Promise.all([
+        request(`/api/v1/subjects?class_id=${encodeURIComponent(classId)}`),
+        request(`/api/v1/exams?class_id=${encodeURIComponent(classId)}`),
+      ]);
+      setExamSubjects(subjects);
+      setExamSubjectId('');
+      setExamList(list);
+    } catch (error) {
+      setExamError(error.message);
+    } finally {
+      setExamBusy(false);
+    }
+  }
+  async function createExam(event) {
+    event.preventDefault();
+    if (!examClassId || !examTitle.trim()) return;
+    setExamBusy(true);
+    setExamError('');
+    setExamNotice('');
+    try {
+      await request('/api/v1/exams', {method: 'POST', body: JSON.stringify({
+        class_id: examClassId,
+        subject_id: examSubjectId || null,
+        title: examTitle,
+        exam_date: examDate,
+        total_marks: Number(examTotalMarks) || 100,
+      })});
+      setExamTitle('');
+      setExamNotice('Exam created.');
+      await changeExamClass(examClassId);
+    } catch (error) {
+      setExamError(error.message);
+    } finally {
+      setExamBusy(false);
+    }
+  }
+  async function selectExam(exam) {
+    setExamSelectedId(exam.id);
+    setExamRoster([]);
+    setExamBusy(true);
+    setExamError('');
+    try {
+      const results = await request(`/api/v1/exams/${exam.id}/results`);
+      let rosterSource = students;
+      if (!rosterSource.length) {
+        rosterSource = await request('/api/v1/students');
+        setStudents(rosterSource);
+      }
+      const roster = rosterSource
+        .filter(student => student.class_id === exam.class_id)
+        .map(student => {
+          const existing = results.find(row => row.student_id === student.id);
+          return {
+            student_id: student.id,
+            name: student.full_name,
+            marks_obtained: existing ? String(existing.marks_obtained) : '',
+            grade: existing ? existing.grade : '',
+            remarks: existing ? existing.remarks : '',
+          };
+        });
+      setExamRoster(roster);
+    } catch (error) {
+      setExamError(error.message);
+    } finally {
+      setExamBusy(false);
+    }
+  }
+  async function saveExamResults() {
+    if (!examSelectedId) return;
+    const records = examRoster
+      .filter(row => row.marks_obtained !== '')
+      .map(row => ({
+        student_id: row.student_id,
+        marks_obtained: Number(row.marks_obtained),
+        grade: row.grade,
+        remarks: row.remarks,
+      }));
+    if (!records.length) {
+      setExamError('Enter marks for at least one student.');
+      return;
+    }
+    setExamBusy(true);
+    setExamError('');
+    setExamNotice('');
+    try {
+      await request(`/api/v1/exams/${examSelectedId}/results`, {method: 'POST', body: JSON.stringify({records})});
+      setExamNotice('Exam results saved.');
+      const selected = examList.find(item => item.id === examSelectedId);
+      if (selected) await selectExam(selected);
+    } catch (error) {
+      setExamError(error.message);
+    } finally {
+      setExamBusy(false);
+    }
+  }
+  async function publishExam() {
+    if (!examSelectedId) return;
+    setExamBusy(true);
+    setExamError('');
+    setExamNotice('');
+    try {
+      await request(`/api/v1/exams/${examSelectedId}/publish`, {method: 'POST'});
+      setExamNotice('Exam results published and parents notified.');
+      await loadExams();
+    } catch (error) {
+      setExamError(error.message);
+    } finally {
+      setExamBusy(false);
+    }
+  }
+
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
     description: 'کلاس کے طلبہ کی روزانہ حاضری درج کریں۔',
@@ -656,6 +1030,7 @@ export default function App() {
   }
   const rtl = lang === 'UR';
   const attendanceStaff = ['school_admin', 'principal', 'teacher'].includes(me?.role);
+  const selectedExam = examList.find(item => item.id === examSelectedId);
   return <div className={rtl ? 'app rtl' : 'app'}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <aside className="sidebar" aria-label="Primary navigation">
@@ -715,6 +1090,107 @@ export default function App() {
             </div>
             {staffRoles.includes(me?.role)&&<form className="timeline-form" onSubmit={addTimelineEvent}><label>Title<input value={timelineTitle} onChange={event=>setTimelineTitle(event.target.value)} required/></label><label>Description<input value={timelineDescription} onChange={event=>setTimelineDescription(event.target.value)}/></label><label>Visibility<select value={timelineVisibility} onChange={event=>setTimelineVisibility(event.target.value)}><option value="parent_visible">Parent visible</option><option value="staff_only">Staff only</option></select></label><button className="primary" disabled={timelineBusy||!timelineStudentId}>Add event</button></form>}
             {timelineBusy?<div className="empty small">Loading timeline…</div>:<div className="timeline-list">{timelineEvents.map(event=><article className={`timeline-item ${event.visibility}`} key={event.id}><span className="timeline-dot"/><div><b>{event.title}</b><small>{new Date(event.created_at).toLocaleString()} · {event.event_type} · {event.visibility}</small>{event.description&&<p>{event.description}</p>}</div></article>)}{!timelineEvents.length&&<div className="empty small">No timeline events yet.</div>}</div>}
+          </>}
+        </section>}
+        {active==='Homework'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
+            {homeworkNotice&&<div className="attendance-alert success" role="status">{homeworkNotice}</div>}
+            {staffRoles.includes(me?.role)?<>
+              <form className="academic-form" onSubmit={assignHomework}>
+                <label>Class<select value={homeworkClassId} onChange={event=>changeHomeworkClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
+                <label>Subject<select value={homeworkSubjectId} onChange={event=>setHomeworkSubjectId(event.target.value)}><option value="">No subject</option>{homeworkSubjects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label>Title<input value={homeworkTitle} onChange={event=>setHomeworkTitle(event.target.value)} required maxLength={180}/></label>
+                <label>Due date<input type="date" value={homeworkDueDate} onChange={event=>setHomeworkDueDate(event.target.value)} required/></label>
+                <label className="wide">Description<textarea value={homeworkDescription} onChange={event=>setHomeworkDescription(event.target.value)} rows={2} maxLength={5000}/></label>
+                <button className="primary" disabled={homeworkBusy||!homeworkClassId}>{homeworkBusy?'Saving…':'Assign homework'}</button>
+                {reviewerRoles.includes(me?.role)&&<button type="button" className="outline-btn" onClick={addSubject} disabled={homeworkBusy||!homeworkClassId}>Add subject</button>}
+              </form>
+              <div className="academic-list">
+                {homeworkList.map(item=><article className={`academic-card ${homeworkSelectedId===item.id?'selected':''}`} key={item.id}>
+                  <div className="grow"><b>{item.title}</b><small>{item.subject_name||'General'} · due {item.due_date} · {item.submission_count} submission(s)</small>{item.description&&<p>{item.description}</p>}</div>
+                  <button className="text-btn" onClick={()=>selectHomework(item)}>View submissions</button>
+                </article>)}
+                {!homeworkList.length&&!homeworkBusy&&<div className="empty small">No homework assigned for this class yet.</div>}
+              </div>
+              {homeworkSelectedId&&<div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Submissions</h3><p>Review and grade submitted work</p></div><button className="text-btn" onClick={()=>{setHomeworkSelectedId('');setHomeworkSubmissions([]);setHomeworkGradeTarget(null);}}>Close</button></div>
+                {homeworkSubmissions.map(submission=><article className="academic-card" key={submission.id}>
+                  <div className="grow"><b>{submission.student_name}</b><small>{submission.status} · {submission.submitted_at?new Date(submission.submitted_at).toLocaleString():''}</small>{submission.content&&<p>{submission.content}</p>}{submission.grade&&<small className="grade-ok">Grade: {submission.grade}{submission.feedback?` · ${submission.feedback}`:''}</small>}</div>
+                  <button className="text-btn" onClick={()=>{setHomeworkGradeTarget(submission);setHomeworkGradeValue(submission.grade||'');setHomeworkGradeFeedback(submission.feedback||'');}}>Grade</button>
+                </article>)}
+                {!homeworkSubmissions.length&&<div className="empty small">No submissions yet.</div>}
+                {homeworkGradeTarget&&<div className="academic-grade">
+                  <label>Grade<input value={homeworkGradeValue} onChange={event=>setHomeworkGradeValue(event.target.value)} maxLength={20}/></label>
+                  <label>Feedback<input value={homeworkGradeFeedback} onChange={event=>setHomeworkGradeFeedback(event.target.value)} maxLength={2000}/></label>
+                  <button className="primary" onClick={()=>gradeHomeworkSubmission(homeworkGradeTarget)} disabled={homeworkBusy}>Save grade</button>
+                  <button className="text-btn" onClick={()=>setHomeworkGradeTarget(null)}>Cancel</button>
+                </div>}
+              </div>}
+            </>:<>
+              <div className="academic-controls">
+                <label>Student<select value={homeworkStudentId} onChange={event=>{setHomeworkStudentId(event.target.value);setHomeworkSubmitTarget(null);loadHomework(event.target.value);}}>{homeworkStudentOptions.map(student=><option key={student.id} value={student.id}>{student.name}</option>)}{!homeworkStudentOptions.length&&<option value="">No linked students</option>}</select></label>
+                <button className="outline-btn" onClick={()=>loadHomework()} disabled={homeworkBusy||!homeworkStudentId}>Refresh</button>
+              </div>
+              <div className="academic-list">
+                {homeworkList.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.title}</b><small>{item.subject_name||'General'} · due {item.due_date}</small>{item.description&&<p>{item.description}</p>}
+                    {item.submission?<small className={item.submission.status==='graded'?'grade-ok':''}>Submitted{item.submission.submitted_at?` ${new Date(item.submission.submitted_at).toLocaleDateString()}`:''}{item.submission.grade?` · Grade: ${item.submission.grade}`:''}{item.submission.feedback?` · ${item.submission.feedback}`:''}</small>:<small>Not submitted</small>}
+                  </div>
+                  <button className="primary" onClick={()=>{setHomeworkSubmitTarget(item);setHomeworkSubmitContent(item.submission?.content||'');}} disabled={homeworkBusy||!homeworkStudentId}>{item.submission?'Resubmit':'Submit'}</button>
+                </article>)}
+                {!homeworkList.length&&!homeworkBusy&&<div className="empty small">No homework for this student yet.</div>}
+              </div>
+              {homeworkSubmitTarget&&<form className="academic-subpanel" onSubmit={submitHomework}>
+                <div className="panel-head"><div><h3>Submit homework</h3><p>{homeworkSubmitTarget.title}</p></div><button type="button" className="text-btn" onClick={()=>setHomeworkSubmitTarget(null)}>Close</button></div>
+                <label>Your answer<textarea value={homeworkSubmitContent} onChange={event=>setHomeworkSubmitContent(event.target.value)} rows={4} maxLength={10000}/></label>
+                <button className="primary" disabled={homeworkBusy}>{homeworkBusy?'Submitting…':'Submit homework'}</button>
+              </form>}
+            </>}
+          </>}
+        </section>}
+        {active==='Exams'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><ClipboardList size={30}/><b>Sign in to view exams.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {examError&&<div className="attendance-alert error" role="alert">{examError}</div>}
+            {examNotice&&<div className="attendance-alert success" role="status">{examNotice}</div>}
+            {staffRoles.includes(me?.role)?<>
+              <form className="academic-form" onSubmit={createExam}>
+                <label>Class<select value={examClassId} onChange={event=>changeExamClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
+                <label>Subject<select value={examSubjectId} onChange={event=>setExamSubjectId(event.target.value)}><option value="">No subject</option>{examSubjects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label>Title<input value={examTitle} onChange={event=>setExamTitle(event.target.value)} required maxLength={180}/></label>
+                <label>Date<input type="date" value={examDate} onChange={event=>setExamDate(event.target.value)} required/></label>
+                <label>Total marks<input type="number" min="1" max="10000" value={examTotalMarks} onChange={event=>setExamTotalMarks(event.target.value)} required/></label>
+                <button className="primary" disabled={examBusy||!examClassId}>{examBusy?'Saving…':'Create exam'}</button>
+              </form>
+              <div className="academic-list">
+                {examList.map(item=><article className={`academic-card ${examSelectedId===item.id?'selected':''}`} key={item.id}>
+                  <div className="grow"><b>{item.title}</b><small>{item.subject_name||'General'} · {item.exam_date} · total {item.total_marks} · {item.result_count} result(s)</small></div>
+                  <span className={`status-pill ${item.status}`}>{item.status}</span>
+                  <button className="text-btn" onClick={()=>selectExam(item)}>Record results</button>
+                </article>)}
+                {!examList.length&&!examBusy&&<div className="empty small">No exams created for this class yet.</div>}
+              </div>
+              {examSelectedId&&<div className="academic-subpanel">
+                <div className="panel-head"><div><h3>{selectedExam?.title||'Exam'} results</h3><p>Enter marks and publish when ready</p></div><button className="text-btn" onClick={()=>{setExamSelectedId('');setExamRoster([]);}}>Close</button></div>
+                {examRoster.length?<div className="attendance-table-wrap"><table className="attendance-table" aria-label="Exam results"><thead><tr><th>Student</th><th>Marks</th><th>Grade</th><th>Remarks</th></tr></thead><tbody>
+                  {examRoster.map(row=><tr key={row.student_id}><td>{row.name}</td><td><input type="number" min="0" max={selectedExam?.total_marks||10000} value={row.marks_obtained} onChange={event=>setExamRoster(current=>current.map(item=>item.student_id===row.student_id?{...item,marks_obtained:event.target.value}:item))}/></td><td><input maxLength="20" value={row.grade} onChange={event=>setExamRoster(current=>current.map(item=>item.student_id===row.student_id?{...item,grade:event.target.value}:item))}/></td><td><input maxLength="2000" value={row.remarks} onChange={event=>setExamRoster(current=>current.map(item=>item.student_id===row.student_id?{...item,remarks:event.target.value}:item))}/></td></tr>)}
+                </tbody></table></div>:<div className="empty small">No students in this class.</div>}
+                <div className="academic-actions"><button className="primary" onClick={saveExamResults} disabled={examBusy||!examRoster.length}>Save results</button><button className="outline-btn" onClick={publishExam} disabled={examBusy||selectedExam?.status==='published'}>{selectedExam?.status==='published'?'Published':'Publish results'}</button></div>
+              </div>}
+            </>:<>
+              <div className="academic-controls">
+                <label>Student<select value={examStudentId} onChange={event=>{setExamStudentId(event.target.value);loadExams(event.target.value);}}>{examStudentOptions.map(student=><option key={student.id} value={student.id}>{student.name}</option>)}{!examStudentOptions.length&&<option value="">No linked students</option>}</select></label>
+                <button className="outline-btn" onClick={()=>loadExams()} disabled={examBusy||!examStudentId}>Refresh</button>
+              </div>
+              <div className="academic-list">
+                {examStudentResults.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.title}</b><small>{item.subject_name||'General'} · {item.exam_date} · total {item.total_marks}</small>
+                    {item.result?<small className="grade-ok">Marks: {item.result.marks_obtained}/{item.total_marks}{item.result.grade?` · Grade: ${item.result.grade}`:''}{item.result.remarks?` · ${item.result.remarks}`:''}</small>:<small>Result not recorded yet.</small>}
+                  </div>
+                </article>)}
+                {!examStudentResults.length&&!examBusy&&<div className="empty small">No published exam results yet.</div>}
+              </div>
+            </>}
           </>}
         </section>}
         {active==='AI Reports'&&<section className="panel ai-panel">
