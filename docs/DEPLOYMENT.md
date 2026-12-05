@@ -72,6 +72,11 @@ corrections and a partial unique index that allows only one active
 idempotent and safe to run against a database where `create_all()` already
 created the same structures in development.
 
+If the direct `db.<project-ref>.supabase.co` host is not resolvable (some
+projects have direct IPv4 disabled), use the Supabase **session-mode** pooler
+on port `5432` for migrations. Do not use the transaction pooler on port `6543`
+for schema changes.
+
 ## Deployment and automatic CI/CD
 
 The repository includes `.github/workflows/ci.yml`. GitHub Actions runs backend
