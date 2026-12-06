@@ -83,6 +83,15 @@ class ExamResultEntry(BaseModel):
 class ExamResultsRequest(BaseModel):
     records: list[ExamResultEntry] = Field(min_length=1, max_length=500)
 
+class AnnouncementCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    body: str = Field(min_length=1, max_length=5000)
+    audience: Literal["school", "class"] = "school"
+    class_id: str | None = Field(default=None, max_length=36)
+    priority: Literal["normal", "urgent"] = "normal"
+    expires_on: date | None = None
+    publish: bool = False
+
 class ConversationCreate(BaseModel):
     title: str
     kind: str = "group"

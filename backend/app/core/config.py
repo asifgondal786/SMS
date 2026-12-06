@@ -15,6 +15,17 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = 30
     ai_max_input_chars: int = 12000
     ai_prompt_version: str = "progress-v1"
+    notification_provider: str = "disabled"
+    notification_channels: str = "email"
+    notification_from_email: str = "no-reply@unified-school.local"
+    notification_smtp_host: str = ""
+    notification_smtp_port: int = 587
+    notification_smtp_username: str = ""
+    notification_smtp_password: str = ""
+    notification_smtp_starttls: bool = True
+    notification_webhook_url: str = ""
+    notification_webhook_token: str = ""
+    notification_max_attempts: int = 3
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

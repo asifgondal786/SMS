@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -9,7 +9,7 @@ const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Teachers', Users],
   ['Attendance', CalendarCheck], ['Meetings', CalendarClock], ['Timeline', History],
   ['AI Reports', Sparkles], ['Homework', BookOpen], ['Exams', ClipboardList],
-  ['Finance', Wallet], ['Chatboard', MessageSquare]
+  ['Announcements', Megaphone], ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
 const isoToday = () => {
@@ -111,6 +111,19 @@ export default function App() {
   const [examSelectedId, setExamSelectedId] = useState('');
   const [examRoster, setExamRoster] = useState([]);
   const [examStudentResults, setExamStudentResults] = useState([]);
+  const [announcements, setAnnouncements] = useState([]);
+  const [announcementTitle, setAnnouncementTitle] = useState('');
+  const [announcementBody, setAnnouncementBody] = useState('');
+  const [announcementAudience, setAnnouncementAudience] = useState('school');
+  const [announcementClassId, setAnnouncementClassId] = useState('');
+  const [announcementPriority, setAnnouncementPriority] = useState('normal');
+  const [announcementExpires, setAnnouncementExpires] = useState('');
+  const [announcementPublishNow, setAnnouncementPublishNow] = useState(true);
+  const [announcementBusy, setAnnouncementBusy] = useState(false);
+  const [announcementError, setAnnouncementError] = useState('');
+  const [announcementNotice, setAnnouncementNotice] = useState('');
+  const [deliveryStatus, setDeliveryStatus] = useState(null);
+  const [deliveryBusy, setDeliveryBusy] = useState(false);
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -225,6 +238,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Exams' || !me?.role) return;
     loadExams();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Announcements' || !me?.role) return;
+    loadAnnouncements();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -947,6 +965,122 @@ export default function App() {
       setExamBusy(false);
     }
   }
+  async function loadAnnouncements() {
+    if (!token || !me?.role) return;
+    setAnnouncementBusy(true);
+    setAnnouncementError('');
+    try {
+      if (staffRoles.includes(me.role)) {
+        let classes = schoolClasses;
+        if (!classes.length) {
+          classes = await request('/api/v1/classes');
+          setSchoolClasses(classes);
+        }
+        if (classes.length) {
+          setAnnouncementClassId(current => classes.some(item => item.id === current) ? current : classes[0].id);
+        }
+        if (!reviewerRoles.includes(me.role)) setAnnouncementAudience('class');
+      }
+      setAnnouncements(await request('/api/v1/announcements'));
+      if (reviewerRoles.includes(me.role)) {
+        try { setDeliveryStatus(await request('/api/v1/notifications/delivery/status')); }
+        catch { setDeliveryStatus(null); }
+      } else {
+        setDeliveryStatus(null);
+      }
+    } catch (error) {
+      setAnnouncementError(error.message);
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  }
+  async function createAnnouncement(event) {
+    event.preventDefault();
+    if (!announcementTitle.trim() || !announcementBody.trim()) return;
+    const audience = reviewerRoles.includes(me?.role) ? announcementAudience : 'class';
+    if (audience === 'class' && !announcementClassId) {
+      setAnnouncementError('Choose a class for a class announcement.');
+      return;
+    }
+    setAnnouncementBusy(true);
+    setAnnouncementError('');
+    setAnnouncementNotice('');
+    try {
+      await request('/api/v1/announcements', {method: 'POST', body: JSON.stringify({
+        title: announcementTitle,
+        body: announcementBody,
+        audience,
+        class_id: audience === 'class' ? announcementClassId : null,
+        priority: announcementPriority,
+        expires_on: announcementExpires || null,
+        publish: announcementPublishNow,
+      })});
+      setAnnouncementTitle('');
+      setAnnouncementBody('');
+      setAnnouncementExpires('');
+      setAnnouncementPriority('normal');
+      setAnnouncementNotice(announcementPublishNow ? 'Announcement published and notifications sent.' : 'Draft saved.');
+      await loadAnnouncements();
+    } catch (error) {
+      setAnnouncementError(error.message);
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  }
+  async function publishAnnouncement(item) {
+    setAnnouncementBusy(true);
+    setAnnouncementError('');
+    setAnnouncementNotice('');
+    try {
+      await request(`/api/v1/announcements/${item.id}/publish`, {method: 'POST'});
+      setAnnouncementNotice('Announcement published and notifications sent.');
+      await loadAnnouncements();
+    } catch (error) {
+      setAnnouncementError(error.message);
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  }
+  async function archiveAnnouncement(item) {
+    setAnnouncementBusy(true);
+    setAnnouncementError('');
+    setAnnouncementNotice('');
+    try {
+      await request(`/api/v1/announcements/${item.id}/archive`, {method: 'POST'});
+      setAnnouncementNotice('Announcement archived.');
+      await loadAnnouncements();
+    } catch (error) {
+      setAnnouncementError(error.message);
+    } finally {
+      setAnnouncementBusy(false);
+    }
+  }
+  async function readAnnouncement(item) {
+    setAnnouncementError('');
+    try {
+      await request(`/api/v1/announcements/${item.id}/read`, {method: 'POST'});
+      await loadAnnouncements();
+      await loadNotifications();
+    } catch (error) {
+      setAnnouncementError(error.message);
+    }
+  }
+  async function dispatchDeliveries() {
+    if (!token) return;
+    setDeliveryBusy(true);
+    setAnnouncementError('');
+    setAnnouncementNotice('');
+    try {
+      const result = await request('/api/v1/notifications/deliveries/dispatch', {method: 'POST'});
+      setAnnouncementNotice(`Delivery run: ${result.sent} sent, ${result.failed} failed.`);
+      try { setDeliveryStatus(await request('/api/v1/notifications/delivery/status')); }
+      catch { /* status refresh is best effort */ }
+    } catch (error) {
+      setAnnouncementError(error.message);
+    } finally {
+      setDeliveryBusy(false);
+    }
+  }
 
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
@@ -1031,6 +1165,8 @@ export default function App() {
   const rtl = lang === 'UR';
   const attendanceStaff = ['school_admin', 'principal', 'teacher'].includes(me?.role);
   const selectedExam = examList.find(item => item.id === examSelectedId);
+  const announcementCanSchool = reviewerRoles.includes(me?.role);
+  const effectiveAudience = announcementCanSchool ? announcementAudience : 'class';
   return <div className={rtl ? 'app rtl' : 'app'}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <aside className="sidebar" aria-label="Primary navigation">
@@ -1191,6 +1327,37 @@ export default function App() {
                 {!examStudentResults.length&&!examBusy&&<div className="empty small">No published exam results yet.</div>}
               </div>
             </>}
+          </>}
+        </section>}
+        {active==='Announcements'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Megaphone size={30}/><b>Sign in to view announcements.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {announcementError&&<div className="attendance-alert error" role="alert">{announcementError}</div>}
+            {announcementNotice&&<div className="attendance-alert success" role="status">{announcementNotice}</div>}
+            {staffRoles.includes(me?.role)&&<form className="academic-form" onSubmit={createAnnouncement}>
+              <label>Title<input value={announcementTitle} onChange={event=>setAnnouncementTitle(event.target.value)} required maxLength={180}/></label>
+              <label>Audience<select value={effectiveAudience} onChange={event=>setAnnouncementAudience(event.target.value)} disabled={!announcementCanSchool}><option value="school">School-wide</option><option value="class">Class</option></select></label>
+              {effectiveAudience==='class'&&<label>Class<select value={announcementClassId} onChange={event=>setAnnouncementClassId(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>}
+              <label>Priority<select value={announcementPriority} onChange={event=>setAnnouncementPriority(event.target.value)}><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label>
+              <label>Expires on<input type="date" value={announcementExpires} onChange={event=>setAnnouncementExpires(event.target.value)}/></label>
+              <label className="wide">Message<textarea value={announcementBody} onChange={event=>setAnnouncementBody(event.target.value)} rows={3} maxLength={5000} required/></label>
+              <label className="checkbox-field"><input type="checkbox" checked={announcementPublishNow} onChange={event=>setAnnouncementPublishNow(event.target.checked)}/> Publish immediately</label>
+              <button className="primary" disabled={announcementBusy||!schoolClasses.length}>{announcementBusy?'Saving…':(announcementPublishNow?'Publish announcement':'Save draft')}</button>
+            </form>}
+            {announcementCanSchool&&deliveryStatus&&<div className="delivery-bar">
+              <div><b>External delivery</b><small>{deliveryStatus.available?`${deliveryStatus.provider} · ${(deliveryStatus.channels||[]).join(', ')||'no channels'}`:'Disabled (in-app only). Configure a provider to enable email, SMS, WhatsApp or push delivery.'}</small></div>
+              {deliveryStatus.available&&<button className="outline-btn" onClick={dispatchDeliveries} disabled={deliveryBusy}>{deliveryBusy?'Sending…':'Send pending deliveries'}</button>}
+            </div>}
+            <div className="academic-list">
+              {announcements.map(item=><article className={`academic-card announcement-card ${item.priority==='urgent'?'urgent':''}`} key={item.id}>
+                <div className="grow"><b>{item.title}{item.priority==='urgent'&&<span className="status-pill rejected">Urgent</span>}{!item.read&&<span className="status-pill pending">New</span>}</b><small>{item.audience==='school'?'School-wide':(item.class_label||'Class')} · {item.status}{item.expires_on?` · until ${item.expires_on}`:''} · {new Date(item.created_at).toLocaleString()}</small><p>{item.body}</p></div>
+                <div className="announcement-actions">
+                  {!item.read&&<button className="text-btn" onClick={()=>readAnnouncement(item)}>Mark read</button>}
+                  {staffRoles.includes(me?.role)&&item.status==='draft'&&<button className="text-btn" onClick={()=>publishAnnouncement(item)}>Publish</button>}
+                  {staffRoles.includes(me?.role)&&item.status!=='archived'&&<button className="text-btn danger" onClick={()=>archiveAnnouncement(item)}>Archive</button>}
+                </div>
+              </article>)}
+              {!announcements.length&&!announcementBusy&&<div className="empty small">No announcements yet.</div>}
+            </div>
           </>}
         </section>}
         {active==='AI Reports'&&<section className="panel ai-panel">

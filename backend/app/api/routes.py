@@ -3,10 +3,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy import and_, or_
 from app.database import get_db
 from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
 from app.schemas import (
     AIReportReviewRequest,
+    AnnouncementCreate,
     AttendanceMarkRequest,
     AttendanceSingleMarkRequest,
     ClassCreate,
@@ -55,6 +57,8 @@ from app.modules.upgrade_models import (
     HomeworkSubmission,
     Exam,
     ExamResult,
+    Announcement,
+    NotificationDelivery,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -67,6 +71,12 @@ from app.modules.ai_safety import (
     AIReportContent,
     find_safety_flags,
     sanitize_text,
+)
+from app.modules.notification_delivery import (
+    DeliveryError,
+    DisabledDeliveryProvider,
+    delivery_status,
+    get_delivery_provider,
 )
 from datetime import date, datetime, timedelta, timezone
 import secrets
@@ -607,6 +617,40 @@ def _require_reviewer(ctx: dict) -> None:
         )
 
 
+def _queue_notification_deliveries(
+    db: Session, notification: Notification
+) -> None:
+    provider = get_delivery_provider()
+    if isinstance(provider, DisabledDeliveryProvider) or not provider.channels:
+        return
+    user = db.query(User).filter(User.id == notification.user_id).first()
+    if not user or not user.email:
+        return
+    for channel in provider.channels:
+        # Only email has a recipient stored on the user record today. Other
+        # channels stay unqueued until a recipient directory is configured.
+        if channel != "email":
+            continue
+        existing = db.query(NotificationDelivery).filter_by(
+            notification_id=notification.id,
+            channel=channel,
+        ).first()
+        if existing:
+            continue
+        db.add(
+            NotificationDelivery(
+                tenant_id=notification.tenant_id,
+                notification_id=notification.id,
+                user_id=notification.user_id,
+                channel=channel,
+                provider=provider.name,
+                recipient=user.email,
+                subject=notification.title,
+                body=notification.body,
+            )
+        )
+
+
 def _create_notification(
     db: Session,
     tenant_id: str,
@@ -638,6 +682,7 @@ def _create_notification(
     )
     db.add(row)
     db.flush()
+    _queue_notification_deliveries(db, row)
     return row
 
 
@@ -2672,3 +2717,402 @@ def publish_exam(
             db, ctx["tenant_id"], {exam.subject_id} if exam.subject_id else set()
         ).get(exam.subject_id or "", ""),
     )
+
+
+# ---------------------------------------------------------------------------
+# P1 — Announcements and notification delivery
+# ---------------------------------------------------------------------------
+
+ANNOUNCEMENT_STAFF_ROLES = ("school_admin", "principal", "teacher")
+ANNOUNCEMENT_SCHOOL_ROLES = ("school_admin", "principal")
+
+
+def _require_announcement_staff(ctx: dict) -> None:
+    if ctx["membership"].role not in ANNOUNCEMENT_STAFF_ROLES:
+        raise HTTPException(403, "Only school staff can manage announcements")
+
+
+def _require_delivery_admin(ctx: dict) -> None:
+    if ctx["membership"].role not in ANNOUNCEMENT_SCHOOL_ROLES:
+        raise HTTPException(403, "Only school administrators can manage delivery")
+
+
+def _member_class_ids(ctx: dict, db: Session) -> set[str]:
+    role = ctx["membership"].role
+    if role == "student":
+        student = db.query(Student).filter_by(
+            tenant_id=ctx["tenant_id"],
+            user_id=ctx["user"].id,
+        ).first()
+        return {student.class_id} if student and student.class_id else set()
+    if role == "parent":
+        rows = db.query(Student.class_id).join(
+            ParentStudentLink,
+            (ParentStudentLink.student_id == Student.id)
+            & (ParentStudentLink.tenant_id == Student.tenant_id),
+        ).filter(
+            Student.tenant_id == ctx["tenant_id"],
+            ParentStudentLink.parent_user_id == ctx["user"].id,
+            ParentStudentLink.verification_status == "verified",
+            Student.class_id.isnot(None),
+        ).all()
+        return {row[0] for row in rows if row[0]}
+    return set()
+
+
+def _announcement_visible(row: Announcement, ctx: dict, db: Session) -> bool:
+    if ctx["membership"].role in ANNOUNCEMENT_STAFF_ROLES:
+        return True
+    if row.status != "published":
+        return False
+    if row.expires_on and row.expires_on < date.today().isoformat():
+        return False
+    if row.audience == "school":
+        return True
+    if row.audience == "class" and row.class_id:
+        return row.class_id in _member_class_ids(ctx, db)
+    return False
+
+
+def _get_announcement(
+    announcement_id: str, ctx: dict, db: Session
+) -> Announcement:
+    row = db.query(Announcement).filter(
+        Announcement.id == announcement_id,
+        Announcement.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row or not _announcement_visible(row, ctx, db):
+        raise HTTPException(404, "Announcement not found")
+    return row
+
+
+def _announcement_read_state(
+    row: Announcement, ctx: dict, db: Session
+) -> bool:
+    return (
+        db.query(Notification)
+        .filter(
+            Notification.tenant_id == ctx["tenant_id"],
+            Notification.user_id == ctx["user"].id,
+            Notification.resource_type == "announcement",
+            Notification.resource_id == row.id,
+            Notification.read_at.isnot(None),
+        )
+        .first()
+        is not None
+    )
+
+
+def _announcement_data(row: Announcement, ctx: dict, db: Session) -> dict:
+    labels = (
+        _class_labels(db, ctx["tenant_id"], {row.class_id})
+        if row.class_id
+        else {}
+    )
+    return {
+        "id": row.id,
+        "title": row.title,
+        "body": row.body,
+        "audience": row.audience,
+        "class_id": row.class_id,
+        "class_label": labels.get(row.class_id, ""),
+        "priority": row.priority,
+        "status": row.status,
+        "expires_on": row.expires_on,
+        "read": _announcement_read_state(row, ctx, db),
+        "created_by": row.created_by,
+        "published_at": row.published_at.isoformat() if row.published_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _announcement_recipients(
+    db: Session, ctx: dict, row: Announcement
+) -> set[str]:
+    if row.audience == "class" and row.class_id:
+        students = db.query(Student).filter(
+            Student.tenant_id == ctx["tenant_id"],
+            Student.class_id == row.class_id,
+        ).all()
+        recipients = {student.user_id for student in students if student.user_id}
+        if students:
+            recipients.update(
+                link.parent_user_id
+                for link in db.query(ParentStudentLink).filter(
+                    ParentStudentLink.tenant_id == ctx["tenant_id"],
+                    ParentStudentLink.student_id.in_(
+                        [student.id for student in students]
+                    ),
+                    ParentStudentLink.verification_status == "verified",
+                ).all()
+            )
+        return recipients
+    return {
+        row[0]
+        for row in db.query(Membership.user_id).filter(
+            Membership.tenant_id == ctx["tenant_id"],
+            Membership.status == "active",
+        ).all()
+    }
+
+
+def _publish_announcement(
+    db: Session, ctx: dict, row: Announcement
+) -> Announcement:
+    if row.status == "published":
+        raise HTTPException(409, "Announcement is already published")
+    if row.status == "archived":
+        raise HTTPException(409, "Archived announcements cannot be published")
+    row.status = "published"
+    row.published_at = datetime.now(timezone.utc)
+    title = f"Announcement: {row.title}"[:180]
+    for user_id in _announcement_recipients(db, ctx, row):
+        _create_notification(
+            db,
+            ctx["tenant_id"],
+            user_id,
+            "announcement",
+            title,
+            row.body,
+            resource_type="announcement",
+            resource_id=row.id,
+            dedupe_key=f"announcement:{row.id}:published",
+        )
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+@router.post("/announcements")
+def create_announcement(
+    payload: AnnouncementCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_announcement_staff(ctx)
+    role = ctx["membership"].role
+    if payload.audience == "school" and role not in ANNOUNCEMENT_SCHOOL_ROLES:
+        raise HTTPException(
+            403, "Only school administrators can publish school-wide announcements"
+        )
+    class_id = None
+    if payload.audience == "class":
+        if not payload.class_id:
+            raise HTTPException(422, "class_id is required for class announcements")
+        _academic_class(payload.class_id, ctx, db)
+        class_id = payload.class_id
+    if payload.publish and payload.expires_on:
+        if payload.expires_on.isoformat() < date.today().isoformat():
+            raise HTTPException(422, "Expiry date cannot be in the past")
+    row = Announcement(
+        tenant_id=ctx["tenant_id"],
+        class_id=class_id,
+        title=payload.title.strip(),
+        body=payload.body,
+        audience=payload.audience,
+        priority=payload.priority,
+        expires_on=payload.expires_on.isoformat() if payload.expires_on else None,
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    if payload.publish:
+        row = _publish_announcement(db, ctx, row)
+    return _announcement_data(row, ctx, db)
+
+
+@router.get("/announcements")
+def list_announcements(
+    class_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    is_staff = ctx["membership"].role in ANNOUNCEMENT_STAFF_ROLES
+    query = db.query(Announcement).filter(
+        Announcement.tenant_id == ctx["tenant_id"]
+    )
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.filter(Announcement.class_id == class_id)
+    if not is_staff:
+        query = query.filter(Announcement.status == "published")
+        query = query.filter(
+            or_(
+                Announcement.expires_on.is_(None),
+                Announcement.expires_on >= date.today().isoformat(),
+            )
+        )
+        my_classes = _member_class_ids(ctx, db)
+        if my_classes:
+            query = query.filter(
+                or_(
+                    Announcement.audience == "school",
+                    and_(
+                        Announcement.audience == "class",
+                        Announcement.class_id.in_(my_classes),
+                    ),
+                )
+            )
+        else:
+            query = query.filter(Announcement.audience == "school")
+    rows = query.order_by(
+        Announcement.created_at.desc(), Announcement.id.desc()
+    ).all()
+    return [_announcement_data(row, ctx, db) for row in rows]
+
+
+@router.get("/announcements/{announcement_id}")
+def get_announcement(
+    announcement_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _get_announcement(announcement_id, ctx, db)
+    return _announcement_data(row, ctx, db)
+
+
+@router.post("/announcements/{announcement_id}/publish")
+def publish_announcement(
+    announcement_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_announcement_staff(ctx)
+    row = db.query(Announcement).filter(
+        Announcement.id == announcement_id,
+        Announcement.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Announcement not found")
+    row = _publish_announcement(db, ctx, row)
+    return _announcement_data(row, ctx, db)
+
+
+@router.post("/announcements/{announcement_id}/archive")
+def archive_announcement(
+    announcement_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_announcement_staff(ctx)
+    row = db.query(Announcement).filter(
+        Announcement.id == announcement_id,
+        Announcement.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Announcement not found")
+    if row.status == "archived":
+        raise HTTPException(409, "Announcement is already archived")
+    row.status = "archived"
+    db.commit()
+    db.refresh(row)
+    return _announcement_data(row, ctx, db)
+
+
+@router.post("/announcements/{announcement_id}/read")
+def mark_announcement_read(
+    announcement_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _get_announcement(announcement_id, ctx, db)
+    notification = db.query(Notification).filter(
+        Notification.tenant_id == ctx["tenant_id"],
+        Notification.user_id == ctx["user"].id,
+        Notification.resource_type == "announcement",
+        Notification.resource_id == row.id,
+    ).first()
+    if notification and notification.read_at is None:
+        notification.read_at = datetime.now(timezone.utc)
+        db.commit()
+        db.refresh(notification)
+    return {"id": row.id, "read": True}
+
+
+def _delivery_data(row: NotificationDelivery) -> dict:
+    local, separator, domain = (row.recipient or "").partition("@")
+    masked = f"{local[:1]}***@{domain}" if separator and local else "***"
+    return {
+        "id": row.id,
+        "notification_id": row.notification_id,
+        "channel": row.channel,
+        "provider": row.provider,
+        "recipient": masked,
+        "subject": row.subject,
+        "status": row.status,
+        "attempts": row.attempts,
+        "last_error": row.last_error[:200],
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "sent_at": row.sent_at.isoformat() if row.sent_at else None,
+    }
+
+
+@router.get("/notifications/delivery/status")
+def get_notification_delivery_status(ctx=Depends(current_context)):
+    return delivery_status()
+
+
+@router.get("/notifications/deliveries")
+def list_notification_deliveries(
+    status: str | None = None,
+    limit: int = 50,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_delivery_admin(ctx)
+    limit = max(1, min(limit, 100))
+    query = db.query(NotificationDelivery).filter(
+        NotificationDelivery.tenant_id == ctx["tenant_id"]
+    )
+    if status:
+        if status not in ("pending", "sent", "failed", "skipped"):
+            raise HTTPException(422, "Unknown delivery status")
+        query = query.filter(NotificationDelivery.status == status)
+    rows = query.order_by(NotificationDelivery.created_at.desc()).limit(limit).all()
+    return [_delivery_data(row) for row in rows]
+
+
+@router.post("/notifications/deliveries/dispatch")
+def dispatch_notification_deliveries(
+    limit: int = 20,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_delivery_admin(ctx)
+    provider = get_delivery_provider()
+    if isinstance(provider, DisabledDeliveryProvider):
+        raise HTTPException(409, "Notification delivery provider is not configured")
+    limit = max(1, min(limit, 50))
+    max_attempts = max(1, settings.notification_max_attempts)
+    rows = db.query(NotificationDelivery).filter(
+        NotificationDelivery.tenant_id == ctx["tenant_id"],
+        NotificationDelivery.status.in_(("pending", "failed")),
+        NotificationDelivery.attempts < max_attempts,
+    ).order_by(NotificationDelivery.created_at.asc()).limit(limit).all()
+    sent = 0
+    failed = 0
+    for row in rows:
+        row.attempts += 1
+        try:
+            provider.send(
+                channel=row.channel,
+                recipient=row.recipient,
+                subject=row.subject,
+                body=row.body,
+            )
+            row.status = "sent"
+            row.sent_at = datetime.now(timezone.utc)
+            row.last_error = ""
+            sent += 1
+        except DeliveryError as exc:
+            row.status = "failed"
+            row.last_error = str(exc)[:500]
+            failed += 1
+    db.commit()
+    return {
+        "processed": len(rows),
+        "sent": sent,
+        "failed": failed,
+        "max_attempts": max_attempts,
+    }
