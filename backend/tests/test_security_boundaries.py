@@ -674,3 +674,60 @@ def test_parent_and_student_can_read_only_their_own_attendance(client, db):
         f"/api/v1/attendance/students/{other_student['id']}",
         headers=student_headers,
     ).status_code == 403
+
+
+def test_students_list_is_scoped_and_shows_class_label(client, db):
+    school = register(client, "roster@example.com", "Roster School")
+    admin_headers = auth_headers(school["access_token"], school["tenant_id"])
+    school_class = client.post(
+        "/api/v1/classes",
+        headers=admin_headers,
+        json={"name": "Grade 4", "section": "B"},
+    ).json()
+    first = client.post(
+        "/api/v1/students",
+        headers=admin_headers,
+        json={
+            "admission_number": "R-001",
+            "full_name": "Linked Child",
+            "class_id": school_class["id"],
+        },
+    ).json()
+    second = client.post(
+        "/api/v1/students",
+        headers=admin_headers,
+        json={
+            "admission_number": "R-002",
+            "full_name": "Other Child",
+            "class_id": school_class["id"],
+        },
+    ).json()
+    parent = client.post(
+        "/api/v1/users",
+        headers=admin_headers,
+        json={
+            "email": "roster-parent@example.com",
+            "password": "SecurePassword123!",
+            "full_name": "Roster Parent",
+            "role": "parent",
+        },
+    ).json()
+    link = client.post(
+        "/api/v1/parent-links",
+        headers=admin_headers,
+        json={"parent_user_id": parent["id"], "student_id": first["id"]},
+    ).json()
+    assert client.post(
+        f"/api/v1/parent-links/{link['id']}/approve",
+        headers=admin_headers,
+    ).status_code == 200
+
+    admin_rows = client.get("/api/v1/students", headers=admin_headers).json()
+    assert len(admin_rows) == 2
+    assert {row["class_name"] for row in admin_rows} == {"Grade 4 · B"}
+
+    parent_headers = auth_headers(create_access_token(parent["id"]), school["tenant_id"])
+    parent_rows = client.get("/api/v1/students", headers=parent_headers).json()
+    assert [row["full_name"] for row in parent_rows] == ["Linked Child"]
+    assert parent_rows[0]["class_name"] == "Grade 4 · B"
+    assert second["id"] not in {row["id"] for row in parent_rows}

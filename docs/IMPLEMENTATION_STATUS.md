@@ -145,13 +145,14 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 ## Validation record — 2026-12-06 (P1 Announcements & Notification Delivery)
 
 - Backend Python compilation: passed.
-- Backend pytest: **41 tests passed** (37 existing + 4 announcements/delivery
-  tests).
+- Backend pytest: **42 tests passed** (37 existing + 4 announcements/delivery
+  tests + 1 scoped student-roster test).
 - New tests cover announcement role and audience rules, draft/publish/archive
   lifecycle, class and school recipient fan-out, read-state tracking, expiry
   and audience visibility filters, default disabled delivery provider,
-  mock-provider queueing and dispatch, masked recipient output, and
-  tenant/auth boundaries.
+  mock-provider queueing and dispatch, masked recipient output, tenant/auth
+  boundaries, and parent-only student roster scoping with resolved class
+  labels.
 - Frontend production build: passed with Vite; Announcements screen added for
   staff, parents and students.
 - Alembic head: `008` (`announcements`, `notification_deliveries`).
@@ -177,6 +178,27 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 - External delivery remains disabled in production; no provider credentials
   were configured and no test announcements were created in the live school
   database.
+
+### Live UI QA — 2026-12-06 (dummy local school)
+
+The app was run locally against a temporary SQLite database with a seeded
+dummy school and exercised through the browser at a 611px mobile viewport.
+Sign-in, overview, students, attendance, meetings, timeline, AI status,
+homework submit, exams, announcements (draft/publish/archive/read), delivery
+bar, notification bell and parent-vs-staff visibility were checked without
+console errors. Fixes made during this pass:
+
+- Resolved student class labels from `class_id` in list/create responses.
+- Scoped `GET /api/v1/students` so parents see only verified linked children
+  and students see only their own record (staff still see the full roster).
+- Removed stale “module foundation” placeholders from Homework, Exams and
+  Announcements; they remain only for unimplemented Teachers/Finance/Settings.
+- Added `aria-label`/`title` to collapsed sidebar navigation buttons for
+  accessibility at mobile widths.
+- Used the signed-in user's name in the overview greeting and sidebar avatar.
+- Hid the “New” badge and “Mark read” action from staff announcement views.
+- Wired the Settings sidebar button and corrected the empty-Chatboard copy for
+  signed-in users.
 
 ## Honest remaining limitations
 

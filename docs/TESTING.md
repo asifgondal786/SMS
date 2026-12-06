@@ -10,10 +10,11 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 41 tests:
+The current suite contains 42 tests:
 
-- `test_security_boundaries.py` — cross-tenant access denial and
-  database-enforced duplicate suggestion voting.
+- `test_security_boundaries.py` — cross-tenant access denial, scoped student
+  roster visibility (parents see only verified linked children, with resolved
+  class labels) and database-enforced duplicate suggestion voting.
 - `test_stage_f.py` — attendance corrections, linked-parent access, tenant
   isolation, notification idempotency, meeting lifecycle and timeline
   visibility.

@@ -174,7 +174,36 @@ def create_school_user(
 
 @router.get("/students", response_model=list[StudentOut])
 def list_students(ctx=Depends(current_context), db: Session = Depends(get_db)):
-    return db.query(Student).filter(Student.tenant_id == ctx["tenant_id"]).order_by(Student.created_at.desc()).all()
+    role = ctx["membership"].role
+    query = db.query(Student).filter(Student.tenant_id == ctx["tenant_id"])
+    if role == "parent":
+        query = query.join(
+            ParentStudentLink,
+            (ParentStudentLink.student_id == Student.id)
+            & (ParentStudentLink.tenant_id == Student.tenant_id),
+        ).filter(
+            ParentStudentLink.parent_user_id == ctx["user"].id,
+            ParentStudentLink.verification_status == "verified",
+        )
+    elif role == "student":
+        query = query.filter(Student.user_id == ctx["user"].id)
+    rows = query.order_by(Student.created_at.desc()).all()
+    labels = _class_labels(
+        db,
+        ctx["tenant_id"],
+        {row.class_id for row in rows if row.class_id},
+    )
+    return [
+        {
+            "id": row.id,
+            "admission_number": row.admission_number,
+            "full_name": row.full_name,
+            "class_name": labels.get(row.class_id or "", row.class_name or ""),
+            "class_id": row.class_id,
+            "status": row.status,
+        }
+        for row in rows
+    ]
 
 @router.post("/students", response_model=StudentOut)
 def create_student(payload: StudentCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
@@ -200,6 +229,10 @@ def create_student(payload: StudentCreate, ctx=Depends(current_context), db: Ses
         ).first():
             raise HTTPException(409, "Student account is already linked")
     student = Student(tenant_id=ctx["tenant_id"], **payload.model_dump())
+    if student.class_id and not student.class_name:
+        student.class_name = _class_labels(
+            db, ctx["tenant_id"], {student.class_id}
+        ).get(student.class_id, "")
     db.add(student)
     try:
         db.commit()
