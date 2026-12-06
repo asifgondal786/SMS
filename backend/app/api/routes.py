@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, func, or_
 from app.database import get_db
 from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
 from app.schemas import (
@@ -16,10 +16,14 @@ from app.schemas import (
     ConversationMemberCreate,
     ExamCreate,
     ExamResultsRequest,
+    FeeStructureCreate,
     HomeworkCreate,
     HomeworkGradeRequest,
     HomeworkSubmissionCreate,
+    InvoiceCreate,
+    InvoiceGenerateRequest,
     MessageCreate,
+    PaymentCreate,
     RegisterRequest,
     SchoolUserCreate,
     StudentCreate,
@@ -59,6 +63,9 @@ from app.modules.upgrade_models import (
     ExamResult,
     Announcement,
     NotificationDelivery,
+    FeeStructure,
+    Invoice,
+    Payment,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -3148,4 +3155,640 @@ def dispatch_notification_deliveries(
         "sent": sent,
         "failed": failed,
         "max_attempts": max_attempts,
+    }
+
+
+# ---------------------------------------------------------------------------
+# P1 — Finance and fee ledger
+# ---------------------------------------------------------------------------
+
+FINANCE_STAFF_ROLES = ("school_admin", "principal", "accountant")
+INVOICE_STATUSES = ("unpaid", "partial", "paid", "void")
+
+
+def _require_finance_staff(ctx: dict) -> None:
+    if ctx["membership"].role not in FINANCE_STAFF_ROLES:
+        raise HTTPException(403, "Only finance staff can manage fee records")
+
+
+def _finance_structure(structure_id: str, ctx: dict, db: Session) -> FeeStructure:
+    row = db.query(FeeStructure).filter(
+        FeeStructure.id == structure_id,
+        FeeStructure.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Fee structure not found")
+    return row
+
+
+def _finance_invoice(invoice_id: str, ctx: dict, db: Session) -> Invoice:
+    row = db.query(Invoice).filter(
+        Invoice.id == invoice_id,
+        Invoice.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Invoice not found")
+    return row
+
+
+def _require_invoice_access(invoice: Invoice, ctx: dict, db: Session) -> Student:
+    student = db.query(Student).filter(
+        Student.id == invoice.student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not student:
+        raise HTTPException(404, "Student not found")
+    if ctx["membership"].role in FINANCE_STAFF_ROLES:
+        return student
+    if invoice.status == "void":
+        raise HTTPException(404, "Invoice not found")
+    _require_student_attendance_access(student, ctx, db)
+    return student
+
+
+def _invoice_status(amount: int, paid: int) -> str:
+    if paid >= amount:
+        return "paid"
+    if paid > 0:
+        return "partial"
+    return "unpaid"
+
+
+def _invoice_paid_totals(
+    db: Session, tenant_id: str, invoice_ids: list[str]
+) -> dict[str, int]:
+    if not invoice_ids:
+        return {}
+    rows = db.query(Payment.invoice_id, func.sum(Payment.amount)).filter(
+        Payment.tenant_id == tenant_id,
+        Payment.invoice_id.in_(invoice_ids),
+    ).group_by(Payment.invoice_id).all()
+    return {row[0]: int(row[1] or 0) for row in rows}
+
+
+def _payment_data(row: Payment) -> dict:
+    return {
+        "id": row.id,
+        "invoice_id": row.invoice_id,
+        "student_id": row.student_id,
+        "amount": row.amount,
+        "currency": row.currency,
+        "method": row.method,
+        "reference": row.reference,
+        "note": row.note,
+        "receipt_number": row.receipt_number,
+        "received_by": row.received_by,
+        "paid_at": row.paid_at.isoformat() if row.paid_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _fee_structure_data(row: FeeStructure, class_label: str = "") -> dict:
+    return {
+        "id": row.id,
+        "class_id": row.class_id,
+        "class_label": class_label,
+        "title": row.title,
+        "amount": row.amount,
+        "currency": row.currency,
+        "frequency": row.frequency,
+        "status": row.status,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _invoice_data(
+    row: Invoice,
+    paid: int,
+    *,
+    student: Student | None = None,
+    class_label: str = "",
+    payments: list[Payment] | None = None,
+    include_payments: bool = False,
+) -> dict:
+    today = date.today().isoformat()
+    status = "void" if row.status == "void" else _invoice_status(row.amount, paid)
+    balance = max(row.amount - paid, 0)
+    data = {
+        "id": row.id,
+        "student_id": row.student_id,
+        "student_name": student.full_name if student else "",
+        "admission_number": student.admission_number if student else "",
+        "class_label": class_label,
+        "fee_structure_id": row.fee_structure_id,
+        "title": row.title,
+        "period_label": row.period_label,
+        "amount": row.amount,
+        "amount_paid": paid,
+        "balance": balance,
+        "currency": row.currency,
+        "due_date": row.due_date,
+        "status": status,
+        "is_overdue": status not in ("paid", "void") and row.due_date < today,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+    if include_payments:
+        data["payments"] = [_payment_data(item) for item in (payments or [])]
+    return data
+
+
+def _invoice_rows_data(
+    db: Session,
+    ctx: dict,
+    rows: list[Invoice],
+    *,
+    include_payments: bool = False,
+) -> list[dict]:
+    if not rows:
+        return []
+    invoice_ids = [row.id for row in rows]
+    student_ids = {row.student_id for row in rows}
+    students = {
+        item.id: item
+        for item in db.query(Student).filter(
+            Student.tenant_id == ctx["tenant_id"],
+            Student.id.in_(student_ids),
+        ).all()
+    }
+    labels = _class_labels(
+        db,
+        ctx["tenant_id"],
+        {item.class_id for item in students.values() if item.class_id},
+    )
+    paid_totals = _invoice_paid_totals(db, ctx["tenant_id"], invoice_ids)
+    payments_by_invoice: dict[str, list[Payment]] = {}
+    if include_payments:
+        for item in db.query(Payment).filter(
+            Payment.tenant_id == ctx["tenant_id"],
+            Payment.invoice_id.in_(invoice_ids),
+        ).order_by(Payment.paid_at.asc()).all():
+            payments_by_invoice.setdefault(item.invoice_id, []).append(item)
+    result = []
+    for row in rows:
+        student = students.get(row.student_id)
+        result.append(
+            _invoice_data(
+                row,
+                paid_totals.get(row.id, 0),
+                student=student,
+                class_label=labels.get(student.class_id or "", "") if student else "",
+                payments=payments_by_invoice.get(row.id),
+                include_payments=include_payments,
+            )
+        )
+    return result
+
+
+def _invoice_summary(rows: list[Invoice], paid_totals: dict[str, int]) -> dict:
+    today = date.today().isoformat()
+    invoiced = sum(row.amount for row in rows)
+    collected = sum(paid_totals.get(row.id, 0) for row in rows)
+    outstanding = max(invoiced - collected, 0)
+    overdue_rows = [
+        row
+        for row in rows
+        if row.status not in ("paid", "void") and row.due_date < today
+    ]
+    statuses = [
+        "void" if row.status == "void" else _invoice_status(row.amount, paid_totals.get(row.id, 0))
+        for row in rows
+    ]
+    return {
+        "currency": rows[0].currency if rows else "PKR",
+        "invoiced": invoiced,
+        "collected": collected,
+        "outstanding": outstanding,
+        "invoice_count": len(rows),
+        "paid_count": statuses.count("paid"),
+        "partial_count": statuses.count("partial"),
+        "unpaid_count": statuses.count("unpaid"),
+        "void_count": statuses.count("void"),
+        "overdue_count": len(overdue_rows),
+        "overdue_amount": sum(
+            max(row.amount - paid_totals.get(row.id, 0), 0) for row in overdue_rows
+        ),
+    }
+
+
+def _notify_invoice_guardians(
+    db: Session,
+    ctx: dict,
+    student: Student,
+    invoice: Invoice,
+    *,
+    title: str,
+    body: str,
+    dedupe_key: str,
+) -> None:
+    recipients = {student.user_id} if student.user_id else set()
+    recipients.update(
+        link.parent_user_id
+        for link in db.query(ParentStudentLink).filter(
+            ParentStudentLink.tenant_id == ctx["tenant_id"],
+            ParentStudentLink.student_id == student.id,
+            ParentStudentLink.verification_status == "verified",
+        ).all()
+    )
+    for user_id in recipients:
+        _create_notification(
+            db,
+            ctx["tenant_id"],
+            user_id,
+            "finance",
+            title,
+            body,
+            resource_type="invoice",
+            resource_id=invoice.id,
+            dedupe_key=dedupe_key,
+        )
+
+
+@router.post("/fee-structures")
+def create_fee_structure(
+    payload: FeeStructureCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    if payload.class_id:
+        _academic_class(payload.class_id, ctx, db)
+    query = db.query(FeeStructure).filter(
+        FeeStructure.tenant_id == ctx["tenant_id"],
+        FeeStructure.title == payload.title.strip(),
+        FeeStructure.status == "active",
+    )
+    if payload.class_id:
+        query = query.filter(FeeStructure.class_id == payload.class_id)
+    else:
+        query = query.filter(FeeStructure.class_id.is_(None))
+    if query.first():
+        raise HTTPException(
+            409, "An active fee structure with this title already exists for the class"
+        )
+    row = FeeStructure(
+        tenant_id=ctx["tenant_id"],
+        class_id=payload.class_id,
+        title=payload.title.strip(),
+        amount=payload.amount,
+        currency=payload.currency,
+        frequency=payload.frequency,
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    label = (
+        _class_labels(db, ctx["tenant_id"], {row.class_id}).get(row.class_id, "")
+        if row.class_id
+        else ""
+    )
+    return _fee_structure_data(row, label)
+
+
+@router.get("/fee-structures")
+def list_fee_structures(
+    class_id: str | None = None,
+    include_archived: bool = False,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    query = db.query(FeeStructure).filter(FeeStructure.tenant_id == ctx["tenant_id"])
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.filter(
+            or_(FeeStructure.class_id == class_id, FeeStructure.class_id.is_(None))
+        )
+    if not include_archived:
+        query = query.filter(FeeStructure.status == "active")
+    rows = query.order_by(FeeStructure.created_at.desc()).all()
+    labels = _class_labels(
+        db, ctx["tenant_id"], {row.class_id for row in rows if row.class_id}
+    )
+    return [_fee_structure_data(row, labels.get(row.class_id or "", "")) for row in rows]
+
+
+@router.post("/fee-structures/{structure_id}/archive")
+def archive_fee_structure(
+    structure_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    row = _finance_structure(structure_id, ctx, db)
+    if row.status == "archived":
+        raise HTTPException(409, "Fee structure is already archived")
+    row.status = "archived"
+    db.commit()
+    db.refresh(row)
+    label = (
+        _class_labels(db, ctx["tenant_id"], {row.class_id}).get(row.class_id, "")
+        if row.class_id
+        else ""
+    )
+    return _fee_structure_data(row, label)
+
+
+@router.post("/invoices")
+def create_invoice(
+    payload: InvoiceCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    student = _attendance_student(payload.student_id, ctx, db)
+    if payload.fee_structure_id:
+        structure = _finance_structure(payload.fee_structure_id, ctx, db)
+        if structure.status != "active":
+            raise HTTPException(409, "Fee structure is archived")
+        if structure.class_id and student.class_id and structure.class_id != student.class_id:
+            raise HTTPException(422, "Fee structure does not belong to the student's class")
+        if payload.period_label and db.query(Invoice).filter_by(
+            tenant_id=ctx["tenant_id"],
+            student_id=student.id,
+            fee_structure_id=structure.id,
+            period_label=payload.period_label,
+        ).first():
+            raise HTTPException(409, "An invoice already exists for this fee period")
+    row = Invoice(
+        tenant_id=ctx["tenant_id"],
+        student_id=student.id,
+        fee_structure_id=payload.fee_structure_id,
+        title=payload.title.strip(),
+        period_label=payload.period_label.strip(),
+        amount=payload.amount,
+        currency="PKR",
+        due_date=payload.due_date.isoformat(),
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.flush()
+    _notify_invoice_guardians(
+        db,
+        ctx,
+        student,
+        row,
+        title="Fee invoice issued",
+        body=f"{row.title} · {row.currency} {row.amount} due {row.due_date}.",
+        dedupe_key=f"invoice:{row.id}:issued",
+    )
+    db.commit()
+    db.refresh(row)
+    return _invoice_rows_data(db, ctx, [row])[0]
+
+
+@router.post("/fee-structures/{structure_id}/invoices")
+def generate_fee_invoices(
+    structure_id: str,
+    payload: InvoiceGenerateRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    structure = _finance_structure(structure_id, ctx, db)
+    if structure.status != "active":
+        raise HTTPException(409, "Fee structure is archived")
+    class_id = structure.class_id or payload.class_id
+    if not class_id:
+        raise HTTPException(422, "class_id is required for a school-wide fee structure")
+    if structure.class_id and payload.class_id and structure.class_id != payload.class_id:
+        raise HTTPException(422, "Fee structure does not belong to this class")
+    _academic_class(class_id, ctx, db)
+    students = db.query(Student).filter(
+        Student.tenant_id == ctx["tenant_id"],
+        Student.class_id == class_id,
+        Student.status == "active",
+    ).order_by(Student.full_name.asc()).all()
+    if not students:
+        raise HTTPException(404, "No active students in this class")
+    existing = {
+        item.student_id
+        for item in db.query(Invoice).filter(
+            Invoice.tenant_id == ctx["tenant_id"],
+            Invoice.fee_structure_id == structure.id,
+            Invoice.period_label == payload.period_label.strip(),
+        ).all()
+    }
+    created: list[Invoice] = []
+    for student in students:
+        if student.id in existing:
+            continue
+        row = Invoice(
+            tenant_id=ctx["tenant_id"],
+            student_id=student.id,
+            fee_structure_id=structure.id,
+            title=structure.title,
+            period_label=payload.period_label.strip(),
+            amount=structure.amount,
+            currency=structure.currency,
+            due_date=payload.due_date.isoformat(),
+            created_by=ctx["user"].id,
+        )
+        db.add(row)
+        db.flush()
+        _notify_invoice_guardians(
+            db,
+            ctx,
+            student,
+            row,
+            title="Fee invoice issued",
+            body=f"{row.title} · {row.currency} {row.amount} due {row.due_date}.",
+            dedupe_key=f"invoice:{row.id}:issued",
+        )
+        created.append(row)
+    db.commit()
+    for row in created:
+        db.refresh(row)
+    return {
+        "created": len(created),
+        "skipped": len(students) - len(created),
+        "invoices": _invoice_rows_data(db, ctx, created),
+    }
+
+
+@router.get("/invoices")
+def list_invoices(
+    student_id: str | None = None,
+    status: str | None = None,
+    class_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    query = db.query(Invoice).filter(Invoice.tenant_id == ctx["tenant_id"])
+    if student_id:
+        _attendance_student(student_id, ctx, db)
+        query = query.filter(Invoice.student_id == student_id)
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.join(Student, Student.id == Invoice.student_id).filter(
+            Student.class_id == class_id
+        )
+    if status:
+        if status == "overdue":
+            query = query.filter(
+                Invoice.status.notin_(("paid", "void")),
+                Invoice.due_date < date.today().isoformat(),
+            )
+        elif status in INVOICE_STATUSES:
+            query = query.filter(Invoice.status == status)
+        else:
+            raise HTTPException(422, "Unknown invoice status")
+    rows = query.order_by(Invoice.due_date.desc(), Invoice.created_at.desc()).all()
+    return _invoice_rows_data(db, ctx, rows)
+
+
+@router.get("/invoices/{invoice_id}")
+def get_invoice(
+    invoice_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _finance_invoice(invoice_id, ctx, db)
+    _require_invoice_access(row, ctx, db)
+    return _invoice_rows_data(db, ctx, [row], include_payments=True)[0]
+
+
+@router.get("/invoices/{invoice_id}/payments")
+def list_invoice_payments(
+    invoice_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _finance_invoice(invoice_id, ctx, db)
+    _require_invoice_access(row, ctx, db)
+    payments = db.query(Payment).filter(
+        Payment.tenant_id == ctx["tenant_id"],
+        Payment.invoice_id == row.id,
+    ).order_by(Payment.paid_at.asc()).all()
+    return [_payment_data(item) for item in payments]
+
+
+@router.post("/invoices/{invoice_id}/payments")
+def record_payment(
+    invoice_id: str,
+    payload: PaymentCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    invoice = _finance_invoice(invoice_id, ctx, db)
+    if invoice.status == "void":
+        raise HTTPException(409, "Void invoices cannot receive payments")
+    if invoice.status == "paid":
+        raise HTTPException(409, "Invoice is already fully paid")
+    paid = _invoice_paid_totals(db, ctx["tenant_id"], [invoice.id]).get(invoice.id, 0)
+    outstanding = invoice.amount - paid
+    if payload.amount > outstanding:
+        raise HTTPException(
+            422, f"Payment exceeds the outstanding balance of {outstanding}"
+        )
+    student = db.query(Student).filter(
+        Student.id == invoice.student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not student:
+        raise HTTPException(404, "Student not found")
+    payment = Payment(
+        tenant_id=ctx["tenant_id"],
+        invoice_id=invoice.id,
+        student_id=invoice.student_id,
+        amount=payload.amount,
+        currency=invoice.currency,
+        method=payload.method,
+        reference=payload.reference.strip(),
+        note=payload.note.strip(),
+        receipt_number=f"RCPT-{secrets.token_hex(5).upper()}",
+        received_by=ctx["user"].id,
+        paid_at=payload.paid_at or datetime.now(timezone.utc),
+    )
+    db.add(payment)
+    db.flush()
+    new_paid = paid + payload.amount
+    invoice.status = _invoice_status(invoice.amount, new_paid)
+    _notify_invoice_guardians(
+        db,
+        ctx,
+        student,
+        invoice,
+        title="Fee payment received",
+        body=(
+            f"{invoice.title}: {invoice.currency} {payload.amount} received "
+            f"({payment.receipt_number}). Balance {invoice.currency} "
+            f"{max(invoice.amount - new_paid, 0)}."
+        ),
+        dedupe_key=f"payment:{payment.id}:recorded",
+    )
+    db.commit()
+    db.refresh(invoice)
+    data = _invoice_rows_data(db, ctx, [invoice], include_payments=True)[0]
+    data["payment"] = _payment_data(payment)
+    return data
+
+
+@router.post("/invoices/{invoice_id}/void")
+def void_invoice(
+    invoice_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    invoice = _finance_invoice(invoice_id, ctx, db)
+    if invoice.status == "void":
+        raise HTTPException(409, "Invoice is already void")
+    paid = _invoice_paid_totals(db, ctx["tenant_id"], [invoice.id]).get(invoice.id, 0)
+    if paid:
+        raise HTTPException(409, "Invoices with recorded payments cannot be voided")
+    invoice.status = "void"
+    db.commit()
+    db.refresh(invoice)
+    return _invoice_rows_data(db, ctx, [invoice])[0]
+
+
+@router.get("/finance/summary")
+def finance_summary(
+    class_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_finance_staff(ctx)
+    query = db.query(Invoice).filter(
+        Invoice.tenant_id == ctx["tenant_id"],
+        Invoice.status != "void",
+    )
+    if class_id:
+        _academic_class(class_id, ctx, db)
+        query = query.join(Student, Student.id == Invoice.student_id).filter(
+            Student.class_id == class_id
+        )
+    rows = query.all()
+    paid_totals = _invoice_paid_totals(db, ctx["tenant_id"], [row.id for row in rows])
+    return _invoice_summary(rows, paid_totals)
+
+
+@router.get("/students/{student_id}/invoices")
+def list_student_invoices(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    rows = db.query(Invoice).filter(
+        Invoice.tenant_id == ctx["tenant_id"],
+        Invoice.student_id == student.id,
+        Invoice.status != "void",
+    ).order_by(Invoice.due_date.desc(), Invoice.created_at.desc()).all()
+    data = _invoice_rows_data(db, ctx, rows, include_payments=True)
+    paid_totals = _invoice_paid_totals(
+        db, ctx["tenant_id"], [row.id for row in rows]
+    )
+    return {
+        "student": {
+            "id": student.id,
+            "full_name": student.full_name,
+            "admission_number": student.admission_number,
+        },
+        "summary": _invoice_summary(rows, paid_totals),
+        "invoices": data,
     }

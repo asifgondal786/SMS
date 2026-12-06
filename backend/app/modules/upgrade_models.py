@@ -483,3 +483,82 @@ class NotificationDelivery(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, onupdate=now
     )
+
+
+class FeeStructure(Base):
+    __tablename__ = "fee_structures"
+    __table_args__ = (
+        Index("ix_fee_structure_tenant_class", "tenant_id", "class_id"),
+        Index("ix_fee_structure_tenant_status", "tenant_id", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    class_id: Mapped[str | None] = mapped_column(
+        ForeignKey("classes.id"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="PKR")
+    frequency: Mapped[str] = mapped_column(String(20), default="one_time")
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+
+
+class Invoice(Base):
+    __tablename__ = "invoices"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "student_id",
+            "fee_structure_id",
+            "period_label",
+            name="uq_invoice_student_structure_period",
+        ),
+        Index("ix_invoice_tenant_student", "tenant_id", "student_id"),
+        Index("ix_invoice_tenant_status", "tenant_id", "status"),
+        Index("ix_invoice_tenant_due", "tenant_id", "due_date"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    student_id: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
+    fee_structure_id: Mapped[str | None] = mapped_column(
+        ForeignKey("fee_structures.id"), nullable=True, index=True
+    )
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    period_label: Mapped[str] = mapped_column(String(40), default="")
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="PKR")
+    due_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="unpaid", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+
+
+class Payment(Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "receipt_number", name="uq_payment_receipt"),
+        Index("ix_payment_tenant_invoice", "tenant_id", "invoice_id"),
+        Index("ix_payment_tenant_student", "tenant_id", "student_id"),
+        Index("ix_payment_tenant_paid_at", "tenant_id", "paid_at"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    invoice_id: Mapped[str] = mapped_column(ForeignKey("invoices.id"), index=True)
+    student_id: Mapped[str] = mapped_column(ForeignKey("students.id"), index=True)
+    amount: Mapped[int] = mapped_column(Integer, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), default="PKR")
+    method: Mapped[str] = mapped_column(String(20), default="cash")
+    reference: Mapped[str] = mapped_column(String(120), default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    receipt_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    received_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    paid_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)

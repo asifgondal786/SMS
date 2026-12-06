@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 import re
 
@@ -139,3 +139,34 @@ class AttendanceMarkRequest(BaseModel):
 class AttendanceSingleMarkRequest(AttendanceEntry):
     attendance_date: date
     class_id: str | None = None
+
+
+class FeeStructureCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=180)
+    amount: int = Field(ge=1, le=10000000)
+    class_id: str | None = Field(default=None, max_length=36)
+    currency: str = Field(default="PKR", pattern=r"^[A-Z]{3}$")
+    frequency: Literal["one_time", "monthly", "termly", "annual"] = "one_time"
+
+
+class InvoiceCreate(BaseModel):
+    student_id: str = Field(min_length=1, max_length=36)
+    title: str = Field(min_length=1, max_length=180)
+    amount: int = Field(ge=1, le=10000000)
+    due_date: date
+    period_label: str = Field(default="", max_length=40)
+    fee_structure_id: str | None = Field(default=None, max_length=36)
+
+
+class InvoiceGenerateRequest(BaseModel):
+    period_label: str = Field(min_length=1, max_length=40)
+    due_date: date
+    class_id: str | None = Field(default=None, max_length=36)
+
+
+class PaymentCreate(BaseModel):
+    amount: int = Field(ge=1, le=10000000)
+    method: Literal["cash", "bank", "card", "online", "other"] = "cash"
+    reference: str = Field(default="", max_length=120)
+    note: str = Field(default="", max_length=1000)
+    paid_at: datetime | None = None
