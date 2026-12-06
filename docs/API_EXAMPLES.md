@@ -379,3 +379,55 @@ Publishing is one-way; a second publish returns HTTP 409. It creates
 idempotent in-app notifications for verified parents and linked students.
 Parents/students only see published exams via
 `GET /api/v1/students/{student_id}/exams`, and only their own result row.
+
+## Announcements and notification delivery
+
+### Create an announcement (staff)
+POST `/api/v1/announcements`
+```json
+{
+  "title": "School reopens on Monday",
+  "body": "Please arrive by 8:00 AM.",
+  "audience": "school",
+  "priority": "normal",
+  "expires_on": "2026-12-20",
+  "publish": false
+}
+```
+- `school_admin`/`principal` may create `audience: "school"` or `"class"`.
+  Teachers may create class announcements only.
+- `publish: false` stores a draft; `publish: true` publishes immediately.
+- `expires_on` is optional and hides the announcement from parents/students
+  after that date.
+
+`GET /api/v1/announcements` returns staff-visible drafts/published/archived
+items, while parents and students see only published, unexpired school or
+class announcements for their own class. Each row includes a per-user `read`
+flag.
+
+### Publish, archive and read
+- POST `/api/v1/announcements/{id}/publish` — publishes a draft and creates
+  idempotent in-app notifications for the audience. A second publish returns
+  HTTP 409.
+- POST `/api/v1/announcements/{id}/archive` — hides the announcement from
+  parents/students; archived items cannot be published again.
+- POST `/api/v1/announcements/{id}/read` — marks the linked notification read.
+
+### Delivery status and dispatch (admin/principal)
+GET `/api/v1/notifications/delivery/status`
+```json
+{"provider": "disabled", "available": false, "channels": [], "max_attempts": 3}
+```
+
+GET `/api/v1/notifications/deliveries?status=pending` lists queued external
+deliveries with masked recipients. POST
+`/api/v1/notifications/deliveries/dispatch` processes up to 50 queued rows and
+returns `processed`/`sent`/`failed` counts.
+
+External delivery is disabled by default and creates no delivery rows, so the
+in-app notification centre keeps working with no provider configured. Set
+`NOTIFICATION_PROVIDER` to `mock`, `smtp` or `webhook` and the corresponding
+settings to enable it. `mock` never touches the network and is intended for
+tests. Only the email channel has a stored recipient (the user email) today;
+SMS/WhatsApp/push channels remain queued only after a recipient directory is
+added.

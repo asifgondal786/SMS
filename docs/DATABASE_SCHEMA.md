@@ -35,6 +35,10 @@ P1 academic tables (Alembic `007`):
 - exams
 - exam_results
 
+P1 announcements and delivery tables (Alembic `008`):
+- announcements
+- notification_deliveries
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -68,12 +72,19 @@ Core relationships:
 - `exam_results` is unique per tenant/exam/student and stores marks, grade,
   remarks and the recording staff user. Only published exams are visible to
   parents/students.
+- `announcements` stores school-wide or class-scoped notices with priority,
+  draft/published/archived status, optional expiry and the creating staff user.
+  Publishing fans out idempotent in-app notifications to the target members.
+- `notification_deliveries` queues external-channel delivery for a notification
+  per channel, with provider, masked recipient, attempts, status and last error.
+  `(notification_id, channel)` is unique, so retries cannot duplicate a channel.
+  Rows are created only when an external provider is configured.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
 campuses, academic_sessions, sections, teacher_assignments,
 enrollments, attendance_sessions, fee_structures, invoices, invoice_items,
-payments, payment_allocations, announcements, notification_deliveries, files,
-consent_records, subscriptions and AI action records.
+payments, payment_allocations, notification_deliveries history retention,
+files, consent_records, subscriptions and AI action records.
 
 Use UUID primary keys, NUMERIC for money, timezone-aware timestamps,
 foreign keys, unique constraints and indexes. Do not store file binaries in

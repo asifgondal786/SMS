@@ -19,13 +19,14 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Stage G (AI student progress assistant): provider-independent adapter (`disabled` by default, deterministic `mock`, and OpenAI-compatible), structured advisory reports with cited attendance evidence, human review/approval before parent visibility, immutable approved snapshots, safety-language and prompt-injection flags, parent notifications on publication, and an AI Reports screen with generate/review/publish/reject controls.
 - Stage H (security/accessibility foundation): API security headers and HSTS, request-id propagation, CORS method/header allow-lists, `/health/ready` database readiness check, JWT issuer/audience/type/jti claims with legacy-token compatibility, login timing equalisation, password strength validation, static security headers and CSP for the Vercel frontend, skip link/focus-visible styles, dialog semantics and keyboard/Escape handling, labelled icon controls, live-region alerts, and backend end-to-end smoke coverage.
 - P1 Homework & Exams vertical slice: tenant-scoped subjects, homework assignment with verified-parent/student notifications, homework submission/resubmission and staff grading, exams with scheduled/published states, per-student result entry with total-marks validation, result publication notifications, parent/student visibility limited to published results, and matching Homework/Exams screens for staff, parents and students.
+- P1 Announcements & notification delivery: school-wide and class-scoped announcements with draft/publish/archive lifecycle, priority, expiry and per-user read state; idempotent in-app fan-out to active members, verified parents and students; provider-independent external delivery adapters (`disabled` by default, plus `mock`, SMTP and webhook), queued per-channel deliveries with retry counts and masked recipient listing, and an Announcements screen showing delivery availability and pending-dispatch controls.
 
 ## Still requires implementation/integration
-- Production application of Alembic migrations through `007` against the Supabase direct/pooler connection.
+- Production application of Alembic migrations through `008` against the Supabase direct/pooler connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
 - Frontend dashboards for remaining modules (finance, complaints/suggestions).
-- WebSocket messaging, notification worker and provider integrations (email/SMS/WhatsApp/push).
+- WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
@@ -141,6 +142,25 @@ Do not deploy this upgrade pack as a production school system until the agent ha
   academic records in the live school database; the same flows are covered by
   the backend tests.
 
+## Validation record — 2026-12-06 (P1 Announcements & Notification Delivery)
+
+- Backend Python compilation: passed.
+- Backend pytest: **41 tests passed** (37 existing + 4 announcements/delivery
+  tests).
+- New tests cover announcement role and audience rules, draft/publish/archive
+  lifecycle, class and school recipient fan-out, read-state tracking, expiry
+  and audience visibility filters, default disabled delivery provider,
+  mock-provider queueing and dispatch, masked recipient output, and
+  tenant/auth boundaries.
+- Frontend production build: passed with Vite; Announcements screen added for
+  staff, parents and students.
+- Alembic head: `008` (`announcements`, `notification_deliveries`).
+- Migration chain `001` → `008` and all new indexes verified on a temporary
+  SQLite database.
+- External delivery remains disabled by default (`NOTIFICATION_PROVIDER=disabled`);
+  enabling `mock`/`smtp`/`webhook` queues delivery rows without changing the
+  default in-app behaviour.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
@@ -148,7 +168,7 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - full complaint assignment/status history and attachment private-storage workflows;
 - WebSocket messaging and removed-member history enforcement;
 - CSV imports for academic data and per-class teacher assignment/scoping (academic management currently uses role-level staff permissions);
-- complete attendance corrections and notification idempotency (now implemented for attendance/meetings; provider delivery remains);
+- complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;
 - upload malware scanning and signed URLs;

@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 37 tests:
+The current suite contains 41 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial and
   database-enforced duplicate suggestion voting.
@@ -32,6 +32,11 @@ The current suite contains 37 tests:
   grading, exam result entry with total-marks validation, result publication
   and parent visibility gating, parent notifications on publish, role
   boundaries, class-enrolment checks and cross-tenant isolation.
+- `test_announcements_delivery.py` — announcement role and audience rules,
+  draft/publish/archive lifecycle, class and school recipient fan-out,
+  read-state tracking, expiry and audience visibility filters, default
+  disabled delivery provider, mock-provider queueing and dispatch, masked
+  recipient output, and tenant/auth boundaries for announcements and delivery.
 
 ## Frontend
 
