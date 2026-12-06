@@ -161,6 +161,23 @@ Do not deploy this upgrade pack as a production school system until the agent ha
   enabling `mock`/`smtp`/`webhook` queues delivery rows without changing the
   default in-app behaviour.
 
+### Production smoke — 2026-12-06 (P1 Announcements & Notification Delivery)
+
+- Production migration applied through `008` using the Supabase session-mode
+  pooler; `alembic current` reports `008 (head)`, and `announcements` and
+  `notification_deliveries` exist in the production database.
+- GitHub Actions CI passed for the feature and docs commits.
+- Vercel production deployment served the new frontend bundle
+  (`index-D-zrh6bm.js`) on both production aliases.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200 with `database: ok`.
+- `/api/v1/announcements`, `/api/v1/notifications/delivery/status` and
+  `/api/v1/notifications/deliveries` return 401 without a token, confirming the
+  new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- External delivery remains disabled in production; no provider credentials
+  were configured and no test announcements were created in the live school
+  database.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
