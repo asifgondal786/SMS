@@ -123,6 +123,24 @@ Do not deploy this upgrade pack as a production school system until the agent ha
 - Migration chain `001` → `007` and all new indexes verified on a temporary
   SQLite database.
 
+### Production smoke — 2026-12-06 (P1 Homework & Exams)
+
+- Production migration applied through `007` using the Supabase session-mode
+  pooler; `alembic current` reports `007 (head)`, and `subjects`, `homework`,
+  `homework_submissions`, `exams` and `exam_results` exist in the production
+  database.
+- GitHub Actions CI passed for the feature and docs commits.
+- Vercel production deployment served the new frontend bundle
+  (`index-sdEEockr.js`) on both production aliases.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200 with `database: ok`.
+- `/api/v1/subjects`, `/api/v1/homework`, `/api/v1/exams` and
+  `/api/v1/students/{id}/homework` return 401 without a token, confirming the
+  new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production CRUD was not exercised to avoid creating test
+  academic records in the live school database; the same flows are covered by
+  the backend tests.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
