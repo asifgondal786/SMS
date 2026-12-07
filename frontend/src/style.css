@@ -151,6 +151,9 @@
 @media(max-width:650px){.finance-summary{grid-template-columns:1fr 1fr}.finance-card{flex-wrap:wrap}.finance-actions{width:100%;justify-content:flex-start}}
 .rtl .finance-actions{flex-direction:row-reverse}
 .status-pill.active{background:#dcf5e8;color:#18744f}
+.status-pill.verified{background:#dcf5e8;color:#18744f}
+.status-pill.revoked{background:#eef2fa;color:#7b8798}
+.guardian-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
 .enroll-picker{display:flex;flex-direction:column;gap:8px}
 .enroll-picker .field-label{font-size:11px;font-weight:600;color:#66748b}
 .enroll-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:220px;overflow:auto;border:1px solid #e3e9f4;border-radius:9px;padding:10px;background:#fff}

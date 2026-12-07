@@ -143,6 +143,35 @@ def me(ctx=Depends(current_context)):
     u, m = ctx["user"], ctx["membership"]
     return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id}
 
+@router.get("/users")
+def list_school_users(
+    role: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can list users")
+    query = db.query(Membership, User).join(
+        User, User.id == Membership.user_id
+    ).filter(
+        Membership.tenant_id == ctx["tenant_id"],
+        Membership.status == "active",
+    )
+    if role:
+        query = query.filter(Membership.role == role)
+    rows = query.order_by(User.full_name.asc()).all()
+    return [
+        {
+            "id": user.id,
+            "full_name": user.full_name,
+            "email": user.email,
+            "role": membership.role,
+            "status": membership.status,
+        }
+        for membership, user in rows
+    ]
+
+
 @router.post("/users")
 def create_school_user(
     payload: SchoolUserCreate,
@@ -873,7 +902,23 @@ def create_parent_link(payload: dict, ctx=Depends(current_context), db: Session 
         db.commit()
     except IntegrityError:
         db.rollback()
-        raise HTTPException(409, "Parent/student link already exists")
+        existing = db.query(ParentStudentLink).filter_by(
+            tenant_id=ctx["tenant_id"],
+            parent_user_id=parent.id,
+            student_id=student.id,
+        ).first()
+        if not existing:
+            raise HTTPException(409, "Parent/student link already exists")
+        if existing.verification_status in ("pending", "verified"):
+            raise HTTPException(
+                409,
+                "A link for this parent and student already exists",
+            )
+        existing.verification_status = "pending"
+        existing.relationship_label = payload.get("relationship_label", "guardian")
+        db.commit()
+        db.refresh(existing)
+        return {"id": existing.id, "verification_status": existing.verification_status}
     db.refresh(link)
     return {"id": link.id, "verification_status": link.verification_status}
 
@@ -888,6 +933,38 @@ def approve_parent_link(link_id: str, ctx=Depends(current_context), db: Session 
     if not link:
         raise HTTPException(404, "Parent/student link not found")
     link.verification_status = "verified"
+    db.commit()
+    return {"id": link.id, "verification_status": link.verification_status}
+
+
+@router.post("/parent-links/{link_id}/reject")
+def reject_parent_link(link_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)):
+    require_permission(db, ctx, "parents.create")
+    link = db.query(ParentStudentLink).filter(
+        ParentStudentLink.id == link_id,
+        ParentStudentLink.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not link:
+        raise HTTPException(404, "Parent/student link not found")
+    if link.verification_status != "pending":
+        raise HTTPException(409, "Only pending links can be rejected")
+    link.verification_status = "rejected"
+    db.commit()
+    return {"id": link.id, "verification_status": link.verification_status}
+
+
+@router.post("/parent-links/{link_id}/revoke")
+def revoke_parent_link(link_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)):
+    require_permission(db, ctx, "parents.create")
+    link = db.query(ParentStudentLink).filter(
+        ParentStudentLink.id == link_id,
+        ParentStudentLink.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not link:
+        raise HTTPException(404, "Parent/student link not found")
+    if link.verification_status != "verified":
+        raise HTTPException(409, "Only verified links can be revoked")
+    link.verification_status = "revoked"
     db.commit()
     return {"id": link.id, "verification_status": link.verification_status}
 
@@ -911,8 +988,11 @@ def list_parent_links(ctx=Depends(current_context), db: Session = Depends(get_db
             "id": link.id,
             "parent_user_id": link.parent_user_id,
             "parent_name": parent.full_name,
+            "parent_email": parent.email,
             "student_id": link.student_id,
             "student_name": student.full_name,
+            "student_admission_number": student.admission_number,
+            "student_class_name": student.class_name,
             "relationship_label": link.relationship_label,
             "verification_status": link.verification_status,
         }

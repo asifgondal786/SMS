@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2 } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -10,10 +10,10 @@ const structureAdminRoles = ['school_admin', 'principal'];
 const structureViewRoles = ['school_admin', 'principal', 'teacher'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
-  ['Teachers', Users], ['Attendance', CalendarCheck], ['Meetings', CalendarClock],
-  ['Timeline', History], ['AI Reports', Sparkles], ['Homework', BookOpen],
-  ['Exams', ClipboardList], ['Announcements', Megaphone], ['Finance', Wallet],
-  ['Chatboard', MessageSquare]
+  ['Guardians', UserCheck], ['Teachers', Users], ['Attendance', CalendarCheck],
+  ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
+  ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
+  ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
 const isoToday = () => {
@@ -173,6 +173,15 @@ export default function App() {
   const [structureMyEnrollments, setStructureMyEnrollments] = useState(null);
   const [structureStudentOptions, setStructureStudentOptions] = useState([]);
   const [structureStudentId, setStructureStudentId] = useState('');
+  const [guardianLinks, setGuardianLinks] = useState([]);
+  const [guardianParents, setGuardianParents] = useState([]);
+  const [guardianParentId, setGuardianParentId] = useState('');
+  const [guardianStudentId, setGuardianStudentId] = useState('');
+  const [guardianRelationship, setGuardianRelationship] = useState('guardian');
+  const [guardianStatusFilter, setGuardianStatusFilter] = useState('');
+  const [guardianBusy, setGuardianBusy] = useState(false);
+  const [guardianError, setGuardianError] = useState('');
+  const [guardianNotice, setGuardianNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -302,6 +311,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Academics' || !me?.role) return;
     loadAcademics();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Guardians' || !me?.role) return;
+    loadGuardians();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -1471,6 +1485,63 @@ export default function App() {
       setStructureBusy(false);
     }
   }
+  async function loadGuardians() {
+    if (!token || !me?.role) return;
+    setGuardianBusy(true);
+    setGuardianError('');
+    try {
+      const links = await request('/api/v1/parent-links');
+      setGuardianLinks(links);
+      if (me.role === 'school_admin') {
+        const studentRows = students.length ? students : await request('/api/v1/students');
+        const parents = await request('/api/v1/users?role=parent');
+        if (!students.length) setStudents(studentRows);
+        setGuardianParents(parents);
+        setGuardianParentId(current => parents.some(item => item.id === current) ? current : (parents[0]?.id || ''));
+        setGuardianStudentId(current => studentRows.some(item => item.id === current) ? current : (studentRows[0]?.id || ''));
+      }
+    } catch (error) {
+      setGuardianError(error.message);
+    } finally {
+      setGuardianBusy(false);
+    }
+  }
+  async function createGuardianLink(event) {
+    event.preventDefault();
+    if (!guardianParentId || !guardianStudentId) return;
+    setGuardianBusy(true);
+    setGuardianError('');
+    setGuardianNotice('');
+    try {
+      await request('/api/v1/parent-links', {method: 'POST', body: JSON.stringify({
+        parent_user_id: guardianParentId,
+        student_id: guardianStudentId,
+        relationship_label: guardianRelationship || 'guardian',
+      })});
+      setGuardianRelationship('guardian');
+      setGuardianNotice('Guardian link created and awaiting approval.');
+      await loadGuardians();
+    } catch (error) {
+      setGuardianError(error.message);
+    } finally {
+      setGuardianBusy(false);
+    }
+  }
+  async function reviewGuardianLink(item, action) {
+    if (action === 'revoke' && !window.confirm(`Revoke ${item.parent_name}'s access to ${item.student_name}?`)) return;
+    setGuardianBusy(true);
+    setGuardianError('');
+    setGuardianNotice('');
+    try {
+      await request(`/api/v1/parent-links/${item.id}/${action}`, {method: 'POST'});
+      setGuardianNotice(action === 'approve' ? 'Guardian link verified.' : action === 'reject' ? 'Guardian link rejected.' : 'Guardian link revoked.');
+      await loadGuardians();
+    } catch (error) {
+      setGuardianError(error.message);
+    } finally {
+      setGuardianBusy(false);
+    }
+  }
 
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
@@ -1561,6 +1632,10 @@ export default function App() {
     (!enrollmentFilterSession || item.academic_session_id === enrollmentFilterSession)
     && (!enrollmentFilterClass || item.class_id === enrollmentFilterClass)
   );
+  const guardianRows = guardianLinks.filter(item =>
+    !guardianStatusFilter || item.verification_status === guardianStatusFilter
+  );
+  const guardianPendingCount = guardianLinks.filter(item => item.verification_status === 'pending').length;
   const activeSession = academicSessions.find(item => item.status === 'active');
 
   return <div className={rtl ? 'app rtl' : 'app'}>
@@ -1726,6 +1801,40 @@ export default function App() {
                 {!(structureMyEnrollments||[]).length&&<div className="empty small">{structureBusy?'Loading…':'No enrollment records yet.'}</div>}
               </div>
             </>}
+          </>}
+        </section>}
+        {active==='Guardians'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><UserCheck size={30}/><b>Sign in to view guardian links.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {guardianError&&<div className="attendance-alert error" role="alert">{guardianError}</div>}
+            {guardianNotice&&<div className="attendance-alert success" role="status">{guardianNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Verified links</small><b>{guardianLinks.filter(item=>item.verification_status==='verified').length}</b></div>
+              <div className="finance-stat"><small>Awaiting approval</small><b>{guardianPendingCount}</b></div>
+              <div className="finance-stat"><small>Students covered</small><b>{new Set(guardianLinks.filter(item=>item.verification_status==='verified').map(item=>item.student_id)).size}</b></div>
+              <div className="finance-stat"><small>Total links</small><b>{guardianLinks.length}</b></div>
+            </div>
+            {me?.role==='school_admin'&&<form className="academic-form" onSubmit={createGuardianLink}>
+              <label>Parent<select value={guardianParentId} onChange={event=>setGuardianParentId(event.target.value)} required>{guardianParents.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.email}</option>)}{!guardianParents.length&&<option value="">No parent accounts</option>}</select></label>
+              <label>Student<select value={guardianStudentId} onChange={event=>setGuardianStudentId(event.target.value)} required>{students.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.admission_number}</option>)}{!students.length&&<option value="">No students</option>}</select></label>
+              <label>Relationship<input value={guardianRelationship} onChange={event=>setGuardianRelationship(event.target.value)} maxLength={40} placeholder="guardian"/></label>
+              <button className="primary" disabled={guardianBusy||!guardianParentId||!guardianStudentId}>{guardianBusy?'Saving…':'Add guardian link'}</button>
+            </form>}
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Guardian links</h3><p>{me?.role==='parent'?'Students linked to your account.':'Parent verification for student records.'}</p></div><button className="outline-btn" onClick={()=>loadGuardians()} disabled={guardianBusy}>Refresh</button></div>
+              <div className="academic-controls">
+                <label>Status<select value={guardianStatusFilter} onChange={event=>setGuardianStatusFilter(event.target.value)}><option value="">All links</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="rejected">Rejected</option><option value="revoked">Revoked</option></select></label>
+              </div>
+              <div className="academic-list">
+                {guardianRows.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.student_name} <span className={`status-pill ${item.verification_status}`}>{item.verification_status}</span></b><small>{item.parent_name} · {item.parent_email} · {item.relationship_label}</small><small>{item.student_class_name||'Unassigned'}{item.student_admission_number?` · ${item.student_admission_number}`:''}</small></div>
+                  {me?.role==='school_admin'&&<div className="guardian-actions">
+                    {item.verification_status==='pending'&&<><button className="text-btn" onClick={()=>reviewGuardianLink(item,'approve')} disabled={guardianBusy}>Approve</button><button className="text-btn danger" onClick={()=>reviewGuardianLink(item,'reject')} disabled={guardianBusy}>Reject</button></>}
+                    {item.verification_status==='verified'&&<button className="text-btn danger" onClick={()=>reviewGuardianLink(item,'revoke')} disabled={guardianBusy}>Revoke</button>}
+                  </div>}
+                </article>)}
+                {!guardianRows.length&&<div className="empty small">{guardianBusy?'Loading…':'No guardian links match this filter.'}</div>}
+              </div>
+            </div>
           </>}
         </section>}
         {active==='Homework'&&<section className="panel academic-panel">
@@ -1991,7 +2100,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance','Academics'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance','Academics','Guardians'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
