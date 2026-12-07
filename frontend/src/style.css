@@ -133,3 +133,20 @@
 .delivery-bar small{display:block;margin-top:4px;font-size:10px;color:#8793a6}
 @media(max-width:650px){.delivery-bar{flex-direction:column;align-items:stretch}.announcement-actions{width:100%;justify-content:flex-start}.announcement-card{flex-direction:column;align-items:flex-start}}
 .rtl .announcement-actions{flex-direction:row-reverse}
+.finance-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px}
+.finance-stat{border:1px solid #e9edf4;border-radius:10px;padding:13px 15px;background:#fbfcfe;display:flex;flex-direction:column;gap:5px}
+.finance-stat small{font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#8793a6}
+.finance-stat b{font-size:16px;color:#25334d}
+.finance-stat span{font-size:10px;color:#8793a6}
+.finance-stat.warn{border-color:#f4dcc8;background:#fdf6ef}
+.finance-stat.warn b{color:#a35f25}
+.finance-card .status-pill{margin-left:6px;vertical-align:middle}
+.finance-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.finance-payments{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.finance-payments span{font-size:10px;color:#5b6a82;background:#f2f5fb;border:1px solid #e3e9f4;border-radius:999px;padding:4px 9px}
+.status-pill.unpaid{background:#fdf3dc;color:#8a6210}
+.status-pill.partial{background:#e7eefb;color:#3158ad}
+.status-pill.paid{background:#dcf5e8;color:#18744f}
+.status-pill.void{background:#eef2fa;color:#7b8798}
+@media(max-width:650px){.finance-summary{grid-template-columns:1fr 1fr}.finance-card{flex-wrap:wrap}.finance-actions{width:100%;justify-content:flex-start}}
+.rtl .finance-actions{flex-direction:row-reverse}

@@ -5,6 +5,7 @@ const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
 const staffRoles = ['school_admin', 'principal', 'teacher'];
 const reviewerRoles = ['school_admin', 'principal'];
+const financeRoles = ['school_admin', 'principal', 'accountant'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Teachers', Users],
   ['Attendance', CalendarCheck], ['Meetings', CalendarClock], ['Timeline', History],
@@ -124,6 +125,27 @@ export default function App() {
   const [announcementNotice, setAnnouncementNotice] = useState('');
   const [deliveryStatus, setDeliveryStatus] = useState(null);
   const [deliveryBusy, setDeliveryBusy] = useState(false);
+  const [financeSummary, setFinanceSummary] = useState(null);
+  const [financeStructures, setFinanceStructures] = useState([]);
+  const [financeClassId, setFinanceClassId] = useState('');
+  const [financeStructureTitle, setFinanceStructureTitle] = useState('');
+  const [financeStructureAmount, setFinanceStructureAmount] = useState('');
+  const [financeStructureFrequency, setFinanceStructureFrequency] = useState('monthly');
+  const [financeStructureId, setFinanceStructureId] = useState('');
+  const [financePeriod, setFinancePeriod] = useState(() => isoToday().slice(0, 7));
+  const [financeDueDate, setFinanceDueDate] = useState(isoToday);
+  const [financeInvoices, setFinanceInvoices] = useState([]);
+  const [financeStatusFilter, setFinanceStatusFilter] = useState('');
+  const [financeBusy, setFinanceBusy] = useState(false);
+  const [financeError, setFinanceError] = useState('');
+  const [financeNotice, setFinanceNotice] = useState('');
+  const [financeStudentId, setFinanceStudentId] = useState('');
+  const [financeStudentOptions, setFinanceStudentOptions] = useState([]);
+  const [financeMyData, setFinanceMyData] = useState(null);
+  const [financePayTarget, setFinancePayTarget] = useState(null);
+  const [financePayAmount, setFinancePayAmount] = useState('');
+  const [financePayMethod, setFinancePayMethod] = useState('cash');
+  const [financePayReference, setFinancePayReference] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -244,6 +266,11 @@ export default function App() {
     if (!token || active !== 'Announcements' || !me?.role) return;
     loadAnnouncements();
   }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Finance' || !me?.role) return;
+    loadFinance();
+  }, [token, active, me?.role, financeStatusFilter]);
 
   useEffect(() => {
     if (!token) {
@@ -1081,6 +1108,158 @@ export default function App() {
       setDeliveryBusy(false);
     }
   }
+  function formatMoney(value, currency='PKR') {
+    return `${currency} ${Number(value || 0).toLocaleString()}`;
+  }
+  async function loadFinance(classOverride) {
+    if (!token || !me?.role) return;
+    setFinanceBusy(true);
+    setFinanceError('');
+    try {
+      if (financeRoles.includes(me.role)) {
+        let classes = schoolClasses;
+        if (!classes.length) {
+          classes = await request('/api/v1/classes');
+          setSchoolClasses(classes);
+        }
+        const classId = classes.some(item => item.id === (classOverride ?? financeClassId))
+          ? (classOverride ?? financeClassId)
+          : (classes[0]?.id || '');
+        if (classId !== financeClassId) setFinanceClassId(classId);
+        const params = new URLSearchParams();
+        if (classId) params.set('class_id', classId);
+        if (financeStatusFilter) params.set('status', financeStatusFilter);
+        const [summary, structures, invoices] = await Promise.all([
+          request(`/api/v1/finance/summary${classId ? `?class_id=${encodeURIComponent(classId)}` : ''}`),
+          request(`/api/v1/fee-structures${classId ? `?class_id=${encodeURIComponent(classId)}` : ''}`),
+          request(`/api/v1/invoices${params.toString() ? `?${params.toString()}` : ''}`),
+        ]);
+        setFinanceSummary(summary);
+        setFinanceStructures(structures);
+        setFinanceStructureId(current => structures.some(item => item.id === current) ? current : (structures[0]?.id || ''));
+        setFinanceInvoices(invoices);
+      } else {
+        const options = await loadAcademicStudentOptions();
+        setFinanceStudentOptions(options);
+        const id = options.some(item => item.id === financeStudentId)
+          ? financeStudentId
+          : (options[0]?.id || '');
+        setFinanceStudentId(id);
+        setFinanceMyData(id ? await request(`/api/v1/students/${id}/invoices`) : null);
+      }
+    } catch (error) {
+      setFinanceError(error.message);
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+  async function changeFinanceClass(classId) {
+    setFinanceClassId(classId);
+    await loadFinance(classId);
+  }
+  async function changeFinanceStudent(studentId) {
+    setFinanceStudentId(studentId);
+    setFinanceBusy(true);
+    setFinanceError('');
+    try {
+      setFinanceMyData(studentId ? await request(`/api/v1/students/${studentId}/invoices`) : null);
+    } catch (error) {
+      setFinanceError(error.message);
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+  async function createFeeStructure(event) {
+    event.preventDefault();
+    if (!financeClassId || !financeStructureTitle.trim() || !Number(financeStructureAmount)) return;
+    setFinanceBusy(true);
+    setFinanceError('');
+    setFinanceNotice('');
+    try {
+      await request('/api/v1/fee-structures', {method: 'POST', body: JSON.stringify({
+        title: financeStructureTitle,
+        amount: Number(financeStructureAmount),
+        class_id: financeClassId,
+        currency: 'PKR',
+        frequency: financeStructureFrequency,
+      })});
+      setFinanceStructureTitle('');
+      setFinanceStructureAmount('');
+      setFinanceNotice('Fee structure created.');
+      await loadFinance();
+    } catch (error) {
+      setFinanceError(error.message);
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+  async function generateInvoices(event) {
+    event.preventDefault();
+    if (!financeStructureId || !financePeriod) return;
+    setFinanceBusy(true);
+    setFinanceError('');
+    setFinanceNotice('');
+    try {
+      const result = await request(`/api/v1/fee-structures/${financeStructureId}/invoices`, {method: 'POST', body: JSON.stringify({
+        period_label: financePeriod,
+        due_date: financeDueDate,
+      })});
+      setFinanceNotice(`${result.created} invoice(s) created, ${result.skipped} skipped (already present).`);
+      await loadFinance();
+      await loadNotifications();
+    } catch (error) {
+      setFinanceError(error.message);
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+  function openFinancePayment(item) {
+    setFinancePayTarget(item);
+    setFinancePayAmount(String(item.balance));
+    setFinancePayMethod('cash');
+    setFinancePayReference('');
+    setFinanceError('');
+    setFinanceNotice('');
+  }
+  async function recordFinancePayment(event) {
+    event.preventDefault();
+    if (!financePayTarget || !Number(financePayAmount)) return;
+    setFinanceBusy(true);
+    setFinanceError('');
+    setFinanceNotice('');
+    try {
+      await request(`/api/v1/invoices/${financePayTarget.id}/payments`, {method: 'POST', body: JSON.stringify({
+        amount: Number(financePayAmount),
+        method: financePayMethod,
+        reference: financePayReference,
+      })});
+      setFinancePayTarget(null);
+      setFinancePayAmount('');
+      setFinancePayReference('');
+      setFinanceNotice('Payment recorded.');
+      await loadFinance();
+      await loadNotifications();
+    } catch (error) {
+      setFinanceError(error.message);
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
+  async function voidFinanceInvoice(item) {
+    if (!window.confirm(`Void invoice "${item.title}"? This cannot be undone.`)) return;
+    setFinanceBusy(true);
+    setFinanceError('');
+    setFinanceNotice('');
+    try {
+      await request(`/api/v1/invoices/${item.id}/void`, {method: 'POST'});
+      setFinanceNotice('Invoice voided.');
+      await loadFinance();
+    } catch (error) {
+      setFinanceError(error.message);
+    } finally {
+      setFinanceBusy(false);
+    }
+  }
 
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
@@ -1360,6 +1539,84 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Finance'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {financeError&&<div className="attendance-alert error" role="alert">{financeError}</div>}
+            {financeNotice&&<div className="attendance-alert success" role="status">{financeNotice}</div>}
+            {financeRoles.includes(me?.role)?<>
+              <div className="academic-controls">
+                <label>Class<select value={financeClassId} onChange={event=>changeFinanceClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>
+                <label>Status<select value={financeStatusFilter} onChange={event=>setFinanceStatusFilter(event.target.value)}><option value="">All invoices</option><option value="unpaid">Unpaid</option><option value="partial">Partial</option><option value="paid">Paid</option><option value="overdue">Overdue</option></select></label>
+                <button className="outline-btn" onClick={()=>loadFinance()} disabled={financeBusy||!financeClassId}>Refresh</button>
+              </div>
+              {financeSummary&&<div className="finance-summary">
+                <div className="finance-stat"><small>Invoiced</small><b>{formatMoney(financeSummary.invoiced, financeSummary.currency)}</b></div>
+                <div className="finance-stat"><small>Collected</small><b>{formatMoney(financeSummary.collected, financeSummary.currency)}</b></div>
+                <div className="finance-stat"><small>Outstanding</small><b>{formatMoney(financeSummary.outstanding, financeSummary.currency)}</b></div>
+                <div className="finance-stat warn"><small>Overdue</small><b>{formatMoney(financeSummary.overdue_amount, financeSummary.currency)}</b><span>{financeSummary.overdue_count} invoice(s)</span></div>
+              </div>}
+              <form className="academic-form" onSubmit={createFeeStructure}>
+                <label>Fee title<input value={financeStructureTitle} onChange={event=>setFinanceStructureTitle(event.target.value)} required maxLength={180} placeholder="Monthly tuition"/></label>
+                <label>Amount<input type="number" min="1" max="10000000" value={financeStructureAmount} onChange={event=>setFinanceStructureAmount(event.target.value)} required/></label>
+                <label>Frequency<select value={financeStructureFrequency} onChange={event=>setFinanceStructureFrequency(event.target.value)}><option value="one_time">One time</option><option value="monthly">Monthly</option><option value="termly">Termly</option><option value="annual">Annual</option></select></label>
+                <button className="primary" disabled={financeBusy||!financeClassId}>{financeBusy?'Saving…':'Add fee structure'}</button>
+              </form>
+              <form className="academic-form" onSubmit={generateInvoices}>
+                <label>Fee structure<select value={financeStructureId} onChange={event=>setFinanceStructureId(event.target.value)}>{financeStructures.map(item=><option key={item.id} value={item.id}>{item.title} · {formatMoney(item.amount, item.currency)}</option>)}{!financeStructures.length&&<option value="">No active structures</option>}</select></label>
+                <label>Period<input value={financePeriod} onChange={event=>setFinancePeriod(event.target.value)} required maxLength={40} placeholder="2026-12"/></label>
+                <label>Due date<input type="date" value={financeDueDate} onChange={event=>setFinanceDueDate(event.target.value)} required/></label>
+                <button className="primary" disabled={financeBusy||!financeStructureId}>{financeBusy?'Working…':'Generate invoices'}</button>
+              </form>
+              {financePayTarget&&<div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Record payment</h3><p>{financePayTarget.student_name} · {financePayTarget.title} · balance {formatMoney(financePayTarget.balance, financePayTarget.currency)}</p></div><button className="text-btn" onClick={()=>setFinancePayTarget(null)}>Close</button></div>
+                <form className="academic-form" onSubmit={recordFinancePayment}>
+                  <label>Amount<input type="number" min="1" max={financePayTarget.balance} value={financePayAmount} onChange={event=>setFinancePayAmount(event.target.value)} required/></label>
+                  <label>Method<select value={financePayMethod} onChange={event=>setFinancePayMethod(event.target.value)}><option value="cash">Cash</option><option value="bank">Bank</option><option value="card">Card</option><option value="online">Online</option><option value="other">Other</option></select></label>
+                  <label>Reference<input value={financePayReference} onChange={event=>setFinancePayReference(event.target.value)} maxLength={120} placeholder="Receipt / transaction no."/></label>
+                  <button className="primary" disabled={financeBusy}>{financeBusy?'Saving…':'Record payment'}</button>
+                </form>
+              </div>}
+              <div className="academic-list">
+                {financeInvoices.map(item=><article className="academic-card finance-card" key={item.id}>
+                  <div className="grow">
+                    <b>{item.student_name} <span className={`status-pill ${item.status}`}>{item.status}</span>{item.is_overdue&&<span className="status-pill rejected">Overdue</span>}</b>
+                    <small>{item.title}{item.period_label?` · ${item.period_label}`:''} · due {item.due_date}{item.admission_number?` · ${item.admission_number}`:''}</small>
+                    <small>{formatMoney(item.amount_paid, item.currency)} paid of {formatMoney(item.amount, item.currency)} · balance {formatMoney(item.balance, item.currency)}</small>
+                  </div>
+                  <div className="finance-actions">
+                    {item.status!=='paid'&&item.status!=='void'&&<button className="text-btn" onClick={()=>openFinancePayment(item)}>Record payment</button>}
+                    {item.status==='unpaid'&&<button className="text-btn danger" onClick={()=>voidFinanceInvoice(item)}>Void</button>}
+                  </div>
+                </article>)}
+                {!financeInvoices.length&&!financeBusy&&<div className="empty small">No invoices for this class yet.</div>}
+              </div>
+            </>:<>
+              <div className="academic-controls">
+                <label>Student<select value={financeStudentId} onChange={event=>changeFinanceStudent(event.target.value)}>{financeStudentOptions.map(student=><option key={student.id} value={student.id}>{student.name}</option>)}{!financeStudentOptions.length&&<option value="">No linked students</option>}</select></label>
+                <button className="outline-btn" onClick={()=>loadFinance()} disabled={financeBusy||!financeStudentId}>Refresh</button>
+              </div>
+              {financeMyData&&<>
+                <div className="finance-summary">
+                  <div className="finance-stat"><small>Invoiced</small><b>{formatMoney(financeMyData.summary.invoiced, financeMyData.summary.currency)}</b></div>
+                  <div className="finance-stat"><small>Paid</small><b>{formatMoney(financeMyData.summary.collected, financeMyData.summary.currency)}</b></div>
+                  <div className="finance-stat"><small>Outstanding</small><b>{formatMoney(financeMyData.summary.outstanding, financeMyData.summary.currency)}</b></div>
+                  <div className="finance-stat warn"><small>Overdue</small><b>{formatMoney(financeMyData.summary.overdue_amount, financeMyData.summary.currency)}</b><span>{financeMyData.summary.overdue_count} invoice(s)</span></div>
+                </div>
+                <div className="academic-list">
+                  {financeMyData.invoices.map(item=><article className="academic-card finance-card" key={item.id}>
+                    <div className="grow">
+                      <b>{item.title} <span className={`status-pill ${item.status}`}>{item.status}</span>{item.is_overdue&&<span className="status-pill rejected">Overdue</span>}</b>
+                      <small>{item.period_label?`${item.period_label} · `:''}due {item.due_date}</small>
+                      <small>{formatMoney(item.amount_paid, item.currency)} paid of {formatMoney(item.amount, item.currency)} · balance {formatMoney(item.balance, item.currency)}</small>
+                      {!!(item.payments||[]).length&&<div className="finance-payments">{item.payments.map(payment=><span key={payment.id}>{payment.receipt_number} · {formatMoney(payment.amount, payment.currency)} · {payment.method} · {payment.paid_at?new Date(payment.paid_at).toLocaleDateString():''}</span>)}</div>}
+                    </div>
+                  </article>)}
+                  {!financeMyData.invoices.length&&!financeBusy&&<div className="empty small">No fee invoices yet.</div>}
+                </div>
+              </>}
+            </>}
+          </>}
+        </section>}
         {active==='AI Reports'&&<section className="panel ai-panel">
           {!token?<div className="empty"><Sparkles size={30}/><b>Sign in to use the progress assistant.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {aiError&&<div className="attendance-alert error" role="alert">{aiError}</div>}
@@ -1413,7 +1670,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
