@@ -331,9 +331,19 @@ the browser at a 611px mobile viewport with no console errors:
 - Link reactivation (rejected/revoked → pending) was confirmed through the UI
   during this pass.
 
-### Production smoke — pending (P1 Guardian Links & Parent Portal)
+### Production smoke — 2026-12-07 (P1 Guardian Links & Parent Portal)
 
-- Vercel deployment and public smoke checks are recorded after they are run.
+- GitHub Actions CI passed for the backend, frontend and docs commits.
+- Vercel production deployment served the new frontend bundle
+  (`index-B2TMmb_T.js`) on both production aliases; the bundle contains the
+  guardian-link API paths and Guardians screen controls.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `/api/v1/users` and `/api/v1/parent-links` return 401 without a token,
+  confirming the new/extended routes are deployed and protected.
+- `/api/docs`: 404.
+- No schema migration was required for this slice; authenticated production
+  flows were not exercised to avoid altering live guardian links, and the same
+  flows are covered by backend tests and the local live UI QA pass.
 
 ## Honest remaining limitations
 
