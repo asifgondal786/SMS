@@ -55,6 +55,10 @@ Core relationships:
 - Conversation has many members and messages.
 - Message belongs to a sender and conversation.
 - `attendance_records` is unique per tenant/student/date.
+- `parent_student_links` is unique per tenant/parent/student and moves through
+  `pending` → `verified` → `revoked` or `pending` → `rejected`. Re-adding a
+  rejected or revoked pair reactivates the same row as `pending`; portal access
+  is granted only while the link is `verified`.
 - `attendance_corrections` references one attendance record, stores the original
   and requested status, and has `pending`/`approved`/`rejected` status; only one
   pending correction per record is enforced by the API.

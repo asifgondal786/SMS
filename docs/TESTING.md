@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 49 tests:
+The current suite contains 51 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -50,6 +50,11 @@ The current suite contains 49 tests:
   enrollment reactivation in the same session, withdrawal clearing the
   student's current class, archived-session enrollment blocking, parent and
   student enrollment scoping, and cross-tenant isolation.
+- `test_guardian_links.py` — admin-only user listing and parent filtering,
+  guardian link creation with duplicate protection, approve/reject/revoke
+  status rules, reactivation of a rejected or revoked link, staff/parent/student
+  visibility limits, parent portal access that follows link verification, and
+  cross-tenant isolation.
 
 ## Frontend
 

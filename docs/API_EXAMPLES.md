@@ -49,10 +49,25 @@ belongs to multiple schools, `X-Tenant-Id: <tenant_id>`.
 ### List parent/student links
 GET `/api/v1/parent-links`
 
-- School staff receive all links in the tenant.
-- A parent receives only their own verified/pending links.
-- Response includes `student_id`, `student_name`, `parent_user_id`,
-  `parent_name`, `relationship_label` and `verification_status`.
+- School staff receive all tenant links; a parent receives only their own links.
+- Response includes `student_id`, `student_name`, `student_admission_number`,
+  `student_class_name`, `parent_user_id`, `parent_name`, `parent_email`,
+  `relationship_label` and `verification_status` (`pending`, `verified`,
+  `rejected`, `revoked`).
+- A parent can read their own links; students cannot access this route.
+
+### Manage guardian links
+- GET `/api/v1/users?role=parent` lists active parent accounts for the admin
+  picker. Only `school_admin` may list users.
+- POST `/api/v1/parent-links` creates a `pending` link from a parent account and
+  a student. Repeating the same parent/student pair returns HTTP 409 while it is
+  pending or verified; a rejected/revoked pair is reactivated as `pending`.
+- POST `/api/v1/parent-links/{id}/approve` verifies a link.
+- POST `/api/v1/parent-links/{id}/reject` rejects a pending link (409 otherwise).
+- POST `/api/v1/parent-links/{id}/revoke` revokes a verified link (409
+  otherwise). Verified parent access to attendance, invoices, homework, exams
+  and enrollments follows this status, so revoking a link immediately removes
+  the parent's access to that student's records.
 
 ### Request an attendance correction
 POST `/api/v1/attendance/corrections`

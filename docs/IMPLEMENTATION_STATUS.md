@@ -22,6 +22,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Announcements & notification delivery: school-wide and class-scoped announcements with draft/publish/archive lifecycle, priority, expiry and per-user read state; idempotent in-app fan-out to active members, verified parents and students; provider-independent external delivery adapters (`disabled` by default, plus `mock`, SMTP and webhook), queued per-channel deliveries with retry counts and masked recipient listing, and an Announcements screen showing delivery availability and pending-dispatch controls.
 - P1 Finance & fee ledger: tenant-scoped fee structures (class or school-wide), idempotent bulk invoice generation per period, student invoices with stored unpaid/partial/paid/void status and derived overdue state, payment receipts with unique numbers, void rules, finance summary totals, finance-only staff roles (`school_admin`, `principal`, `accountant`), parent/student access limited to their own verified invoices, idempotent finance notifications, and a Finance screen for staff, parents and students.
 - P1 Academic structure: tenant-scoped campuses and academic sessions with a single active session, campus/session-bound classes, per-session student enrollments with idempotent bulk enrolment, withdrawal that clears the current class, reactivation of withdrawn rows on re-enrolment, archived-session enrollment blocking, teacher read-only structure visibility, parent/student enrollment history, and an Academics screen for staff, parents and students.
+- P1 Guardian links & parent portal: pending/verified/rejected/revoked parent-student links with admin approval, rejection, revocation and reactivation, admin parent-account listing for the picker, parent portal access that follows verification (revoking a link removes access immediately), read-only guardian visibility for teachers and parents, and a Guardians screen for administrators, teachers and parents.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -301,6 +302,38 @@ the browser at a 611px mobile viewport with no console errors:
 - Authenticated production CRUD was not exercised to avoid creating structure
   records in the live school database; the same flows are covered by backend
   tests and the local live UI QA pass.
+
+## Validation record — 2026-12-07 (P1 Guardian Links & Parent Portal)
+
+- Backend Python compilation: passed.
+- Backend pytest: **51 tests passed** (49 existing + 2 guardian link tests).
+- Guardian tests cover admin-only user listing and parent filtering, link
+  creation with duplicate protection, approve/reject/revoke rules, reactivation
+  of rejected or revoked links, staff/parent/student visibility limits, parent
+  portal access following link verification, and cross-tenant isolation.
+- Frontend production build: passed with Vite; Guardians screen added for
+  administrators, teachers and parents.
+- No new migration was required; `parent_student_links` already exists from the
+  baseline schema and only API/UI behaviour changed.
+
+### Live UI QA — 2026-12-07 (guardians, dummy local school)
+
+The Guardians screen was exercised against the temporary SQLite school through
+the browser at a 611px mobile viewport with no console errors:
+
+- Admin: created a pending link for a new student, approved it, revoked it with
+  a confirmation prompt, re-created the same pair (reactivated as pending with
+  the updated relationship), rejected it, and confirmed the status filters and
+  summary counts updated each time.
+- Teacher: read-only list of all tenant links with no management form.
+- Parent: saw only their own links and no approval controls; verified access
+  continued to gate attendance, finance and enrollment data.
+- Link reactivation (rejected/revoked → pending) was confirmed through the UI
+  during this pass.
+
+### Production smoke — pending (P1 Guardian Links & Parent Portal)
+
+- Vercel deployment and public smoke checks are recorded after they are run.
 
 ## Honest remaining limitations
 
