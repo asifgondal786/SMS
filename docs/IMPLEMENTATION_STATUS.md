@@ -23,7 +23,6 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Finance & fee ledger: tenant-scoped fee structures (class or school-wide), idempotent bulk invoice generation per period, student invoices with stored unpaid/partial/paid/void status and derived overdue state, payment receipts with unique numbers, void rules, finance summary totals, finance-only staff roles (`school_admin`, `principal`, `accountant`), parent/student access limited to their own verified invoices, idempotent finance notifications, and a Finance screen for staff, parents and students.
 
 ## Still requires implementation/integration
-- Production application of Alembic migrations through `009` against the Supabase direct/pooler connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
 - Frontend dashboards for remaining modules (complaints/suggestions).
@@ -228,13 +227,26 @@ the browser at a 611px mobile viewport with no console errors:
   voided a temporary overdue invoice with confirmation.
 - Parent: saw only their linked child, invoice summary, overdue badge and
   payment/receipt rows; switching away and back re-loaded the correct data.
-- Fixed the overdue selector, void action visibility and blocked payment
-  actions on void invoices during this pass.
+- Fixed void-action visibility and blocked payment actions on void invoices
+  during this pass.
 
-### Production smoke — pending (P1 Finance & Fee Ledger)
+### Production smoke — 2026-12-07 (P1 Finance & Fee Ledger)
 
-- Production migration through `009`, Vercel deployment and public smoke checks
-  are recorded after they are run.
+- Production migration applied through `009` using the Supabase session-mode
+  pooler; `alembic current` reports `009 (head)`, and `fee_structures`,
+  `invoices` and `payments` exist in the production database.
+- GitHub Actions CI passed for the backend, frontend and docs commits.
+- Vercel production deployment served the new frontend bundle
+  (`index-DqpE52hs.js`) on both production aliases; the bundle contains the
+  finance API paths and Finance screen controls.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200 with `database: ok`.
+- `/api/v1/finance/summary`, `/api/v1/fee-structures` and `/api/v1/invoices`
+  return 401 without a token, confirming the new routes are deployed and
+  protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production CRUD was not exercised to avoid creating fee records
+  in the live school database; the same flows are covered by backend tests and
+  the local live UI QA pass.
 
 ## Honest remaining limitations
 
