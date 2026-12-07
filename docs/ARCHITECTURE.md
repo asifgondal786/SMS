@@ -11,6 +11,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - Object storage adapter planned for attachments
 - Provider-independent AI adapter (`disabled`/`mock`/OpenAI-compatible) with a human review workflow
 - Tenant-scoped academic operations (subjects, homework/submissions, exams/results) with publication-gated parent visibility
+- Tenant-scoped finance and fee ledger (fee structures, invoices, payments, finance summary) with role-restricted staff access and parent/student invoice scoping
 - Provider-independent notification delivery (`disabled`/`mock`/SMTP/webhook) with an in-app notification center and queued retries
 
 ## Tenancy

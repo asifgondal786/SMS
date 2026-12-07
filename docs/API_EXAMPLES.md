@@ -431,3 +431,79 @@ settings to enable it. `mock` never touches the network and is intended for
 tests. Only the email channel has a stored recipient (the user email) today;
 SMS/WhatsApp/push channels remain queued only after a recipient directory is
 added.
+
+## Finance and fee ledger
+
+All finance endpoints require a staff token with role `school_admin`,
+`principal` or `accountant`. Teachers, parents and students cannot manage fee
+records. Amounts are whole currency units (for example PKR rupees), and the MVP
+uses a single currency per invoice.
+
+### Create a fee structure
+POST `/api/v1/fee-structures`
+```json
+{
+  "title": "Monthly tuition",
+  "amount": 1500,
+  "class_id": "<class-id>",
+  "currency": "PKR",
+  "frequency": "monthly"
+}
+```
+Omit `class_id` for a school-wide template. Active structures with the same
+title and class scope are rejected with HTTP 409.
+
+`GET /api/v1/fee-structures?class_id=<class-id>` lists active structures for a
+class plus school-wide templates. Add `include_archived=true` for history.
+POST `/api/v1/fee-structures/{id}/archive` archives a structure.
+
+### Generate invoices for a class
+POST `/api/v1/fee-structures/{id}/invoices`
+```json
+{"period_label": "2026-12", "due_date": "2026-12-10"}
+```
+Creates one invoice per active student in the structure's class and returns
+`created`/`skipped` counts. Generation is idempotent: the unique
+`(tenant, student, fee_structure, period)` constraint means a repeated run
+skips existing invoices instead of duplicating them.
+
+### Create a single invoice
+POST `/api/v1/invoices`
+```json
+{
+  "student_id": "<student-id>",
+  "title": "Lab fee",
+  "amount": 300,
+  "due_date": "2026-11-01",
+  "period_label": "2026-11"
+}
+```
+`status` is stored as `unpaid`, `partial`, `paid` or `void`; overdue is derived
+when `due_date` is in the past and the invoice is not paid or void.
+
+### List and read invoices
+- `GET /api/v1/invoices` lists staff-visible invoices. Optional filters:
+  `student_id`, `class_id` and `status` (`unpaid`, `partial`, `paid`, `void` or
+  `overdue`).
+- `GET /api/v1/invoices/{id}` returns one invoice with its payments.
+- `GET /api/v1/invoices/{id}/payments` lists receipts for an invoice.
+- `GET /api/v1/finance/summary?class_id=<class-id>` returns invoiced, collected,
+  outstanding, status counts and overdue totals.
+- `GET /api/v1/students/{id}/invoices` is the parent/student view. Parents see
+  only verified linked children and students only their own record.
+
+### Record a payment
+POST `/api/v1/invoices/{id}/payments`
+```json
+{"amount": 500, "method": "bank", "reference": "TXN-1042", "note": ""}
+```
+Overpayment returns HTTP 422, and paid or void invoices reject further payments
+with HTTP 409. Each payment receives a unique `RCPT-...` receipt number and
+updates the invoice status. Payments create idempotent in-app notifications for
+the student and verified guardians under `category: "finance"`.
+
+### Void an invoice
+POST `/api/v1/invoices/{id}/void`
+Only invoices with no recorded payments can be voided; otherwise the API
+returns HTTP 409. Void invoices are excluded from the finance summary and the
+parent/student invoice list.

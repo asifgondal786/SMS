@@ -20,12 +20,13 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Stage H (security/accessibility foundation): API security headers and HSTS, request-id propagation, CORS method/header allow-lists, `/health/ready` database readiness check, JWT issuer/audience/type/jti claims with legacy-token compatibility, login timing equalisation, password strength validation, static security headers and CSP for the Vercel frontend, skip link/focus-visible styles, dialog semantics and keyboard/Escape handling, labelled icon controls, live-region alerts, and backend end-to-end smoke coverage.
 - P1 Homework & Exams vertical slice: tenant-scoped subjects, homework assignment with verified-parent/student notifications, homework submission/resubmission and staff grading, exams with scheduled/published states, per-student result entry with total-marks validation, result publication notifications, parent/student visibility limited to published results, and matching Homework/Exams screens for staff, parents and students.
 - P1 Announcements & notification delivery: school-wide and class-scoped announcements with draft/publish/archive lifecycle, priority, expiry and per-user read state; idempotent in-app fan-out to active members, verified parents and students; provider-independent external delivery adapters (`disabled` by default, plus `mock`, SMTP and webhook), queued per-channel deliveries with retry counts and masked recipient listing, and an Announcements screen showing delivery availability and pending-dispatch controls.
+- P1 Finance & fee ledger: tenant-scoped fee structures (class or school-wide), idempotent bulk invoice generation per period, student invoices with stored unpaid/partial/paid/void status and derived overdue state, payment receipts with unique numbers, void rules, finance summary totals, finance-only staff roles (`school_admin`, `principal`, `accountant`), parent/student access limited to their own verified invoices, idempotent finance notifications, and a Finance screen for staff, parents and students.
 
 ## Still requires implementation/integration
-- Production application of Alembic migrations through `008` against the Supabase direct/pooler connection.
+- Production application of Alembic migrations through `009` against the Supabase direct/pooler connection.
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Add immutable status-transition history for every complaint state.
-- Frontend dashboards for remaining modules (finance, complaints/suggestions).
+- Frontend dashboards for remaining modules (complaints/suggestions).
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
@@ -192,13 +193,48 @@ console errors. Fixes made during this pass:
 - Scoped `GET /api/v1/students` so parents see only verified linked children
   and students see only their own record (staff still see the full roster).
 - Removed stale “module foundation” placeholders from Homework, Exams and
-  Announcements; they remain only for unimplemented Teachers/Finance/Settings.
+  Announcements; they remain only for unimplemented Teachers and Settings.
 - Added `aria-label`/`title` to collapsed sidebar navigation buttons for
   accessibility at mobile widths.
 - Used the signed-in user's name in the overview greeting and sidebar avatar.
 - Hid the “New” badge and “Mark read” action from staff announcement views.
 - Wired the Settings sidebar button and corrected the empty-Chatboard copy for
   signed-in users.
+
+## Validation record — 2026-12-07 (P1 Finance & Fee Ledger)
+
+- Backend Python compilation: passed.
+- Backend pytest: **46 tests passed** (42 existing + 4 finance tests).
+- Finance tests cover finance role boundaries (accountant/principal/admin only),
+  fee-structure creation, duplicate and archive handling, idempotent bulk
+  invoice generation, parent and student invoice scoping, partial/full payment
+  ledger updates, overpayment and paid-invoice rejection, void rules, overdue
+  derivation, finance summary totals, receipt numbering, finance notifications
+  and cross-tenant isolation.
+- Frontend production build: passed with Vite; Finance screen added for staff,
+  parents and students.
+- Alembic head: `009` (`fee_structures`, `invoices`, `payments`).
+- Migration chain `001` → `009` and all new indexes verified on a temporary
+  SQLite database.
+
+### Live UI QA — 2026-12-07 (finance, dummy local school)
+
+The Finance screen was exercised against the temporary SQLite school through
+the browser at a 611px mobile viewport with no console errors:
+
+- Staff: created a monthly fee structure, generated invoices for both students
+  in the class, confirmed the second run skipped existing invoices, recorded a
+  partial bank payment (status changed to `partial`, receipt chip shown), and
+  voided a temporary overdue invoice with confirmation.
+- Parent: saw only their linked child, invoice summary, overdue badge and
+  payment/receipt rows; switching away and back re-loaded the correct data.
+- Fixed the overdue selector, void action visibility and blocked payment
+  actions on void invoices during this pass.
+
+### Production smoke — pending (P1 Finance & Fee Ledger)
+
+- Production migration through `009`, Vercel deployment and public smoke checks
+  are recorded after they are run.
 
 ## Honest remaining limitations
 

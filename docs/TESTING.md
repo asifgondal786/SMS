@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 42 tests:
+The current suite contains 46 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -38,6 +38,12 @@ The current suite contains 42 tests:
   read-state tracking, expiry and audience visibility filters, default
   disabled delivery provider, mock-provider queueing and dispatch, masked
   recipient output, and tenant/auth boundaries for announcements and delivery.
+- `test_finance.py` — finance role boundaries (accountant/principal/admin only),
+  fee-structure creation, duplicate and archive handling, idempotent bulk invoice
+  generation, parent and student invoice scoping, partial/full payment ledger,
+  overpayment and paid-invoice rejection, void rules, overdue derivation,
+  finance summary totals, receipt numbering, in-app finance notifications and
+  cross-tenant isolation.
 
 ## Frontend
 

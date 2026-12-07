@@ -1,4 +1,4 @@
-# Database schema — MVP, Stage F/G and P1 academic operations
+# Database schema — MVP, Stage F/G and P1 academic and finance operations
 
 Core MVP tables:
 - tenants
@@ -38,6 +38,11 @@ P1 academic tables (Alembic `007`):
 P1 announcements and delivery tables (Alembic `008`):
 - announcements
 - notification_deliveries
+
+P1 finance and fee ledger tables (Alembic `009`):
+- fee_structures
+- invoices
+- payments
 
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
@@ -79,13 +84,24 @@ Core relationships:
   per channel, with provider, masked recipient, attempts, status and last error.
   `(notification_id, channel)` is unique, so retries cannot duplicate a channel.
   Rows are created only when an external provider is configured.
+- `fee_structures` defines a reusable fee template, optionally scoped to one
+  class, with amount, currency, frequency and active/archived status.
+- `invoices` records one student charge with a title, period label, amount,
+  currency, due date and stored `unpaid`/`partial`/`paid`/`void` status.
+  Overdue is derived from `due_date`, not stored. The unique
+  `(tenant_id, student_id, fee_structure_id, period_label)` constraint makes
+  bulk generation idempotent.
+- `payments` records receipts against one invoice with amount, method,
+  reference, note, receiving user and unique tenant receipt number. Payment
+  totals drive the invoice status and are summed for the finance summary.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
 campuses, academic_sessions, sections, teacher_assignments,
-enrollments, attendance_sessions, fee_structures, invoices, invoice_items,
-payments, payment_allocations, notification_deliveries history retention,
+enrollments, attendance_sessions, invoice_items, payment_allocations,
+multi-currency ledger settlement, notification_deliveries history retention,
 files, consent_records, subscriptions and AI action records.
 
-Use UUID primary keys, NUMERIC for money, timezone-aware timestamps,
+Use UUID primary keys, whole currency units stored as integers for the MVP fee
+ledger (documented multi-currency limitation), timezone-aware timestamps,
 foreign keys, unique constraints and indexes. Do not store file binaries in
 PostgreSQL. Keep financial ledger and audit history immutable to normal users.
