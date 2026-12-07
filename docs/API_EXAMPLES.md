@@ -507,3 +507,80 @@ POST `/api/v1/invoices/{id}/void`
 Only invoices with no recorded payments can be voided; otherwise the API
 returns HTTP 409. Void invoices are excluded from the finance summary and the
 parent/student invoice list.
+
+## Campuses, academic sessions and enrollments
+
+Structure management is limited to `school_admin` and `principal`; staff with
+the `teacher` role can list campuses, sessions, classes and enrollments.
+Parents and students only see their own enrollment history through
+`/students/{id}/enrollments`.
+
+### Create a campus
+POST `/api/v1/campuses`
+```json
+{"name": "Main campus", "code": "MAIN", "address": "1 School Road"}
+```
+`GET /api/v1/campuses` lists active campuses (add `include_archived=true` for
+history). Duplicate names return HTTP 409. POST `/api/v1/campuses/{id}/archive`
+archives a campus and returns HTTP 409 while classes are still assigned to it.
+
+### Create an academic session
+POST `/api/v1/academic-sessions`
+```json
+{"name": "2026-2027", "start_date": "2026-04-01", "end_date": "2027-03-31"}
+```
+The end date cannot precede the start date (HTTP 422), and only one active
+session may exist per tenant at a time (HTTP 409). POST
+`/api/v1/academic-sessions/{id}/archive` archives the active session so the next
+one can be created.
+
+### Bind a class to a campus and session
+POST `/api/v1/classes`
+```json
+{
+  "name": "Grade 6",
+  "section": "A",
+  "campus_id": "<campus-id>",
+  "academic_session_id": "<session-id>"
+}
+```
+Both links are optional for backward compatibility. `GET /api/v1/classes`
+returns `campus_id`/`campus_name` and `academic_session_id`/
+`academic_session_name` alongside the class name and section.
+
+### Enroll one student
+POST `/api/v1/enrollments`
+```json
+{
+  "student_id": "<student-id>",
+  "class_id": "<class-id>",
+  "academic_session_id": "<session-id>"
+}
+```
+Enrollment updates the student's current `class_id` and `class_name`. Archived
+sessions reject new enrollments with HTTP 409. A student has one enrollment row
+per session: an active row returns HTTP 409, while a previously withdrawn row is
+reactivated for the new class.
+
+### Bulk enroll a class
+POST `/api/v1/enrollments/bulk`
+```json
+{
+  "class_id": "<class-id>",
+  "academic_session_id": "<session-id>",
+  "student_ids": ["<student-id>", "<student-id>"]
+}
+```
+Returns `created`, `skipped`, per-student `errors` and the enrolled rows.
+Re-running the same request skips already-enrolled students, keeping the call
+idempotent.
+
+### List and withdraw enrollments
+- `GET /api/v1/enrollments` supports `class_id`, `academic_session_id`,
+  `student_id` and `status` (`active`, `completed`, `withdrawn`) filters and
+  returns student name, admission number, class label and session name.
+- POST `/api/v1/enrollments/{id}/withdraw` marks an active enrollment
+  `withdrawn` and clears the student's current class when it still matches that
+  class. Non-active enrollments return HTTP 409.
+- GET `/api/v1/students/{id}/enrollments` is the parent/student view; parents see
+  only verified linked children and students only their own record.

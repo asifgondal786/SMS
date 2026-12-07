@@ -86,7 +86,7 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `009`. Migration `004` adds `attendance_corrections` and
+The current head is `010`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -97,7 +97,10 @@ migration `008` adds `announcements` and `notification_deliveries` with their
 tenant/status, tenant/class and per-notification/channel unique constraints;
 migration `009` adds `fee_structures`, `invoices` and `payments` with their
 tenant/class, tenant/status, tenant/student, tenant/due-date and receipt
-uniqueness indexes.
+uniqueness indexes; migration `010` adds `campuses`, `academic_sessions` and
+`enrollments` plus nullable `campus_id`/`academic_session_id` links on
+`classes`, with tenant/name uniqueness and tenant/class, tenant/session and
+tenant/status indexes.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 

@@ -21,6 +21,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Homework & Exams vertical slice: tenant-scoped subjects, homework assignment with verified-parent/student notifications, homework submission/resubmission and staff grading, exams with scheduled/published states, per-student result entry with total-marks validation, result publication notifications, parent/student visibility limited to published results, and matching Homework/Exams screens for staff, parents and students.
 - P1 Announcements & notification delivery: school-wide and class-scoped announcements with draft/publish/archive lifecycle, priority, expiry and per-user read state; idempotent in-app fan-out to active members, verified parents and students; provider-independent external delivery adapters (`disabled` by default, plus `mock`, SMTP and webhook), queued per-channel deliveries with retry counts and masked recipient listing, and an Announcements screen showing delivery availability and pending-dispatch controls.
 - P1 Finance & fee ledger: tenant-scoped fee structures (class or school-wide), idempotent bulk invoice generation per period, student invoices with stored unpaid/partial/paid/void status and derived overdue state, payment receipts with unique numbers, void rules, finance summary totals, finance-only staff roles (`school_admin`, `principal`, `accountant`), parent/student access limited to their own verified invoices, idempotent finance notifications, and a Finance screen for staff, parents and students.
+- P1 Academic structure: tenant-scoped campuses and academic sessions with a single active session, campus/session-bound classes, per-session student enrollments with idempotent bulk enrolment, withdrawal that clears the current class, reactivation of withdrawn rows on re-enrolment, archived-session enrollment blocking, teacher read-only structure visibility, parent/student enrollment history, and an Academics screen for staff, parents and students.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -248,13 +249,52 @@ the browser at a 611px mobile viewport with no console errors:
   in the live school database; the same flows are covered by backend tests and
   the local live UI QA pass.
 
+## Validation record — 2026-12-07 (P1 Academic Structure)
+
+- Backend Python compilation: passed.
+- Backend pytest: **49 tests passed** (46 existing + 3 academic structure tests).
+- Structure tests cover campus/session role boundaries, single-active-session and
+  archive rules, class binding to campus and session, bulk enrollment
+  idempotency, withdrawn-enrollment reactivation, withdrawal clearing the
+  student's current class, archived-session enrollment blocking, parent/student
+  enrollment scoping and cross-tenant isolation.
+- Frontend production build: passed with Vite; Academics screen added for staff,
+  teachers, parents and students.
+- Alembic head: `010` (`campuses`, `academic_sessions`, `enrollments`,
+  `classes.campus_id`, `classes.academic_session_id`).
+- Migration chain `001` → `010` and all new indexes verified on a temporary
+  SQLite database.
+
+### Live UI QA — 2026-12-07 (academics, dummy local school)
+
+The Academics screen was exercised against the temporary SQLite school through
+the browser at a 611px mobile viewport with no console errors:
+
+- Admin: created a campus and an academic session, created a class bound to both,
+  bulk-enrolled both students, confirmed class labels updated on the Students
+  list, re-ran the same bulk request (0 created, 2 skipped), withdrew a student
+  with confirmation (class cleared, status `withdrawn`), re-enrolled the same
+  student (row reactivated rather than duplicated), and confirmed the campus
+  archive was blocked while classes referenced it.
+- Teacher: read-only campuses, sessions, classes and enrollment lists with no
+  management controls.
+- Parent: saw only the linked child's enrollment with session and enrolled date.
+- Fixed the withdrawn-student re-enrollment rule during this pass; the API now
+  reactivates the existing per-session enrollment instead of returning a
+  duplicate conflict.
+
+### Production smoke — pending (P1 Academic Structure)
+
+- Production migration through `010`, Vercel deployment and public smoke checks
+  are recorded after they are run.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
 - full complaint assignment/status history and attachment private-storage workflows;
 - WebSocket messaging and removed-member history enforcement;
-- CSV imports for academic data and per-class teacher assignment/scoping (academic management currently uses role-level staff permissions);
+- CSV imports for academic data and per-class teacher assignment/scoping (campuses, sessions, classes and enrollments are implemented, but teacher assignment is still role-level rather than per-class);
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;

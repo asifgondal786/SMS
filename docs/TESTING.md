@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 46 tests:
+The current suite contains 49 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -44,6 +44,12 @@ The current suite contains 46 tests:
   overpayment and paid-invoice rejection, void rules, overdue derivation,
   finance summary totals, receipt numbering, in-app finance notifications and
   cross-tenant isolation.
+- `test_academic_structure.py` — campus/session role boundaries, campus and
+  session lifecycle with a single active session, class binding to campus and
+  session, bulk enrollment idempotency and per-student error rows, withdrawn
+  enrollment reactivation in the same session, withdrawal clearing the
+  student's current class, archived-session enrollment blocking, parent and
+  student enrollment scoping, and cross-tenant isolation.
 
 ## Frontend
 

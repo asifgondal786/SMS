@@ -44,6 +44,11 @@ P1 finance and fee ledger tables (Alembic `009`):
 - invoices
 - payments
 
+P1 academic structure tables (Alembic `010`):
+- campuses
+- academic_sessions
+- enrollments
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -94,12 +99,22 @@ Core relationships:
 - `payments` records receipts against one invoice with amount, method,
   reference, note, receiving user and unique tenant receipt number. Payment
   totals drive the invoice status and are summed for the finance summary.
+- `campuses` stores a tenant's physical locations with a unique tenant/name,
+  optional code/address and active/archived status.
+- `academic_sessions` stores a named date range with active/archived status. The
+  API allows only one active session per tenant at a time.
+- `enrollments` places one student in one class for one academic session.
+  `(tenant_id, student_id, academic_session_id)` is unique, so a student has a
+  single enrollment record per session; withdrawing marks it `withdrawn` and
+  re-enrolling reactivates the same row. `classes` gained nullable
+  `campus_id` and `academic_session_id` links, and enrollment updates the
+  student's current `class_id`/`class_name`.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
-campuses, academic_sessions, sections, teacher_assignments,
-enrollments, attendance_sessions, invoice_items, payment_allocations,
-multi-currency ledger settlement, notification_deliveries history retention,
-files, consent_records, subscriptions and AI action records.
+sections as first-class records, teacher_assignments, attendance_sessions,
+invoice_items, payment_allocations, multi-currency ledger settlement,
+notification_deliveries history retention, files, consent_records,
+subscriptions and AI action records.
 
 Use UUID primary keys, whole currency units stored as integers for the MVP fee
 ledger (documented multi-currency limitation), timezone-aware timestamps,
