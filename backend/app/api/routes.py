@@ -571,10 +571,18 @@ def _enroll_student(
         Enrollment.academic_session_id == session.id,
     ).first()
     if existing:
-        raise HTTPException(
-            409,
-            "Student is already enrolled for this academic session",
-        )
+        if existing.status == "active":
+            raise HTTPException(
+                409,
+                "Student is already enrolled for this academic session",
+            )
+        existing.status = "active"
+        existing.class_id = class_row.id
+        existing.enrolled_at = datetime.now(timezone.utc)
+        student.class_id = class_row.id
+        student.class_name = f"{class_row.name} · {class_row.section}"
+        db.flush()
+        return existing
     row = Enrollment(
         tenant_id=ctx["tenant_id"],
         student_id=student.id,
@@ -653,7 +661,7 @@ def bulk_create_enrollments(
         ).all()
     }
     existing = {
-        item.student_id
+        item.student_id: item
         for item in db.query(Enrollment).filter(
             Enrollment.tenant_id == ctx["tenant_id"],
             Enrollment.academic_session_id == session.id,
@@ -667,7 +675,8 @@ def bulk_create_enrollments(
         if not student:
             errors.append({"student_id": student_id, "error": "Student not found"})
             continue
-        if student_id in existing:
+        previous = existing.get(student_id)
+        if previous and previous.status == "active":
             errors.append(
                 {"student_id": student_id, "error": "Already enrolled for this session"}
             )

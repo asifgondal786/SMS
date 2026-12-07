@@ -1,16 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2 } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
 const staffRoles = ['school_admin', 'principal', 'teacher'];
 const reviewerRoles = ['school_admin', 'principal'];
 const financeRoles = ['school_admin', 'principal', 'accountant'];
+const structureAdminRoles = ['school_admin', 'principal'];
+const structureViewRoles = ['school_admin', 'principal', 'teacher'];
 const nav = [
-  ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Teachers', Users],
-  ['Attendance', CalendarCheck], ['Meetings', CalendarClock], ['Timeline', History],
-  ['AI Reports', Sparkles], ['Homework', BookOpen], ['Exams', ClipboardList],
-  ['Announcements', Megaphone], ['Finance', Wallet], ['Chatboard', MessageSquare]
+  ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
+  ['Teachers', Users], ['Attendance', CalendarCheck], ['Meetings', CalendarClock],
+  ['Timeline', History], ['AI Reports', Sparkles], ['Homework', BookOpen],
+  ['Exams', ClipboardList], ['Announcements', Megaphone], ['Finance', Wallet],
+  ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
 const isoToday = () => {
@@ -146,6 +149,30 @@ export default function App() {
   const [financePayAmount, setFinancePayAmount] = useState('');
   const [financePayMethod, setFinancePayMethod] = useState('cash');
   const [financePayReference, setFinancePayReference] = useState('');
+  const [structureBusy, setStructureBusy] = useState(false);
+  const [structureError, setStructureError] = useState('');
+  const [structureNotice, setStructureNotice] = useState('');
+  const [campuses, setCampuses] = useState([]);
+  const [academicSessions, setAcademicSessions] = useState([]);
+  const [campusName, setCampusName] = useState('');
+  const [campusCode, setCampusCode] = useState('');
+  const [campusAddress, setCampusAddress] = useState('');
+  const [sessionName, setSessionName] = useState('');
+  const [sessionStart, setSessionStart] = useState(() => isoToday().slice(0, 4) + '-04-01');
+  const [sessionEnd, setSessionEnd] = useState(() => (Number(isoToday().slice(0, 4)) + 1) + '-03-31');
+  const [structureClassName, setStructureClassName] = useState('');
+  const [structureClassSection, setStructureClassSection] = useState('A');
+  const [structureCampusId, setStructureCampusId] = useState('');
+  const [structureSessionId, setStructureSessionId] = useState('');
+  const [enrollmentSessionId, setEnrollmentSessionId] = useState('');
+  const [enrollmentClassId, setEnrollmentClassId] = useState('');
+  const [enrollmentStudentIds, setEnrollmentStudentIds] = useState([]);
+  const [enrollments, setEnrollments] = useState([]);
+  const [enrollmentFilterSession, setEnrollmentFilterSession] = useState('');
+  const [enrollmentFilterClass, setEnrollmentFilterClass] = useState('');
+  const [structureMyEnrollments, setStructureMyEnrollments] = useState(null);
+  const [structureStudentOptions, setStructureStudentOptions] = useState([]);
+  const [structureStudentId, setStructureStudentId] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -271,6 +298,11 @@ export default function App() {
     if (!token || active !== 'Finance' || !me?.role) return;
     loadFinance();
   }, [token, active, me?.role, financeStatusFilter]);
+
+  useEffect(() => {
+    if (!token || active !== 'Academics' || !me?.role) return;
+    loadAcademics();
+  }, [token, active, me?.role]);
 
   useEffect(() => {
     if (!token) {
@@ -1260,6 +1292,185 @@ export default function App() {
       setFinanceBusy(false);
     }
   }
+  async function loadAcademics() {
+    if (!token || !me?.role) return;
+    setStructureBusy(true);
+    setStructureError('');
+    try {
+      if (structureViewRoles.includes(me.role)) {
+        const [campusRows, sessionRows, classRows, enrollmentRows] = await Promise.all([
+          request('/api/v1/campuses'),
+          request('/api/v1/academic-sessions'),
+          request('/api/v1/classes'),
+          request('/api/v1/enrollments'),
+        ]);
+        setCampuses(campusRows);
+        setAcademicSessions(sessionRows);
+        setSchoolClasses(classRows);
+        setEnrollments(enrollmentRows);
+        if (structureAdminRoles.includes(me.role) && !students.length) {
+          setStudents(await request('/api/v1/students'));
+        }
+        setStructureCampusId(current => campusRows.some(item => item.id === current) ? current : (campusRows[0]?.id || ''));
+        setStructureSessionId(current => sessionRows.some(item => item.id === current) ? current : (sessionRows[0]?.id || ''));
+        setEnrollmentSessionId(current => sessionRows.some(item => item.id === current) ? current : (sessionRows[0]?.id || ''));
+        setEnrollmentClassId(current => classRows.some(item => item.id === current) ? current : (classRows[0]?.id || ''));
+      } else {
+        const options = await loadAcademicStudentOptions();
+        setStructureStudentOptions(options);
+        const id = options.some(item => item.id === structureStudentId) ? structureStudentId : (options[0]?.id || '');
+        setStructureStudentId(id);
+        setStructureMyEnrollments(id ? await request(`/api/v1/students/${id}/enrollments`) : []);
+      }
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function changeStructureStudent(studentId) {
+    setStructureStudentId(studentId);
+    setStructureBusy(true);
+    setStructureError('');
+    try {
+      setStructureMyEnrollments(studentId ? await request(`/api/v1/students/${studentId}/enrollments`) : []);
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function createCampus(event) {
+    event.preventDefault();
+    if (!campusName.trim()) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      await request('/api/v1/campuses', {method: 'POST', body: JSON.stringify({
+        name: campusName, code: campusCode, address: campusAddress,
+      })});
+      setCampusName(''); setCampusCode(''); setCampusAddress('');
+      setStructureNotice('Campus created.');
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function archiveCampus(item) {
+    if (!window.confirm(`Archive campus "${item.name}"?`)) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      await request(`/api/v1/campuses/${item.id}/archive`, {method: 'POST'});
+      setStructureNotice('Campus archived.');
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function createAcademicSession(event) {
+    event.preventDefault();
+    if (!sessionName.trim()) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      await request('/api/v1/academic-sessions', {method: 'POST', body: JSON.stringify({
+        name: sessionName, start_date: sessionStart, end_date: sessionEnd,
+      })});
+      setSessionName('');
+      setStructureNotice('Academic session created.');
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function archiveAcademicSession(item) {
+    if (!window.confirm(`Archive academic session "${item.name}"?`)) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      await request(`/api/v1/academic-sessions/${item.id}/archive`, {method: 'POST'});
+      setStructureNotice('Academic session archived.');
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function createStructureClass(event) {
+    event.preventDefault();
+    if (!structureClassName.trim()) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      await request('/api/v1/classes', {method: 'POST', body: JSON.stringify({
+        name: structureClassName,
+        section: structureClassSection,
+        campus_id: structureCampusId || null,
+        academic_session_id: structureSessionId || null,
+      })});
+      setStructureClassName('');
+      setStructureNotice('Class created.');
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  function toggleEnrollmentStudent(studentId) {
+    setEnrollmentStudentIds(current => current.includes(studentId)
+      ? current.filter(item => item !== studentId)
+      : [...current, studentId]);
+  }
+  async function submitEnrollments(event) {
+    event.preventDefault();
+    if (!enrollmentSessionId || !enrollmentClassId || !enrollmentStudentIds.length) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      const result = await request('/api/v1/enrollments/bulk', {method: 'POST', body: JSON.stringify({
+        class_id: enrollmentClassId,
+        academic_session_id: enrollmentSessionId,
+        student_ids: enrollmentStudentIds,
+      })});
+      setEnrollmentStudentIds([]);
+      setStructureNotice(`${result.created} student(s) enrolled, ${result.skipped} skipped.`);
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
+  async function withdrawEnrollment(item) {
+    if (!window.confirm(`Withdraw ${item.student_name} from ${item.class_label}?`)) return;
+    setStructureBusy(true);
+    setStructureError('');
+    setStructureNotice('');
+    try {
+      await request(`/api/v1/enrollments/${item.id}/withdraw`, {method: 'POST'});
+      setStructureNotice('Enrollment withdrawn.');
+      await loadAcademics();
+    } catch (error) {
+      setStructureError(error.message);
+    } finally {
+      setStructureBusy(false);
+    }
+  }
 
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
@@ -1346,6 +1557,12 @@ export default function App() {
   const selectedExam = examList.find(item => item.id === examSelectedId);
   const announcementCanSchool = reviewerRoles.includes(me?.role);
   const effectiveAudience = announcementCanSchool ? announcementAudience : 'class';
+  const structureEnrollmentRows = enrollments.filter(item =>
+    (!enrollmentFilterSession || item.academic_session_id === enrollmentFilterSession)
+    && (!enrollmentFilterClass || item.class_id === enrollmentFilterClass)
+  );
+  const activeSession = academicSessions.find(item => item.status === 'active');
+
   return <div className={rtl ? 'app rtl' : 'app'}>
     <a className="skip-link" href="#main-content">Skip to main content</a>
     <aside className="sidebar" aria-label="Primary navigation">
@@ -1405,6 +1622,110 @@ export default function App() {
             </div>
             {staffRoles.includes(me?.role)&&<form className="timeline-form" onSubmit={addTimelineEvent}><label>Title<input value={timelineTitle} onChange={event=>setTimelineTitle(event.target.value)} required/></label><label>Description<input value={timelineDescription} onChange={event=>setTimelineDescription(event.target.value)}/></label><label>Visibility<select value={timelineVisibility} onChange={event=>setTimelineVisibility(event.target.value)}><option value="parent_visible">Parent visible</option><option value="staff_only">Staff only</option></select></label><button className="primary" disabled={timelineBusy||!timelineStudentId}>Add event</button></form>}
             {timelineBusy?<div className="empty small">Loading timeline…</div>:<div className="timeline-list">{timelineEvents.map(event=><article className={`timeline-item ${event.visibility}`} key={event.id}><span className="timeline-dot"/><div><b>{event.title}</b><small>{new Date(event.created_at).toLocaleString()} · {event.event_type} · {event.visibility}</small>{event.description&&<p>{event.description}</p>}</div></article>)}{!timelineEvents.length&&<div className="empty small">No timeline events yet.</div>}</div>}
+          </>}
+        </section>}
+        {active==='Academics'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Building2 size={30}/><b>Sign in to view academics.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {structureError&&<div className="attendance-alert error" role="alert">{structureError}</div>}
+            {structureNotice&&<div className="attendance-alert success" role="status">{structureNotice}</div>}
+            {!me?<div className="empty small">Loading academic structure…</div>:structureViewRoles.includes(me.role)?<>
+              <div className="finance-summary">
+                <div className="finance-stat"><small>Campuses</small><b>{campuses.length}</b></div>
+                <div className="finance-stat"><small>Active session</small><b>{activeSession?.name || '—'}</b><span>{activeSession?`${activeSession.start_date} → ${activeSession.end_date}`:'No active session'}</span></div>
+                <div className="finance-stat"><small>Classes</small><b>{schoolClasses.length}</b></div>
+                <div className="finance-stat"><small>Active enrollments</small><b>{enrollments.filter(item=>item.status==='active').length}</b></div>
+              </div>
+              {structureAdminRoles.includes(me?.role)&&<>
+                <form className="academic-form" onSubmit={createCampus}>
+                  <label>Campus name<input value={campusName} onChange={event=>setCampusName(event.target.value)} required maxLength={120} placeholder="Main campus"/></label>
+                  <label>Code<input value={campusCode} onChange={event=>setCampusCode(event.target.value)} maxLength={40} placeholder="MAIN"/></label>
+                  <label>Address<input value={campusAddress} onChange={event=>setCampusAddress(event.target.value)} maxLength={500} placeholder="Optional"/></label>
+                  <button className="primary" disabled={structureBusy}>{structureBusy?'Saving…':'Add campus'}</button>
+                </form>
+                <form className="academic-form" onSubmit={createAcademicSession}>
+                  <label>Session name<input value={sessionName} onChange={event=>setSessionName(event.target.value)} required maxLength={80} placeholder="2026-2027"/></label>
+                  <label>Start date<input type="date" value={sessionStart} onChange={event=>setSessionStart(event.target.value)} required/></label>
+                  <label>End date<input type="date" value={sessionEnd} onChange={event=>setSessionEnd(event.target.value)} required/></label>
+                  <button className="primary" disabled={structureBusy}>{structureBusy?'Saving…':'Add session'}</button>
+                </form>
+                <form className="academic-form" onSubmit={createStructureClass}>
+                  <label>Class name<input value={structureClassName} onChange={event=>setStructureClassName(event.target.value)} required maxLength={100} placeholder="Grade 6"/></label>
+                  <label>Section<input value={structureClassSection} onChange={event=>setStructureClassSection(event.target.value)} maxLength={50} required/></label>
+                  <label>Campus<select value={structureCampusId} onChange={event=>setStructureCampusId(event.target.value)}><option value="">No campus</option>{campuses.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                  <label>Session<select value={structureSessionId} onChange={event=>setStructureSessionId(event.target.value)}><option value="">No session</option>{academicSessions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                  <button className="primary" disabled={structureBusy}>{structureBusy?'Saving…':'Add class'}</button>
+                </form>
+              </>}
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Campuses</h3><p>Physical school locations.</p></div></div>
+                <div className="academic-list">
+                  {campuses.map(item=><article className="academic-card" key={item.id}>
+                    <div className="grow"><b>{item.name} {item.code&&<span className="status-pill active">{item.code}</span>}</b><small>{item.address || 'No address recorded'}</small></div>
+                    {structureAdminRoles.includes(me?.role)&&<button className="text-btn danger" onClick={()=>archiveCampus(item)} disabled={structureBusy}>Archive</button>}
+                  </article>)}
+                  {!campuses.length&&!structureBusy&&<div className="empty small">No campuses yet. Classes can still exist without a campus.</div>}
+                </div>
+              </div>
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Academic sessions</h3><p>One active session at a time.</p></div></div>
+                <div className="academic-list">
+                  {academicSessions.map(item=><article className="academic-card" key={item.id}>
+                    <div className="grow"><b>{item.name} <span className={`status-pill ${item.status}`}>{item.status}</span></b><small>{item.start_date} → {item.end_date}</small></div>
+                    {structureAdminRoles.includes(me?.role)&&<button className="text-btn danger" onClick={()=>archiveAcademicSession(item)} disabled={structureBusy}>Archive</button>}
+                  </article>)}
+                  {!academicSessions.length&&!structureBusy&&<div className="empty small">No active academic session yet.</div>}
+                </div>
+              </div>
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Classes</h3><p>Sections grouped by campus and session.</p></div></div>
+                <div className="academic-list">
+                  {schoolClasses.map(item=><article className="academic-card" key={item.id}>
+                    <div className="grow"><b>{item.name} · {item.section}</b><small>{item.campus_name || 'No campus'}{item.academic_session_name?` · ${item.academic_session_name}`:''}</small></div>
+                  </article>)}
+                  {!schoolClasses.length&&!structureBusy&&<div className="empty small">No classes yet.</div>}
+                </div>
+              </div>
+              {structureAdminRoles.includes(me?.role)&&<div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Enroll students</h3><p>Enrollment sets the student's current class.</p></div></div>
+                <form className="academic-form" onSubmit={submitEnrollments}>
+                  <label>Session<select value={enrollmentSessionId} onChange={event=>setEnrollmentSessionId(event.target.value)} required>{academicSessions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}{!academicSessions.length&&<option value="">No active session</option>}</select></label>
+                  <label>Class<select value={enrollmentClassId} onChange={event=>setEnrollmentClassId(event.target.value)} required>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>
+                  <div className="wide enroll-picker">
+                    <span className="field-label">Students ({enrollmentStudentIds.length} selected)</span>
+                    <div className="enroll-options">
+                      {students.filter(student=>student.status==='active').map(student=><label className="enroll-option" key={student.id}><input type="checkbox" checked={enrollmentStudentIds.includes(student.id)} onChange={()=>toggleEnrollmentStudent(student.id)}/><span>{student.full_name}<small>{student.admission_number}</small></span></label>)}
+                      {!students.length&&<small>No students available.</small>}
+                    </div>
+                  </div>
+                  <button className="primary" disabled={structureBusy||!enrollmentStudentIds.length||!enrollmentClassId||!enrollmentSessionId}>{structureBusy?'Enrolling…':'Enroll selected'}</button>
+                </form>
+              </div>}
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Enrollments</h3><p>Current and historical student placements.</p></div><button className="outline-btn" onClick={()=>loadAcademics()} disabled={structureBusy}>Refresh</button></div>
+                <div className="academic-controls">
+                  <label>Session<select value={enrollmentFilterSession} onChange={event=>setEnrollmentFilterSession(event.target.value)}><option value="">All sessions</option>{academicSessions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                  <label>Class<select value={enrollmentFilterClass} onChange={event=>setEnrollmentFilterClass(event.target.value)}><option value="">All classes</option>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
+                </div>
+                <div className="academic-list">
+                  {structureEnrollmentRows.map(item=><article className="academic-card" key={item.id}>
+                    <div className="grow"><b>{item.student_name} <span className={`status-pill ${item.status==='active'?'approved':'rejected'}`}>{item.status}</span></b><small>{item.class_label} · {item.academic_session_name}{item.admission_number?` · ${item.admission_number}`:''}</small></div>
+                    {structureAdminRoles.includes(me?.role)&&item.status==='active'&&<button className="text-btn danger" onClick={()=>withdrawEnrollment(item)} disabled={structureBusy}>Withdraw</button>}
+                  </article>)}
+                  {!structureEnrollmentRows.length&&!structureBusy&&<div className="empty small">No enrollments match these filters.</div>}
+                </div>
+              </div>
+            </>:<>
+              <div className="academic-controls">
+                <label>Student<select value={structureStudentId} onChange={event=>changeStructureStudent(event.target.value)} disabled={structureBusy}>{structureStudentOptions.map(student=><option key={student.id} value={student.id}>{student.name}</option>)}{!structureStudentOptions.length&&<option value="">{structureBusy?'Loading…':'No linked students'}</option>}</select></label>
+                <button className="outline-btn" onClick={()=>loadAcademics()} disabled={structureBusy||!structureStudentId}>Refresh</button>
+              </div>
+              <div className="academic-list">
+                {(structureMyEnrollments||[]).map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.class_label} <span className={`status-pill ${item.status==='active'?'approved':'rejected'}`}>{item.status}</span></b><small>{item.academic_session_name}{item.enrolled_at?` · enrolled ${new Date(item.enrolled_at).toLocaleDateString()}`:''}</small></div>
+                </article>)}
+                {!(structureMyEnrollments||[]).length&&<div className="empty small">{structureBusy?'Loading…':'No enrollment records yet.'}</div>}
+              </div>
+            </>}
           </>}
         </section>}
         {active==='Homework'&&<section className="panel academic-panel">
@@ -1670,7 +1991,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance','Academics'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

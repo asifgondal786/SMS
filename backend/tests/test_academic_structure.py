@@ -348,6 +348,27 @@ def test_enrollment_withdrawal_and_archived_session_rules(client, db):
         headers=env["admin_headers"],
     ).status_code == 409
 
+    re_enrolled = client.post(
+        "/api/v1/enrollments",
+        headers=env["admin_headers"],
+        json={
+            "student_id": env["first"]["id"],
+            "class_id": classroom["id"],
+            "academic_session_id": session["id"],
+        },
+    )
+    assert re_enrolled.status_code == 200, re_enrolled.text
+    assert re_enrolled.json()["status"] == "active"
+    assert re_enrolled.json()["class_label"] == "Grade 3 · C"
+    history = client.get(
+        f"/api/v1/enrollments?student_id={env['first']['id']}",
+        headers=env["admin_headers"],
+    ).json()
+    assert len(history) == 1
+    student_rows = client.get("/api/v1/students", headers=env["admin_headers"]).json()
+    student = next(row for row in student_rows if row["id"] == env["first"]["id"])
+    assert student["class_id"] == classroom["id"]
+
     assert client.post(
         f"/api/v1/academic-sessions/{session['id']}/archive",
         headers=env["admin_headers"],

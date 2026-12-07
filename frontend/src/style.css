@@ -150,3 +150,13 @@
 .status-pill.void{background:#eef2fa;color:#7b8798}
 @media(max-width:650px){.finance-summary{grid-template-columns:1fr 1fr}.finance-card{flex-wrap:wrap}.finance-actions{width:100%;justify-content:flex-start}}
 .rtl .finance-actions{flex-direction:row-reverse}
+.status-pill.active{background:#dcf5e8;color:#18744f}
+.enroll-picker{display:flex;flex-direction:column;gap:8px}
+.enroll-picker .field-label{font-size:11px;font-weight:600;color:#66748b}
+.enroll-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:220px;overflow:auto;border:1px solid #e3e9f4;border-radius:9px;padding:10px;background:#fff}
+.enroll-option{display:flex;align-items:center;gap:8px;font-size:11px;color:#35435c;border-radius:7px;padding:6px 8px;cursor:pointer}
+.enroll-option:hover{background:#f4f7fd}
+.enroll-option input{width:auto;height:auto;accent-color:#4169e1}
+.enroll-option span{display:flex;flex-direction:column;gap:2px;min-width:0}
+.enroll-option small{font-size:10px;color:#8793a6}
+@media(max-width:650px){.enroll-options{grid-template-columns:1fr}}
