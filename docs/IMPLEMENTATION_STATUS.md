@@ -283,10 +283,24 @@ the browser at a 611px mobile viewport with no console errors:
   reactivates the existing per-session enrollment instead of returning a
   duplicate conflict.
 
-### Production smoke — pending (P1 Academic Structure)
+### Production smoke — 2026-12-07 (P1 Academic Structure)
 
-- Production migration through `010`, Vercel deployment and public smoke checks
-  are recorded after they are run.
+- Production migration applied through `010` using the Supabase session-mode
+  pooler; `alembic current` reports `010 (head)`, `campuses`,
+  `academic_sessions` and `enrollments` exist, and `classes` has `campus_id`
+  and `academic_session_id`.
+- GitHub Actions CI passed for the backend and frontend commits.
+- Vercel production deployment served the new frontend bundle
+  (`index-Dob1NrRy.js`) on both production aliases; the bundle contains the
+  campus/session/enrollment API paths and Academics screen controls.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `/api/v1/campuses`, `/api/v1/academic-sessions` and `/api/v1/enrollments`
+  return 401 without a token, and `GET /api/v1/enrollments/bulk` returns 405,
+  confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production CRUD was not exercised to avoid creating structure
+  records in the live school database; the same flows are covered by backend
+  tests and the local live UI QA pass.
 
 ## Honest remaining limitations
 
