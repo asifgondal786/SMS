@@ -55,6 +55,12 @@ class SchoolClass(Base):
     tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     section: Mapped[str] = mapped_column(String(50), default="A")
+    campus_id: Mapped[str | None] = mapped_column(
+        ForeignKey("campuses.id"), nullable=True, index=True
+    )
+    academic_session_id: Mapped[str | None] = mapped_column(
+        ForeignKey("academic_sessions.id"), nullable=True, index=True
+    )
 
 class Conversation(Base):
     __tablename__ = "conversations"

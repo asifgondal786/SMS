@@ -7,13 +7,17 @@ from sqlalchemy import and_, func, or_
 from app.database import get_db
 from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
 from app.schemas import (
+    AcademicSessionCreate,
     AIReportReviewRequest,
     AnnouncementCreate,
     AttendanceMarkRequest,
     AttendanceSingleMarkRequest,
+    CampusCreate,
     ClassCreate,
     ConversationCreate,
     ConversationMemberCreate,
+    EnrollmentBulkCreate,
+    EnrollmentCreate,
     ExamCreate,
     ExamResultsRequest,
     FeeStructureCreate,
@@ -66,6 +70,9 @@ from app.modules.upgrade_models import (
     FeeStructure,
     Invoice,
     Payment,
+    Campus,
+    AcademicSession,
+    Enrollment,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -252,15 +259,472 @@ def create_student(payload: StudentCreate, ctx=Depends(current_context), db: Ses
 @router.get("/classes")
 def list_classes(ctx=Depends(current_context), db: Session = Depends(get_db)):
     rows = db.query(SchoolClass).filter(SchoolClass.tenant_id == ctx["tenant_id"]).all()
-    return [{"id": x.id, "name": x.name, "section": x.section} for x in rows]
+    campus_ids = {row.campus_id for row in rows if row.campus_id}
+    session_ids = {row.academic_session_id for row in rows if row.academic_session_id}
+    campuses = {
+        item.id: item.name
+        for item in db.query(Campus).filter(
+            Campus.tenant_id == ctx["tenant_id"], Campus.id.in_(campus_ids)
+        ).all()
+    } if campus_ids else {}
+    sessions = {
+        item.id: item.name
+        for item in db.query(AcademicSession).filter(
+            AcademicSession.tenant_id == ctx["tenant_id"],
+            AcademicSession.id.in_(session_ids),
+        ).all()
+    } if session_ids else {}
+    return [
+        {
+            "id": x.id,
+            "name": x.name,
+            "section": x.section,
+            "campus_id": x.campus_id,
+            "campus_name": campuses.get(x.campus_id or "", ""),
+            "academic_session_id": x.academic_session_id,
+            "academic_session_name": sessions.get(x.academic_session_id or "", ""),
+        }
+        for x in rows
+    ]
 
 @router.post("/classes")
 def create_class(payload: ClassCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
     if ctx["membership"].role not in ("school_admin", "principal"):
         raise HTTPException(403, "Insufficient permissions")
+    if payload.campus_id:
+        _structure_campus(payload.campus_id, ctx, db)
+    if payload.academic_session_id:
+        _structure_session(payload.academic_session_id, ctx, db)
     row = SchoolClass(tenant_id=ctx["tenant_id"], **payload.model_dump())
     db.add(row); db.commit(); db.refresh(row)
-    return {"id": row.id, "name": row.name, "section": row.section}
+    return {
+        "id": row.id,
+        "name": row.name,
+        "section": row.section,
+        "campus_id": row.campus_id,
+        "academic_session_id": row.academic_session_id,
+    }
+
+
+# ---------------------------------------------------------------------------
+# P1 — Campuses, academic sessions, sections and enrollments
+# ---------------------------------------------------------------------------
+
+STRUCTURE_ADMIN_ROLES = ("school_admin", "principal")
+STRUCTURE_VIEW_ROLES = ("school_admin", "principal", "teacher")
+
+
+def _require_structure_admin(ctx: dict) -> None:
+    if ctx["membership"].role not in STRUCTURE_ADMIN_ROLES:
+        raise HTTPException(403, "Only school administrators can manage academic structure")
+
+
+def _require_structure_view(ctx: dict) -> None:
+    if ctx["membership"].role not in STRUCTURE_VIEW_ROLES:
+        raise HTTPException(403, "Academic structure is not accessible for this role")
+
+
+def _structure_campus(campus_id: str, ctx: dict, db: Session) -> Campus:
+    row = db.query(Campus).filter(
+        Campus.id == campus_id,
+        Campus.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Campus not found")
+    return row
+
+
+def _structure_session(session_id: str, ctx: dict, db: Session) -> AcademicSession:
+    row = db.query(AcademicSession).filter(
+        AcademicSession.id == session_id,
+        AcademicSession.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Academic session not found")
+    return row
+
+
+def _structure_class(class_id: str, ctx: dict, db: Session) -> SchoolClass:
+    row = db.query(SchoolClass).filter(
+        SchoolClass.id == class_id,
+        SchoolClass.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Class not found")
+    return row
+
+
+def _campus_data(row: Campus) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "code": row.code,
+        "address": row.address,
+        "status": row.status,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _session_data(row: AcademicSession) -> dict:
+    return {
+        "id": row.id,
+        "name": row.name,
+        "start_date": row.start_date,
+        "end_date": row.end_date,
+        "status": row.status,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+    }
+
+
+def _enrollment_data(
+    row: Enrollment,
+    student: Student | None,
+    class_row: SchoolClass | None,
+    session: AcademicSession | None,
+) -> dict:
+    class_label = f"{class_row.name} · {class_row.section}" if class_row else ""
+    return {
+        "id": row.id,
+        "student_id": row.student_id,
+        "student_name": student.full_name if student else "",
+        "admission_number": student.admission_number if student else "",
+        "class_id": row.class_id,
+        "class_label": class_label,
+        "academic_session_id": row.academic_session_id,
+        "academic_session_name": session.name if session else "",
+        "status": row.status,
+        "enrolled_at": row.enrolled_at.isoformat() if row.enrolled_at else None,
+    }
+
+
+def _enrollment_rows_data(db: Session, ctx: dict, rows: list[Enrollment]) -> list[dict]:
+    if not rows:
+        return []
+    student_ids = {row.student_id for row in rows}
+    class_ids = {row.class_id for row in rows}
+    session_ids = {row.academic_session_id for row in rows}
+    students = {
+        item.id: item
+        for item in db.query(Student).filter(
+            Student.tenant_id == ctx["tenant_id"], Student.id.in_(student_ids)
+        ).all()
+    }
+    classes = {
+        item.id: item
+        for item in db.query(SchoolClass).filter(
+            SchoolClass.tenant_id == ctx["tenant_id"], SchoolClass.id.in_(class_ids)
+        ).all()
+    }
+    sessions = {
+        item.id: item
+        for item in db.query(AcademicSession).filter(
+            AcademicSession.tenant_id == ctx["tenant_id"],
+            AcademicSession.id.in_(session_ids),
+        ).all()
+    }
+    return [
+        _enrollment_data(
+            row,
+            students.get(row.student_id),
+            classes.get(row.class_id),
+            sessions.get(row.academic_session_id),
+        )
+        for row in rows
+    ]
+
+
+@router.get("/campuses")
+def list_campuses(
+    include_archived: bool = False,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_view(ctx)
+    query = db.query(Campus).filter(Campus.tenant_id == ctx["tenant_id"])
+    if not include_archived:
+        query = query.filter(Campus.status == "active")
+    rows = query.order_by(Campus.name.asc()).all()
+    return [_campus_data(row) for row in rows]
+
+
+@router.post("/campuses")
+def create_campus(
+    payload: CampusCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    name = payload.name.strip()
+    if db.query(Campus).filter(
+        Campus.tenant_id == ctx["tenant_id"], Campus.name == name
+    ).first():
+        raise HTTPException(409, "A campus with this name already exists")
+    row = Campus(
+        tenant_id=ctx["tenant_id"],
+        name=name,
+        code=payload.code.strip().upper(),
+        address=payload.address.strip(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _campus_data(row)
+
+
+@router.post("/campuses/{campus_id}/archive")
+def archive_campus(
+    campus_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    row = _structure_campus(campus_id, ctx, db)
+    if row.status == "archived":
+        raise HTTPException(409, "Campus is already archived")
+    if db.query(SchoolClass).filter(
+        SchoolClass.tenant_id == ctx["tenant_id"],
+        SchoolClass.campus_id == row.id,
+    ).first():
+        raise HTTPException(409, "Move or remove classes before archiving this campus")
+    row.status = "archived"
+    db.commit()
+    db.refresh(row)
+    return _campus_data(row)
+
+
+@router.get("/academic-sessions")
+def list_academic_sessions(
+    include_archived: bool = False,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_view(ctx)
+    query = db.query(AcademicSession).filter(
+        AcademicSession.tenant_id == ctx["tenant_id"]
+    )
+    if not include_archived:
+        query = query.filter(AcademicSession.status == "active")
+    rows = query.order_by(AcademicSession.start_date.desc()).all()
+    return [_session_data(row) for row in rows]
+
+
+@router.post("/academic-sessions")
+def create_academic_session(
+    payload: AcademicSessionCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    if payload.end_date < payload.start_date:
+        raise HTTPException(422, "Session end date cannot be before the start date")
+    name = payload.name.strip()
+    if db.query(AcademicSession).filter(
+        AcademicSession.tenant_id == ctx["tenant_id"],
+        AcademicSession.name == name,
+    ).first():
+        raise HTTPException(409, "An academic session with this name already exists")
+    if db.query(AcademicSession).filter(
+        AcademicSession.tenant_id == ctx["tenant_id"],
+        AcademicSession.status == "active",
+    ).first():
+        raise HTTPException(
+            409, "An active academic session already exists; archive it first"
+        )
+    row = AcademicSession(
+        tenant_id=ctx["tenant_id"],
+        name=name,
+        start_date=payload.start_date.isoformat(),
+        end_date=payload.end_date.isoformat(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _session_data(row)
+
+
+@router.post("/academic-sessions/{session_id}/archive")
+def archive_academic_session(
+    session_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    row = _structure_session(session_id, ctx, db)
+    if row.status == "archived":
+        raise HTTPException(409, "Academic session is already archived")
+    row.status = "archived"
+    db.commit()
+    db.refresh(row)
+    return _session_data(row)
+
+
+def _enroll_student(
+    db: Session,
+    ctx: dict,
+    student: Student,
+    class_row: SchoolClass,
+    session: AcademicSession,
+) -> Enrollment:
+    existing = db.query(Enrollment).filter(
+        Enrollment.tenant_id == ctx["tenant_id"],
+        Enrollment.student_id == student.id,
+        Enrollment.academic_session_id == session.id,
+    ).first()
+    if existing:
+        raise HTTPException(
+            409,
+            "Student is already enrolled for this academic session",
+        )
+    row = Enrollment(
+        tenant_id=ctx["tenant_id"],
+        student_id=student.id,
+        class_id=class_row.id,
+        academic_session_id=session.id,
+    )
+    db.add(row)
+    student.class_id = class_row.id
+    student.class_name = f"{class_row.name} · {class_row.section}"
+    db.flush()
+    return row
+
+
+@router.get("/enrollments")
+def list_enrollments(
+    class_id: str | None = None,
+    academic_session_id: str | None = None,
+    student_id: str | None = None,
+    status: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_view(ctx)
+    query = db.query(Enrollment).filter(Enrollment.tenant_id == ctx["tenant_id"])
+    if class_id:
+        _structure_class(class_id, ctx, db)
+        query = query.filter(Enrollment.class_id == class_id)
+    if academic_session_id:
+        _structure_session(academic_session_id, ctx, db)
+        query = query.filter(Enrollment.academic_session_id == academic_session_id)
+    if student_id:
+        _attendance_student(student_id, ctx, db)
+        query = query.filter(Enrollment.student_id == student_id)
+    if status:
+        if status not in ("active", "completed", "withdrawn"):
+            raise HTTPException(422, "Unknown enrollment status")
+        query = query.filter(Enrollment.status == status)
+    rows = query.order_by(Enrollment.created_at.desc()).all()
+    return _enrollment_rows_data(db, ctx, rows)
+
+
+@router.post("/enrollments")
+def create_enrollment(
+    payload: EnrollmentCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    student = _attendance_student(payload.student_id, ctx, db)
+    class_row = _structure_class(payload.class_id, ctx, db)
+    session = _structure_session(payload.academic_session_id, ctx, db)
+    if session.status != "active":
+        raise HTTPException(409, "Cannot enroll into an archived academic session")
+    row = _enroll_student(db, ctx, student, class_row, session)
+    db.commit()
+    db.refresh(row)
+    return _enrollment_rows_data(db, ctx, [row])[0]
+
+
+@router.post("/enrollments/bulk")
+def bulk_create_enrollments(
+    payload: EnrollmentBulkCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    class_row = _structure_class(payload.class_id, ctx, db)
+    session = _structure_session(payload.academic_session_id, ctx, db)
+    if session.status != "active":
+        raise HTTPException(409, "Cannot enroll into an archived academic session")
+    unique_ids = list(dict.fromkeys(payload.student_ids))
+    students = {
+        item.id: item
+        for item in db.query(Student).filter(
+            Student.tenant_id == ctx["tenant_id"], Student.id.in_(unique_ids)
+        ).all()
+    }
+    existing = {
+        item.student_id
+        for item in db.query(Enrollment).filter(
+            Enrollment.tenant_id == ctx["tenant_id"],
+            Enrollment.academic_session_id == session.id,
+            Enrollment.student_id.in_(unique_ids),
+        ).all()
+    }
+    created: list[Enrollment] = []
+    errors = []
+    for student_id in unique_ids:
+        student = students.get(student_id)
+        if not student:
+            errors.append({"student_id": student_id, "error": "Student not found"})
+            continue
+        if student_id in existing:
+            errors.append(
+                {"student_id": student_id, "error": "Already enrolled for this session"}
+            )
+            continue
+        created.append(_enroll_student(db, ctx, student, class_row, session))
+    db.commit()
+    for row in created:
+        db.refresh(row)
+    return {
+        "created": len(created),
+        "skipped": len(errors),
+        "errors": errors,
+        "enrollments": _enrollment_rows_data(db, ctx, created),
+    }
+
+
+@router.post("/enrollments/{enrollment_id}/withdraw")
+def withdraw_enrollment(
+    enrollment_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_structure_admin(ctx)
+    row = db.query(Enrollment).filter(
+        Enrollment.id == enrollment_id,
+        Enrollment.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Enrollment not found")
+    if row.status != "active":
+        raise HTTPException(409, "Only active enrollments can be withdrawn")
+    row.status = "withdrawn"
+    student = db.query(Student).filter(
+        Student.id == row.student_id,
+        Student.tenant_id == ctx["tenant_id"],
+    ).first()
+    if student and student.class_id == row.class_id:
+        student.class_id = None
+        student.class_name = ""
+    db.commit()
+    db.refresh(row)
+    return _enrollment_rows_data(db, ctx, [row])[0]
+
+
+@router.get("/students/{student_id}/enrollments")
+def list_student_enrollments(
+    student_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    student = _attendance_student(student_id, ctx, db)
+    _require_student_attendance_access(student, ctx, db)
+    rows = db.query(Enrollment).filter(
+        Enrollment.tenant_id == ctx["tenant_id"],
+        Enrollment.student_id == student.id,
+    ).order_by(Enrollment.created_at.desc()).all()
+    return _enrollment_rows_data(db, ctx, rows)
 
 @router.get("/chat/conversations")
 def conversations(ctx=Depends(current_context), db: Session = Depends(get_db)):

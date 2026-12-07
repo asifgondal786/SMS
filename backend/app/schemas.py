@@ -46,6 +46,32 @@ class StudentOut(BaseModel):
 class ClassCreate(BaseModel):
     name: str
     section: str = "A"
+    campus_id: str | None = Field(default=None, max_length=36)
+    academic_session_id: str | None = Field(default=None, max_length=36)
+
+
+class CampusCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+    code: str = Field(default="", max_length=40)
+    address: str = Field(default="", max_length=500)
+
+
+class AcademicSessionCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    start_date: date
+    end_date: date
+
+
+class EnrollmentCreate(BaseModel):
+    student_id: str = Field(min_length=1, max_length=36)
+    class_id: str = Field(min_length=1, max_length=36)
+    academic_session_id: str = Field(min_length=1, max_length=36)
+
+
+class EnrollmentBulkCreate(BaseModel):
+    class_id: str = Field(min_length=1, max_length=36)
+    academic_session_id: str = Field(min_length=1, max_length=36)
+    student_ids: list[str] = Field(min_length=1, max_length=500)
 
 class SubjectCreate(BaseModel):
     class_id: str = Field(min_length=1, max_length=36)
