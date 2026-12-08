@@ -599,3 +599,40 @@ idempotent.
   class. Non-active enrollments return HTTP 409.
 - GET `/api/v1/students/{id}/enrollments` is the parent/student view; parents see
   only verified linked children and students only their own record.
+
+## Teacher assignments and workspace
+
+Only `school_admin` may create or archive teacher assignments. `school_admin`,
+`principal` and `teacher` may list assignments; a teacher only sees their own.
+Parents and students receive HTTP 403.
+
+### Assign a teacher to a class
+POST `/api/v1/teacher-assignments`
+```json
+{
+  "teacher_user_id": "<teacher-user-id>",
+  "class_id": "<class-id>",
+  "subject_id": "<subject-id>"
+}
+```
+`subject_id` is optional; omitting it assigns the teacher to the class as a
+whole. A subject must belong to the same class or the API returns HTTP 422.
+Repeating an active teacher/class/subject combination returns HTTP 409. An
+archived assignment row is reactivated instead of duplicated. The response
+includes `teacher_name`, `teacher_email`, `class_label`, `subject_name` and
+`status`.
+
+### List and archive assignments
+- GET `/api/v1/teacher-assignments` supports `teacher_user_id`, `class_id` and
+  `include_archived=true` filters. Principals and administrators can filter by
+  teacher; teachers are scoped to their own rows.
+- POST `/api/v1/teacher-assignments/{id}/archive` archives an active
+  assignment; archiving twice returns HTTP 409.
+
+### Teacher workspace
+GET `/api/v1/teacher-workspace`
+Returns the caller's own workspace when the caller is a teacher. Staff with
+`school_admin` or `principal` roles must pass `teacher_user_id` (HTTP 422
+otherwise). The response contains the teacher profile, active assigned classes
+with their subject names and student rosters, and workload counts
+(`assigned_classes`, `students`, `homework`, `exams`, `pending_corrections`).

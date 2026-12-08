@@ -23,6 +23,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Finance & fee ledger: tenant-scoped fee structures (class or school-wide), idempotent bulk invoice generation per period, student invoices with stored unpaid/partial/paid/void status and derived overdue state, payment receipts with unique numbers, void rules, finance summary totals, finance-only staff roles (`school_admin`, `principal`, `accountant`), parent/student access limited to their own verified invoices, idempotent finance notifications, and a Finance screen for staff, parents and students.
 - P1 Academic structure: tenant-scoped campuses and academic sessions with a single active session, campus/session-bound classes, per-session student enrollments with idempotent bulk enrolment, withdrawal that clears the current class, reactivation of withdrawn rows on re-enrolment, archived-session enrollment blocking, teacher read-only structure visibility, parent/student enrollment history, and an Academics screen for staff, parents and students.
 - P1 Guardian links & parent portal: pending/verified/rejected/revoked parent-student links with admin approval, rejection, revocation and reactivation, admin parent-account listing for the picker, parent portal access that follows verification (revoking a link removes access immediately), read-only guardian visibility for teachers and parents, and a Guardians screen for administrators, teachers and parents.
+- P1 Teacher workspace: admin-managed teacher assignments to classes with an optional subject (class/subject validation, duplicate protection, archive and reactivation), teacher-scoped assignment lists, a per-teacher workspace with assigned classes, subject names, student rosters and homework/exam/correction workload counts, principal read-only staff views, parent/student denial, and a Teachers screen for administrators, principals and teachers.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -345,13 +346,49 @@ the browser at a 611px mobile viewport with no console errors:
   flows were not exercised to avoid altering live guardian links, and the same
   flows are covered by backend tests and the local live UI QA pass.
 
+## Validation record — 2026-12-07 (P1 Teacher Workspace)
+
+- Backend Python compilation: passed.
+- Backend pytest: **54 tests passed** (51 existing + 3 teacher workspace tests).
+- Teacher workspace tests cover admin-only assignment management, assignment
+  lifecycle with duplicate protection, archive rules and archived-row
+  reactivation, subject/class mismatch rejection, per-teacher assignment
+  scoping, workspace rosters and workload stats, the staff `teacher_user_id`
+  requirement, parent/student denial and cross-tenant isolation.
+- Frontend production build: passed with Vite; Teachers screen added for
+  administrators, principals and teachers.
+- Alembic head: `011` (`teacher_assignments` with teacher/class/subject
+  uniqueness and tenant/teacher, tenant/class, tenant/status indexes).
+- Migration chain `001` → `011` and the new table/indexes verified on a
+  temporary SQLite database.
+
+### Live UI QA — 2026-12-07 (teacher workspace, dummy local school)
+
+The Teachers screen was exercised against the temporary SQLite school through
+the browser at a 611px mobile viewport with no unexpected console errors:
+
+- Admin: selected a teacher, class and subject, created an assignment, watched
+  summary counts and the teacher workspace roster update, triggered the
+  duplicate-assignment conflict, archived the assignment with a confirmation
+  prompt, confirmed the active list and workspace emptied, enabled
+  "Include archived" to see the archived row, then re-assigned the same
+  teacher/class/subject and confirmed the row reactivated in place.
+- Teacher: saw only their own assignment, classes, subject names and student
+  roster with no management form or archive control.
+- Parent: received the staff-only empty state with no assignment data or forms.
+
+### Production smoke — pending (P1 Teacher Workspace)
+
+- Production migration through `011`, Vercel deployment and public smoke checks
+  are recorded after they are run.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
 - full complaint assignment/status history and attachment private-storage workflows;
 - WebSocket messaging and removed-member history enforcement;
-- CSV imports for academic data and per-class teacher assignment/scoping (campuses, sessions, classes and enrollments are implemented, but teacher assignment is still role-level rather than per-class);
+- CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;

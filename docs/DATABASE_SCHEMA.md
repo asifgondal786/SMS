@@ -49,6 +49,9 @@ P1 academic structure tables (Alembic `010`):
 - academic_sessions
 - enrollments
 
+P1 teacher workspace table (Alembic `011`):
+- teacher_assignments
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -113,9 +116,13 @@ Core relationships:
   re-enrolling reactivates the same row. `classes` gained nullable
   `campus_id` and `academic_session_id` links, and enrollment updates the
   student's current `class_id`/`class_name`.
+- `teacher_assignments` links one teacher user to one class and, optionally, one
+  subject of that class. `(tenant_id, teacher_user_id, class_id, subject_id)` is
+  unique; archived rows are reactivated on re-assignment. It drives the teacher
+  workspace rosters and workload counts.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
-sections as first-class records, teacher_assignments, attendance_sessions,
+sections as first-class records, attendance_sessions,
 invoice_items, payment_allocations, multi-currency ledger settlement,
 notification_deliveries history retention, files, consent_records,
 subscriptions and AI action records.

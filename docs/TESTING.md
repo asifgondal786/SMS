@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 51 tests:
+The current suite contains 54 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -55,6 +55,11 @@ The current suite contains 51 tests:
   status rules, reactivation of a rejected or revoked link, staff/parent/student
   visibility limits, parent portal access that follows link verification, and
   cross-tenant isolation.
+- `test_teacher_workspace.py` — admin-only assignment management, assignment
+  lifecycle with duplicate/archive rules and archived-row reactivation,
+  subject/class mismatch rejection, per-teacher assignment scoping, teacher
+  workspace roster and workload stats, staff `teacher_user_id` requirement,
+  parent/student denial, and cross-tenant isolation.
 
 ## Frontend
 

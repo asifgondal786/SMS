@@ -14,6 +14,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - Tenant-scoped finance and fee ledger (fee structures, invoices, payments, finance summary) with role-restricted staff access and parent/student invoice scoping
 - Tenant-scoped academic structure (campuses, academic sessions, campus/session-bound classes, per-session enrollments) with single-active-session and withdrawal rules
 - Tenant-scoped guardian link verification (pending/verified/rejected/revoked) that gates the parent portal across attendance, finance, homework, exams and enrollments
+- Tenant-scoped teacher assignments (teacher/class/optional subject) with admin-only management, archived-row reactivation and per-teacher workspace rosters/workload
 - Provider-independent notification delivery (`disabled`/`mock`/SMTP/webhook) with an in-app notification center and queued retries
 
 ## Tenancy
