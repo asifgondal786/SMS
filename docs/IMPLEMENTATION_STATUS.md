@@ -377,10 +377,22 @@ the browser at a 611px mobile viewport with no unexpected console errors:
   roster with no management form or archive control.
 - Parent: received the staff-only empty state with no assignment data or forms.
 
-### Production smoke — pending (P1 Teacher Workspace)
+### Production smoke — 2026-12-08 (P1 Teacher Workspace)
 
-- Production migration through `011`, Vercel deployment and public smoke checks
-  are recorded after they are run.
+- Production migration applied through `011` using the Supabase session-mode
+  pooler; `alembic current` reports `011 (head)`, `teacher_assignments` exists
+  with its teacher/class/subject unique constraint and index set.
+- GitHub Actions CI passed for the backend/frontend feature commit.
+- Vercel production deployment served the new frontend bundle
+  (`index-BEdMzqwR.js`) on both production aliases; the bundle contains the
+  teacher-assignment/workspace API paths and Teachers screen controls.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `/api/v1/teacher-assignments` and `/api/v1/teacher-workspace` return 401
+  without a token, confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production assignment CRUD was not exercised to avoid altering
+  the live school's teachers; the same flows are covered by backend tests and
+  the local live UI QA pass.
 
 ## Honest remaining limitations
 
