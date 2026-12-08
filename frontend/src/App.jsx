@@ -182,6 +182,18 @@ export default function App() {
   const [guardianBusy, setGuardianBusy] = useState(false);
   const [guardianError, setGuardianError] = useState('');
   const [guardianNotice, setGuardianNotice] = useState('');
+  const [teacherAssignments, setTeacherAssignments] = useState([]);
+  const [teacherUsers, setTeacherUsers] = useState([]);
+  const [teacherUserId, setTeacherUserId] = useState('');
+  const [teacherClassId, setTeacherClassId] = useState('');
+  const [teacherSubjectId, setTeacherSubjectId] = useState('');
+  const [teacherSubjectOptions, setTeacherSubjectOptions] = useState([]);
+  const [teacherWorkspace, setTeacherWorkspace] = useState(null);
+  const [teacherWorkspaceId, setTeacherWorkspaceId] = useState('');
+  const [teacherIncludeArchived, setTeacherIncludeArchived] = useState(false);
+  const [teacherBusy, setTeacherBusy] = useState(false);
+  const [teacherError, setTeacherError] = useState('');
+  const [teacherNotice, setTeacherNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -316,6 +328,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Guardians' || !me?.role) return;
     loadGuardians();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Teachers' || !me?.role) return;
+    loadTeachers();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -1543,6 +1560,117 @@ export default function App() {
     }
   }
 
+  async function loadTeachers(includeArchivedOverride) {
+    if (!token || !me?.role) return;
+    setTeacherBusy(true);
+    setTeacherError('');
+    try {
+      if (!structureViewRoles.includes(me.role)) {
+        setTeacherAssignments([]);
+        setTeacherUsers([]);
+        setTeacherWorkspace(null);
+        return;
+      }
+      const includeArchived = includeArchivedOverride ?? teacherIncludeArchived;
+      const [assignmentRows, classRows] = await Promise.all([
+        request(`/api/v1/teacher-assignments${includeArchived ? '?include_archived=true' : ''}`),
+        request('/api/v1/classes'),
+      ]);
+      setTeacherAssignments(assignmentRows);
+      setSchoolClasses(classRows);
+      const nextClass = classRows.some(item => item.id === teacherClassId) ? teacherClassId : (classRows[0]?.id || '');
+      setTeacherClassId(nextClass);
+      setTeacherSubjectOptions(nextClass ? await request(`/api/v1/subjects?class_id=${nextClass}`) : []);
+      let choices = [];
+      if (me.role === 'school_admin') {
+        choices = await request('/api/v1/users?role=teacher');
+        setTeacherUsers(choices);
+        setTeacherUserId(current => choices.some(item => item.id === current) ? current : (choices[0]?.id || ''));
+      } else {
+        choices = Object.values(assignmentRows.reduce((acc, item) => {
+          if (!acc[item.teacher_user_id]) acc[item.teacher_user_id] = {id: item.teacher_user_id, full_name: item.teacher_name, email: item.teacher_email};
+          return acc;
+        }, {}));
+      }
+      if (me.role === 'teacher') {
+        setTeacherWorkspace(await request('/api/v1/teacher-workspace'));
+        setTeacherWorkspaceId(me.id || '');
+      } else {
+        const nextTeacher = choices.some(item => item.id === teacherWorkspaceId) ? teacherWorkspaceId : (choices[0]?.id || '');
+        setTeacherWorkspaceId(nextTeacher);
+        setTeacherWorkspace(nextTeacher ? await request(`/api/v1/teacher-workspace?teacher_user_id=${nextTeacher}`) : null);
+      }
+    } catch (error) {
+      setTeacherError(error.message);
+    } finally {
+      setTeacherBusy(false);
+    }
+  }
+  async function changeTeacherClass(classId) {
+    setTeacherClassId(classId);
+    setTeacherSubjectId('');
+    try {
+      setTeacherSubjectOptions(classId ? await request(`/api/v1/subjects?class_id=${classId}`) : []);
+    } catch (error) {
+      setTeacherError(error.message);
+      setTeacherSubjectOptions([]);
+    }
+  }
+  async function createTeacherAssignment(event) {
+    event.preventDefault();
+    if (!teacherUserId || !teacherClassId) return;
+    setTeacherBusy(true);
+    setTeacherError('');
+    setTeacherNotice('');
+    try {
+      await request('/api/v1/teacher-assignments', {method: 'POST', body: JSON.stringify({
+        teacher_user_id: teacherUserId,
+        class_id: teacherClassId,
+        subject_id: teacherSubjectId || null,
+      })});
+      setTeacherSubjectId('');
+      setTeacherNotice('Teacher assigned to the class.');
+      await loadTeachers();
+    } catch (error) {
+      setTeacherError(error.message);
+    } finally {
+      setTeacherBusy(false);
+    }
+  }
+  async function archiveTeacherAssignment(item) {
+    if (!window.confirm(`Archive ${item.teacher_name}'s assignment to ${item.class_label}?`)) return;
+    setTeacherBusy(true);
+    setTeacherError('');
+    setTeacherNotice('');
+    try {
+      await request(`/api/v1/teacher-assignments/${item.id}/archive`, {method: 'POST'});
+      setTeacherNotice('Teacher assignment archived.');
+      await loadTeachers();
+    } catch (error) {
+      setTeacherError(error.message);
+    } finally {
+      setTeacherBusy(false);
+    }
+  }
+  async function viewTeacherWorkspace(teacherId) {
+    if (!teacherId) {
+      setTeacherWorkspaceId('');
+      setTeacherWorkspace(null);
+      return;
+    }
+    setTeacherWorkspaceId(teacherId);
+    setTeacherBusy(true);
+    setTeacherError('');
+    try {
+      setTeacherWorkspace(await request(`/api/v1/teacher-workspace?teacher_user_id=${teacherId}`));
+    } catch (error) {
+      setTeacherError(error.message);
+      setTeacherWorkspace(null);
+    } finally {
+      setTeacherBusy(false);
+    }
+  }
+
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
     description: 'کلاس کے طلبہ کی روزانہ حاضری درج کریں۔',
@@ -1837,6 +1965,51 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Teachers'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Users size={30}/><b>Sign in to view the teacher workspace.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:!structureViewRoles.includes(me?.role)?<div className="empty"><Users size={30}/><b>Teacher workspace is for school staff.</b><span>Parents and students can follow classes from Academics and Homework.</span></div>:<>
+            {teacherError&&<div className="attendance-alert error" role="alert">{teacherError}</div>}
+            {teacherNotice&&<div className="attendance-alert success" role="status">{teacherNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Assigned teachers</small><b>{new Set(teacherAssignments.map(item=>item.teacher_user_id)).size}</b></div>
+              <div className="finance-stat"><small>Active assignments</small><b>{teacherAssignments.filter(item=>item.status==='active').length}</b></div>
+              <div className="finance-stat"><small>Classes covered</small><b>{new Set(teacherAssignments.map(item=>item.class_id)).size}</b></div>
+              <div className="finance-stat"><small>Students in workspace</small><b>{teacherWorkspace?.stats?.students??0}</b></div>
+            </div>
+            {me?.role==='school_admin'&&<form className="academic-form" onSubmit={createTeacherAssignment}>
+              <label>Teacher<select value={teacherUserId} onChange={event=>setTeacherUserId(event.target.value)} required>{teacherUsers.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.email}</option>)}{!teacherUsers.length&&<option value="">No teacher accounts</option>}</select></label>
+              <label>Class<select value={teacherClassId} onChange={event=>changeTeacherClass(event.target.value)} required>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>
+              <label>Subject<select value={teacherSubjectId} onChange={event=>setTeacherSubjectId(event.target.value)}><option value="">All subjects</option>{teacherSubjectOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+              <button className="primary" disabled={teacherBusy||!teacherUserId||!teacherClassId}>{teacherBusy?'Saving…':'Assign teacher'}</button>
+            </form>}
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Class assignments</h3><p>{me?.role==='teacher'?'Classes and subjects assigned to you.':'Teachers assigned to classes and subjects.'}</p></div><div className="guardian-actions"><label className="inline-check"><input type="checkbox" checked={teacherIncludeArchived} onChange={event=>{setTeacherIncludeArchived(event.target.checked);loadTeachers(event.target.checked);}}/> Include archived</label><button className="outline-btn" onClick={()=>loadTeachers()} disabled={teacherBusy}>Refresh</button></div></div>
+              <div className="academic-list">
+                {teacherAssignments.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.teacher_name} <span className={`status-pill ${item.status}`}>{item.status}</span></b><small>{item.teacher_email||'—'}</small><small>{item.class_label}{item.subject_name?` · ${item.subject_name}`:' · all subjects'}</small></div>
+                  {me?.role==='school_admin'&&item.status==='active'&&<button className="text-btn danger" onClick={()=>archiveTeacherAssignment(item)} disabled={teacherBusy}>Archive</button>}
+                </article>)}
+                {!teacherAssignments.length&&<div className="empty small">{teacherBusy?'Loading…':'No teacher assignments yet.'}</div>}
+              </div>
+            </div>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{me?.role==='teacher'?'My workspace':'Teacher workspace'}</h3><p>Assigned classes, rosters and workload.</p></div>{me?.role!=='teacher'&&<div className="guardian-actions"><select value={teacherWorkspaceId} onChange={event=>viewTeacherWorkspace(event.target.value)}><option value="">Select teacher</option>{(me?.role==='school_admin'?teacherUsers:Object.values(teacherAssignments.reduce((acc,item)=>{if(!acc[item.teacher_user_id])acc[item.teacher_user_id]={id:item.teacher_user_id,full_name:item.teacher_name,email:item.teacher_email};return acc;},{}))).map(item=><option key={item.id} value={item.id}>{item.full_name||item.email}</option>)}</select></div>}</div>
+              {teacherWorkspace?<>
+                <div className="finance-summary">
+                  <div className="finance-stat"><small>Teacher</small><b>{teacherWorkspace.teacher.full_name||'—'}</b></div>
+                  <div className="finance-stat"><small>Assigned classes</small><b>{teacherWorkspace.stats.assigned_classes}</b></div>
+                  <div className="finance-stat"><small>Students</small><b>{teacherWorkspace.stats.students}</b></div>
+                  <div className="finance-stat"><small>Homework / exams</small><b>{teacherWorkspace.stats.homework} / {teacherWorkspace.stats.exams}</b></div>
+                </div>
+                <div className="academic-list">
+                  {teacherWorkspace.classes.map(cls=><article className="academic-card" key={cls.id}>
+                    <div className="grow"><b>{cls.class_label}</b><small>{cls.students.length} student(s){cls.subjects.length?` · ${cls.subjects.join(', ')}`:''}</small>{cls.students.length?<ul className="roster-list">{cls.students.map(student=><li key={student.id}>{student.full_name} <span>{student.admission_number}</span></li>)}</ul>:<small>No enrolled students yet.</small>}</div>
+                  </article>)}
+                  {!teacherWorkspace.classes.length&&<div className="empty small">No active class assignments for this teacher.</div>}
+                </div>
+              </>:<div className="empty small">{teacherBusy?'Loading workspace…':'Select a teacher to view their workspace.'}</div>}
+            </div>
+          </>}
+        </section>}
         {active==='Homework'&&<section className="panel academic-panel">
           {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
@@ -2100,7 +2273,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance','Academics','Guardians'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance','Academics','Guardians','Teachers'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

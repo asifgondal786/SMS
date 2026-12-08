@@ -73,6 +73,12 @@ class EnrollmentBulkCreate(BaseModel):
     academic_session_id: str = Field(min_length=1, max_length=36)
     student_ids: list[str] = Field(min_length=1, max_length=500)
 
+
+class TeacherAssignmentCreate(BaseModel):
+    teacher_user_id: str = Field(min_length=1, max_length=36)
+    class_id: str = Field(min_length=1, max_length=36)
+    subject_id: str | None = Field(default=None, max_length=36)
+
 class SubjectCreate(BaseModel):
     class_id: str = Field(min_length=1, max_length=36)
     name: str = Field(min_length=1, max_length=100)

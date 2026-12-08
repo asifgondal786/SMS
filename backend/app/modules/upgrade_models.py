@@ -626,3 +626,32 @@ class Enrollment(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=now, onupdate=now
     )
+
+
+class TeacherAssignment(Base):
+    __tablename__ = "teacher_assignments"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "teacher_user_id",
+            "class_id",
+            "subject_id",
+            name="uq_teacher_assignment",
+        ),
+        Index("ix_teacher_assignment_tenant_teacher", "tenant_id", "teacher_user_id"),
+        Index("ix_teacher_assignment_tenant_class", "tenant_id", "class_id"),
+        Index("ix_teacher_assignment_tenant_status", "tenant_id", "status"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    teacher_user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    class_id: Mapped[str] = mapped_column(ForeignKey("classes.id"), index=True)
+    subject_id: Mapped[str | None] = mapped_column(
+        ForeignKey("subjects.id"), nullable=True, index=True
+    )
+    status: Mapped[str] = mapped_column(String(20), default="active", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )

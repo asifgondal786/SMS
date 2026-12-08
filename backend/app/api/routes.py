@@ -33,6 +33,7 @@ from app.schemas import (
     StudentCreate,
     StudentOut,
     SubjectCreate,
+    TeacherAssignmentCreate,
     TokenResponse,
 )
 from app.core.security import (
@@ -73,6 +74,7 @@ from app.modules.upgrade_models import (
     Campus,
     AcademicSession,
     Enrollment,
+    TeacherAssignment,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -4344,4 +4346,291 @@ def list_student_invoices(
         },
         "summary": _invoice_summary(rows, paid_totals),
         "invoices": data,
+    }
+
+
+# ---------------------------------------------------------------------------
+# P1 — Teacher assignments and teacher workspace
+# ---------------------------------------------------------------------------
+
+TEACHER_VIEW_ROLES = ("school_admin", "principal", "teacher")
+
+
+def _require_teacher_admin(ctx: dict) -> None:
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can manage teacher assignments")
+
+
+def _teacher_membership(teacher_user_id: str, ctx: dict, db: Session) -> Membership:
+    membership = db.query(Membership).filter(
+        Membership.tenant_id == ctx["tenant_id"],
+        Membership.user_id == teacher_user_id,
+        Membership.role == "teacher",
+        Membership.status == "active",
+    ).first()
+    if not membership:
+        raise HTTPException(404, "Teacher not found in this school")
+    return membership
+
+
+def _teacher_assignment_subject(
+    subject_id: str, class_id: str, ctx: dict, db: Session
+) -> Subject:
+    subject = db.query(Subject).filter(
+        Subject.id == subject_id,
+        Subject.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not subject:
+        raise HTTPException(404, "Subject not found")
+    if subject.class_id != class_id:
+        raise HTTPException(422, "Subject does not belong to this class")
+    return subject
+
+
+def _teacher_assignment_rows(
+    db: Session, ctx: dict, rows: list[TeacherAssignment]
+) -> list[dict]:
+    if not rows:
+        return []
+    user_ids = {row.teacher_user_id for row in rows}
+    class_ids = {row.class_id for row in rows}
+    subject_ids = {row.subject_id for row in rows if row.subject_id}
+    users = {
+        item.id: item
+        for item in db.query(User).filter(User.id.in_(user_ids)).all()
+    }
+    classes = {
+        item.id: item
+        for item in db.query(SchoolClass).filter(
+            SchoolClass.tenant_id == ctx["tenant_id"],
+            SchoolClass.id.in_(class_ids),
+        ).all()
+    }
+    subjects = {
+        item.id: item
+        for item in db.query(Subject).filter(
+            Subject.tenant_id == ctx["tenant_id"],
+            Subject.id.in_(subject_ids),
+        ).all()
+    } if subject_ids else {}
+    data = []
+    for row in rows:
+        teacher = users.get(row.teacher_user_id)
+        class_row = classes.get(row.class_id)
+        subject = subjects.get(row.subject_id or "")
+        data.append({
+            "id": row.id,
+            "teacher_user_id": row.teacher_user_id,
+            "teacher_name": teacher.full_name if teacher else "",
+            "teacher_email": teacher.email if teacher else "",
+            "class_id": row.class_id,
+            "class_label": (
+                f"{class_row.name} · {class_row.section}" if class_row else ""
+            ),
+            "subject_id": row.subject_id,
+            "subject_name": subject.name if subject else "",
+            "status": row.status,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        })
+    return data
+
+
+@router.get("/teacher-assignments")
+def list_teacher_assignments(
+    teacher_user_id: str | None = None,
+    class_id: str | None = None,
+    include_archived: bool = False,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    if role not in TEACHER_VIEW_ROLES:
+        raise HTTPException(403, "Teacher assignments are not accessible for this role")
+    query = db.query(TeacherAssignment).filter(
+        TeacherAssignment.tenant_id == ctx["tenant_id"]
+    )
+    if role == "teacher":
+        query = query.filter(TeacherAssignment.teacher_user_id == ctx["user"].id)
+    elif teacher_user_id:
+        _teacher_membership(teacher_user_id, ctx, db)
+        query = query.filter(TeacherAssignment.teacher_user_id == teacher_user_id)
+    if class_id:
+        _structure_class(class_id, ctx, db)
+        query = query.filter(TeacherAssignment.class_id == class_id)
+    if not include_archived:
+        query = query.filter(TeacherAssignment.status == "active")
+    rows = query.order_by(TeacherAssignment.created_at.desc()).all()
+    return _teacher_assignment_rows(db, ctx, rows)
+
+
+@router.post("/teacher-assignments")
+def create_teacher_assignment(
+    payload: TeacherAssignmentCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_teacher_admin(ctx)
+    _teacher_membership(payload.teacher_user_id, ctx, db)
+    class_row = _structure_class(payload.class_id, ctx, db)
+    subject_id = payload.subject_id or None
+    if subject_id:
+        _teacher_assignment_subject(subject_id, class_row.id, ctx, db)
+    query = db.query(TeacherAssignment).filter(
+        TeacherAssignment.tenant_id == ctx["tenant_id"],
+        TeacherAssignment.teacher_user_id == payload.teacher_user_id,
+        TeacherAssignment.class_id == class_row.id,
+    )
+    if subject_id:
+        query = query.filter(TeacherAssignment.subject_id == subject_id)
+    else:
+        query = query.filter(TeacherAssignment.subject_id.is_(None))
+    existing = query.first()
+    if existing:
+        if existing.status == "active":
+            raise HTTPException(409, "This teacher is already assigned to the class")
+        existing.status = "active"
+        existing.created_by = ctx["user"].id
+        db.commit()
+        db.refresh(existing)
+        return _teacher_assignment_rows(db, ctx, [existing])[0]
+    row = TeacherAssignment(
+        tenant_id=ctx["tenant_id"],
+        teacher_user_id=payload.teacher_user_id,
+        class_id=class_row.id,
+        subject_id=subject_id,
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return _teacher_assignment_rows(db, ctx, [row])[0]
+
+
+@router.post("/teacher-assignments/{assignment_id}/archive")
+def archive_teacher_assignment(
+    assignment_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _require_teacher_admin(ctx)
+    row = db.query(TeacherAssignment).filter(
+        TeacherAssignment.id == assignment_id,
+        TeacherAssignment.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Teacher assignment not found")
+    if row.status == "archived":
+        raise HTTPException(409, "Teacher assignment is already archived")
+    row.status = "archived"
+    db.commit()
+    db.refresh(row)
+    return _teacher_assignment_rows(db, ctx, [row])[0]
+
+
+@router.get("/teacher-workspace")
+def teacher_workspace(
+    teacher_user_id: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    if role == "teacher":
+        target_id = ctx["user"].id
+    elif role in ("school_admin", "principal"):
+        if not teacher_user_id:
+            raise HTTPException(
+                422, "teacher_user_id is required for staff workspace views"
+            )
+        target_id = teacher_user_id
+    else:
+        raise HTTPException(403, "Teacher workspace is not accessible for this role")
+    _teacher_membership(target_id, ctx, db)
+    teacher = db.query(User).filter(User.id == target_id).first()
+    assignments = db.query(TeacherAssignment).filter(
+        TeacherAssignment.tenant_id == ctx["tenant_id"],
+        TeacherAssignment.teacher_user_id == target_id,
+        TeacherAssignment.status == "active",
+    ).all()
+    class_ids = {row.class_id for row in assignments}
+    subject_ids = {row.subject_id for row in assignments if row.subject_id}
+    classes = {
+        item.id: item
+        for item in db.query(SchoolClass).filter(
+            SchoolClass.tenant_id == ctx["tenant_id"],
+            SchoolClass.id.in_(class_ids),
+        ).all()
+    } if class_ids else {}
+    subjects = {
+        item.id: item
+        for item in db.query(Subject).filter(
+            Subject.tenant_id == ctx["tenant_id"],
+            Subject.id.in_(subject_ids),
+        ).all()
+    } if subject_ids else {}
+    students = db.query(Student).filter(
+        Student.tenant_id == ctx["tenant_id"],
+        Student.class_id.in_(class_ids),
+        Student.status == "active",
+    ).order_by(Student.full_name.asc()).all() if class_ids else []
+    homework_count = db.query(func.count(Homework.id)).filter(
+        Homework.tenant_id == ctx["tenant_id"],
+        Homework.class_id.in_(class_ids),
+    ).scalar() if class_ids else 0
+    exam_count = db.query(func.count(Exam.id)).filter(
+        Exam.tenant_id == ctx["tenant_id"],
+        Exam.class_id.in_(class_ids),
+    ).scalar() if class_ids else 0
+    pending_corrections = db.query(func.count(AttendanceCorrection.id)).join(
+        AttendanceRecord,
+        AttendanceRecord.id == AttendanceCorrection.attendance_record_id,
+    ).filter(
+        AttendanceCorrection.tenant_id == ctx["tenant_id"],
+        AttendanceCorrection.status == "pending",
+        AttendanceRecord.class_id.in_(class_ids),
+    ).scalar() if class_ids else 0
+    roster_by_class: dict[str, list[dict]] = {class_id: [] for class_id in class_ids}
+    for student in students:
+        roster_by_class.setdefault(student.class_id, []).append({
+            "id": student.id,
+            "full_name": student.full_name,
+            "admission_number": student.admission_number,
+            "class_name": student.class_name,
+            "status": student.status,
+        })
+    subjects_by_class: dict[str, list[str]] = {class_id: [] for class_id in class_ids}
+    for row in assignments:
+        subject = subjects.get(row.subject_id or "")
+        if subject:
+            names = subjects_by_class.setdefault(row.class_id, [])
+            if subject.name not in names:
+                names.append(subject.name)
+    class_rows = []
+    for class_id in class_ids:
+        class_row = classes.get(class_id)
+        if not class_row:
+            continue
+        class_rows.append({
+            "id": class_row.id,
+            "name": class_row.name,
+            "section": class_row.section,
+            "class_label": f"{class_row.name} · {class_row.section}",
+            "subjects": subjects_by_class.get(class_id, []),
+            "student_count": len(roster_by_class.get(class_id, [])),
+            "students": roster_by_class.get(class_id, []),
+        })
+    class_rows.sort(key=lambda item: item["class_label"])
+    return {
+        "teacher": {
+            "id": teacher.id if teacher else target_id,
+            "full_name": teacher.full_name if teacher else "",
+            "email": teacher.email if teacher else "",
+        },
+        "classes": class_rows,
+        "stats": {
+            "assigned_classes": len(class_rows),
+            "students": len(students),
+            "homework": homework_count or 0,
+            "exams": exam_count or 0,
+            "pending_corrections": pending_corrections or 0,
+        },
     }

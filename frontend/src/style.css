@@ -153,7 +153,13 @@
 .status-pill.active{background:#dcf5e8;color:#18744f}
 .status-pill.verified{background:#dcf5e8;color:#18744f}
 .status-pill.revoked{background:#eef2fa;color:#7b8798}
+.status-pill.archived{background:#eef2fa;color:#7b8798}
 .guardian-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.inline-check{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:#5c6b80;text-transform:none;letter-spacing:0}
+.inline-check input{width:auto;margin:0}
+.roster-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
+.roster-list li{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#334155;border-bottom:1px dashed #e6ebf3;padding-bottom:3px}
+.roster-list li span{color:#7b8798;font-variant-numeric:tabular-nums}
 .enroll-picker{display:flex;flex-direction:column;gap:8px}
 .enroll-picker .field-label{font-size:11px;font-weight:600;color:#66748b}
 .enroll-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:220px;overflow:auto;border:1px solid #e3e9f4;border-radius:9px;padding:10px;background:#fff}
