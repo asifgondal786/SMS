@@ -1,5 +1,8 @@
+import csv
+import io
+import json
 import re
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
@@ -97,7 +100,7 @@ from app.modules.notification_delivery import (
     delivery_status,
     get_delivery_provider,
 )
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 import secrets
 
 router = APIRouter(prefix="/api/v1")
@@ -381,6 +384,206 @@ def import_school_users(
         "failed": len(results) - created,
         "results": results,
     }
+
+
+_AUDIT_REDACT_MARKERS = (
+    "password",
+    "token",
+    "secret",
+    "authorization",
+    "api_key",
+    "apikey",
+    "credential",
+    "private_key",
+)
+_AUDIT_EXPORT_LIMIT = 5000
+
+
+def _redact_audit_value(value):
+    if isinstance(value, dict):
+        return {
+            key: (
+                "[redacted]"
+                if any(marker in str(key).lower() for marker in _AUDIT_REDACT_MARKERS)
+                else _redact_audit_value(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_audit_value(item) for item in value]
+    return value
+
+
+def _audit_log_query(
+    db: Session,
+    tenant_id: str,
+    action: str | None,
+    resource_type: str | None,
+    actor_id: str | None,
+    date_from: date | None,
+    date_to: date | None,
+    q: str | None,
+):
+    query = db.query(AuditLog, User).outerjoin(
+        User, User.id == AuditLog.actor_id
+    ).filter(AuditLog.tenant_id == tenant_id)
+    if action:
+        query = query.filter(AuditLog.action == action)
+    if resource_type:
+        query = query.filter(AuditLog.resource_type == resource_type)
+    if actor_id:
+        query = query.filter(AuditLog.actor_id == actor_id)
+    if date_from:
+        query = query.filter(
+            AuditLog.created_at >= datetime.combine(date_from, time.min)
+        )
+    if date_to:
+        query = query.filter(
+            AuditLog.created_at <= datetime.combine(date_to, time.max)
+        )
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        query = query.filter(or_(
+            AuditLog.action.ilike(pattern),
+            AuditLog.resource_type.ilike(pattern),
+            AuditLog.resource_id.ilike(pattern),
+            User.email.ilike(pattern),
+            User.full_name.ilike(pattern),
+        ))
+    return query
+
+
+def _serialize_audit_log(entry: AuditLog, actor: User | None) -> dict:
+    return {
+        "id": entry.id,
+        "action": entry.action,
+        "resource_type": entry.resource_type,
+        "resource_id": entry.resource_id,
+        "metadata": _redact_audit_value(entry.metadata_json or {}),
+        "ip_address": entry.ip_address,
+        "created_at": entry.created_at.isoformat() if entry.created_at else None,
+        "actor": (
+            {
+                "id": actor.id,
+                "email": actor.email,
+                "full_name": actor.full_name,
+            }
+            if actor
+            else None
+        ),
+    }
+
+
+@router.get("/audit-logs")
+def list_audit_logs(
+    action: str | None = None,
+    resource_type: str | None = None,
+    actor_id: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    limit: int = 50,
+    offset: int = 0,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can view audit logs")
+    limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    query = _audit_log_query(
+        db,
+        ctx["tenant_id"],
+        action,
+        resource_type,
+        actor_id,
+        date_from,
+        date_to,
+        q,
+    )
+    total = query.count()
+    rows = query.order_by(
+        AuditLog.created_at.desc(), AuditLog.id.desc()
+    ).offset(offset).limit(limit).all()
+    return {
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "items": [
+            _serialize_audit_log(entry, actor) for entry, actor in rows
+        ],
+    }
+
+
+@router.get("/audit-logs/export")
+def export_audit_logs(
+    action: str | None = None,
+    resource_type: str | None = None,
+    actor_id: str | None = None,
+    q: str | None = None,
+    date_from: date | None = None,
+    date_to: date | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can export audit logs")
+    query = _audit_log_query(
+        db,
+        ctx["tenant_id"],
+        action,
+        resource_type,
+        actor_id,
+        date_from,
+        date_to,
+        q,
+    )
+    rows = query.order_by(
+        AuditLog.created_at.desc(), AuditLog.id.desc()
+    ).limit(_AUDIT_EXPORT_LIMIT).all()
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow([
+        "created_at",
+        "actor_email",
+        "actor_name",
+        "action",
+        "resource_type",
+        "resource_id",
+        "ip_address",
+        "metadata",
+    ])
+    for entry, actor in rows:
+        writer.writerow([
+            entry.created_at.isoformat() if entry.created_at else "",
+            actor.email if actor else "",
+            actor.full_name if actor else "",
+            entry.action,
+            entry.resource_type,
+            entry.resource_id or "",
+            entry.ip_address,
+            json.dumps(
+                _redact_audit_value(entry.metadata_json or {}),
+                ensure_ascii=False,
+                sort_keys=True,
+            ),
+        ])
+    _write_audit(
+        db,
+        ctx,
+        "audit.exported",
+        "audit_log",
+        None,
+        {"rows": len(rows), "action": action or "", "resource_type": resource_type or ""},
+    )
+    db.commit()
+    filename = f"audit-logs-{datetime.now(timezone.utc).date().isoformat()}.csv"
+    return Response(
+        content="\ufeff" + buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 @router.get("/students", response_model=list[StudentOut])
 def list_students(ctx=Depends(current_context), db: Session = Depends(get_db)):

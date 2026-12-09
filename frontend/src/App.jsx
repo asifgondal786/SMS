@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -21,7 +21,8 @@ const suggestionStatuses = ['under_review', 'planned', 'in_progress', 'implement
 const manageableRoles = ['teacher', 'parent', 'student', 'accountant', 'receptionist'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
-  ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog], ['Attendance', CalendarCheck],
+  ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog],
+  ['Audit Log', ScrollText], ['Attendance', CalendarCheck],
   ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
@@ -249,6 +250,18 @@ export default function App() {
   const [userBusy, setUserBusy] = useState(false);
   const [userError, setUserError] = useState('');
   const [userNotice, setUserNotice] = useState('');
+  const [auditItems, setAuditItems] = useState([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditOffset, setAuditOffset] = useState(0);
+  const [auditFilterAction, setAuditFilterAction] = useState('');
+  const [auditFilterResource, setAuditFilterResource] = useState('');
+  const [auditFilterQuery, setAuditFilterQuery] = useState('');
+  const [auditFilterFrom, setAuditFilterFrom] = useState('');
+  const [auditFilterTo, setAuditFilterTo] = useState('');
+  const [auditBusy, setAuditBusy] = useState(false);
+  const [auditExporting, setAuditExporting] = useState(false);
+  const [auditError, setAuditError] = useState('');
+  const [auditNotice, setAuditNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -403,6 +416,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Users' || !me?.role) return;
     loadUsers();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Audit Log' || !me?.role) return;
+    loadAuditLogs();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -2074,6 +2092,96 @@ export default function App() {
     }
   }
 
+  function buildAuditParams(filters, offsetValue, withPaging) {
+    const params = new URLSearchParams();
+    if (filters.action.trim()) params.set('action', filters.action.trim());
+    if (filters.resource.trim()) params.set('resource_type', filters.resource.trim());
+    if (filters.query.trim()) params.set('q', filters.query.trim());
+    if (filters.from) params.set('date_from', filters.from);
+    if (filters.to) params.set('date_to', filters.to);
+    if (withPaging) {
+      params.set('limit', '25');
+      params.set('offset', String(offsetValue));
+    }
+    return params.toString();
+  }
+  async function loadAuditLogs(offsetValue = 0, overrides) {
+    if (!token || !me?.role) return;
+    setAuditBusy(true);
+    setAuditError('');
+    setAuditNotice('');
+    try {
+      if (me.role !== 'school_admin') {
+        setAuditItems([]);
+        setAuditTotal(0);
+        return;
+      }
+      const filters = overrides ?? {
+        action: auditFilterAction,
+        resource: auditFilterResource,
+        query: auditFilterQuery,
+        from: auditFilterFrom,
+        to: auditFilterTo,
+      };
+      const query = buildAuditParams(filters, offsetValue, true);
+      const data = await request(`/api/v1/audit-logs?${query}`);
+      setAuditItems(data.items);
+      setAuditTotal(data.total);
+      setAuditOffset(data.offset);
+    } catch (error) {
+      setAuditError(error.message);
+    } finally {
+      setAuditBusy(false);
+    }
+  }
+  function applyAuditFilters(event) {
+    event.preventDefault();
+    loadAuditLogs(0);
+  }
+  function resetAuditFilters() {
+    setAuditFilterAction('');
+    setAuditFilterResource('');
+    setAuditFilterQuery('');
+    setAuditFilterFrom('');
+    setAuditFilterTo('');
+    loadAuditLogs(0, {action: '', resource: '', query: '', from: '', to: ''});
+  }
+  async function exportAuditLogs() {
+    setAuditExporting(true);
+    setAuditError('');
+    setAuditNotice('');
+    try {
+      const query = buildAuditParams({
+        action: auditFilterAction,
+        resource: auditFilterResource,
+        query: auditFilterQuery,
+        from: auditFilterFrom,
+        to: auditFilterTo,
+      }, 0, false);
+      const res = await fetch(`${API}/api/v1/audit-logs/export${query ? `?${query}` : ''}`, {
+        headers: token ? {Authorization: `Bearer ${token}`} : {},
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({detail: 'Export failed'}));
+        throw new Error(data.detail || 'Export failed');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `audit-logs-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setAuditNotice('Audit log CSV exported.');
+    } catch (error) {
+      setAuditError(error.message);
+    } finally {
+      setAuditExporting(false);
+    }
+  }
+
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
     description: 'کلاس کے طلبہ کی روزانہ حاضری درج کریں۔',
@@ -2472,6 +2580,45 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Audit Log'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><ScrollText size={30}/><b>Sign in to view audit logs.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ScrollText size={30}/><b>Audit logs are for school administrators.</b><span>Account and lifecycle changes are recorded for school administrators.</span></div>:<>
+            {auditError&&<div className="attendance-alert error" role="alert">{auditError}</div>}
+            {auditNotice&&<div className="attendance-alert success" role="status">{auditNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Matching events</small><b>{auditTotal}</b></div>
+              <div className="finance-stat"><small>Showing</small><b>{auditItems.length}</b></div>
+              <div className="finance-stat"><small>Page</small><b>{Math.floor(auditOffset/25)+1}</b></div>
+            </div>
+            <form className="academic-form" onSubmit={applyAuditFilters}>
+              <label>Action<input value={auditFilterAction} onChange={event=>setAuditFilterAction(event.target.value)} placeholder="user.updated" /></label>
+              <label>Resource type<input value={auditFilterResource} onChange={event=>setAuditFilterResource(event.target.value)} placeholder="user" /></label>
+              <label>Search<input value={auditFilterQuery} onChange={event=>setAuditFilterQuery(event.target.value)} placeholder="Actor, action or resource id" /></label>
+              <label>From<input type="date" value={auditFilterFrom} onChange={event=>setAuditFilterFrom(event.target.value)} /></label>
+              <label>To<input type="date" value={auditFilterTo} onChange={event=>setAuditFilterTo(event.target.value)} /></label>
+              <div className="guardian-actions">
+                <button className="primary" disabled={auditBusy}>{auditBusy?'Searching…':'Search'}</button>
+                <button className="outline-btn" type="button" onClick={resetAuditFilters} disabled={auditBusy}>Reset</button>
+              </div>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Audit trail</h3><p>Newest first. Password, token, secret and credential fields are redacted in listings and exports.</p></div><button className="outline-btn" onClick={exportAuditLogs} disabled={auditExporting||auditBusy}>{auditExporting?'Exporting…':'Export CSV'}</button></div>
+              <div className="academic-list">
+                {auditItems.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow">
+                    <b>{item.action} <span className={`status-pill ${item.resource_type==='user'?'verified':'teacher'}`}>{item.resource_type}</span></b>
+                    <small>{item.created_at?new Date(item.created_at).toLocaleString():'Unknown time'} · {item.actor?`${item.actor.full_name} (${item.actor.email})`:'System'} · {item.resource_id||'no resource id'}{item.ip_address?` · ${item.ip_address}`:''}</small>
+                    {Object.keys(item.metadata||{}).length>0&&<pre className="audit-meta">{JSON.stringify(item.metadata, null, 2)}</pre>}
+                  </div>
+                </article>)}
+                {!auditItems.length&&<div className="empty small">{auditBusy?'Loading…':'No audit events match these filters.'}</div>}
+              </div>
+              <div className="guardian-actions">
+                <button className="outline-btn" onClick={()=>loadAuditLogs(Math.max(0, auditOffset-25))} disabled={auditBusy||auditOffset===0}>Previous</button>
+                <button className="outline-btn" onClick={()=>loadAuditLogs(auditOffset+25)} disabled={auditBusy||auditOffset+auditItems.length>=auditTotal}>Next</button>
+              </div>
+            </div>
+          </>}
+        </section>}
         {active==='Homework'&&<section className="panel academic-panel">
           {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
@@ -2831,7 +2978,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

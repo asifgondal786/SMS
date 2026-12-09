@@ -170,6 +170,7 @@
 .status-pill.in_progress{background:#fdf3dc;color:#8a6210}
 .status-pill.implemented{background:#dcf5e8;color:#18744f}
 .status-pill.declined{background:#fde8e6;color:#a73535}
+.audit-meta{background:#f4f6fb;border:1px solid #e2e6f0;border-radius:8px;color:#3f4a5c;font-size:.75rem;margin:.5rem 0 0;max-height:180px;overflow:auto;padding:.6rem .75rem;white-space:pre-wrap}
 .status-pill.suspended{background:#fdf3dc;color:#8a6210}
 .status-pill.teacher{background:#e7eefb;color:#3158ad}
 .status-pill.parent{background:#efe8fb;color:#6139a8}
