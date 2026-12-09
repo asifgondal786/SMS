@@ -681,3 +681,22 @@ see all complaints in the school.
 - POST `/api/v1/suggestions/{id}/moderate` (managers only) accepts `status`
   (`under_review`, `planned`, `in_progress`, `implemented`, `declined`),
   `published` and `response`. Setting a response records `responded_at`.
+
+## User lifecycle and CSV import
+
+Only `school_admin` can manage school accounts. Membership status controls
+access: `active` keeps the account usable, while `suspended` and `archived`
+memberships receive HTTP 403 on every authenticated request. A school admin
+cannot change their own role or membership status.
+
+- GET `/api/v1/users` supports `role`, `status` and `include_inactive=true`
+  filters. Without `status`/`include_inactive` only active memberships return.
+- PATCH `/api/v1/users/{id}` accepts optional `full_name`, `role`
+  (`teacher`, `parent`, `student`, `accountant`, `receptionist`) and `status`
+  (`active`, `suspended`, `archived`). Successful changes are written to
+  `audit_logs`.
+- POST `/api/v1/users/import` accepts `rows` with up to 500 entries, each with
+  `email`, `full_name`, `role` and `password`. The response reports `created`,
+  `failed` and a per-row `results` list; duplicate emails (within the import or
+  already registered) fail only that row, and successful rows are audited as
+  `users.imported`.

@@ -132,6 +132,11 @@ Core relationships:
   in migration `012`. Unpublished suggestions are manager-only.
 - `suggestion_votes` has a database-level unique constraint on
   `(tenant_id, suggestion_id, user_id)` so one authenticated user votes once.
+- `audit_logs` records admin user-lifecycle changes (`user.updated`,
+  `users.imported`) with actor, tenant, resource and changed-field metadata.
+  Membership status (`active`/`suspended`/`archived`) is the access gate used by
+  the authentication dependency, so status changes take effect on the next
+  request.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
 sections as first-class records, attendance_sessions,

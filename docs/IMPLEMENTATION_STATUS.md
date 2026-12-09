@@ -25,11 +25,11 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Guardian links & parent portal: pending/verified/rejected/revoked parent-student links with admin approval, rejection, revocation and reactivation, admin parent-account listing for the picker, parent portal access that follows verification (revoking a link removes access immediately), read-only guardian visibility for teachers and parents, and a Guardians screen for administrators, teachers and parents.
 - P1 Teacher workspace: admin-managed teacher assignments to classes with an optional subject (class/subject validation, duplicate protection, archive and reactivation), teacher-scoped assignment lists, a per-teacher workspace with assigned classes, subject names, student rosters and homework/exam/correction workload counts, principal read-only staff views, parent/student denial, and a Teachers screen for administrators, principals and teachers.
 - P1 Complaints and suggestions: complaint submission with tracking codes, manager assignment, server-enforced status transitions, internal notes versus parent-visible replies, submitter reopening with a reason, staff visibility scoped by assignment/confidentiality, and a Complaints screen; moderated suggestions with roadmap statuses, publish/unpublish, anonymous display, official responses, database-enforced one-vote-per-user and a Suggestions screen.
+- Admin user lifecycle: admin-only user listing with role/status filters, account creation, full-name/role/membership-status updates, suspend/restore/archive with immediate access loss, self role/status protection, audited changes, bulk CSV import with per-row results, and a Users screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
-- Add immutable status-transition history for every complaint state.
-- Frontend dashboards for remaining modules (complaints/suggestions).
+- Custom roles/permission matrix, delegation center, audit search/export UI and school-settings screens.
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
@@ -445,6 +445,36 @@ The Complaints and Suggestions screens were exercised through the browser at a
 - Authenticated production complaint/suggestion flows were not exercised to
   avoid altering the live school's data; the same flows are covered by backend
   tests and the local live UI QA pass.
+
+## Validation record — 2026-12-09 (Admin User Lifecycle & CSV Import)
+
+- Backend Python compilation: passed.
+- Backend pytest: **60 tests passed** (57 existing + 3 user-management tests).
+  The new tests cover admin-only listing/filters, account creation, name/role/
+  status updates, immediate suspension, self role/status protection, non-admin
+  denial, CSV import row results with duplicate handling, audit records and
+  cross-tenant isolation.
+- Frontend production build: passed with Vite; Users admin screen added.
+- No schema migration is required; the feature uses existing `users`,
+  `tenant_memberships`, `user_roles` and `audit_logs` tables, so the Alembic
+  head remains `012`.
+
+### Live UI QA — 2026-12-09 (admin user lifecycle, dummy local school)
+
+The Users screen was exercised through the browser at a 611px mobile viewport
+with no unexpected console errors:
+
+- Admin: saw the existing accounts with role/status badges, created a new
+  teacher account, edited it to the accountant role and suspended membership,
+  confirmed the suspended account immediately received HTTP 403 on `/auth/me`,
+  restored it with a confirmation prompt, and imported a two-row CSV where the
+  new email was created and the duplicate email failed only that row.
+- Teacher: received the administrator-only empty state with no user forms or
+  account data.
+
+### Production smoke — pending (Admin User Lifecycle & CSV Import)
+
+- Vercel deployment and public smoke checks are recorded after they are run.
 
 ## Honest remaining limitations
 
