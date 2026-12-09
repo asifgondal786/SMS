@@ -472,9 +472,22 @@ with no unexpected console errors:
 - Teacher: received the administrator-only empty state with no user forms or
   account data.
 
-### Production smoke — pending (Admin User Lifecycle & CSV Import)
+### Production smoke — 2026-12-09 (Admin User Lifecycle & CSV Import)
 
-- Vercel deployment and public smoke checks are recorded after they are run.
+- Vercel production served the new frontend bundle (`index-DCn8YWH_.js`) on the
+  production alias; the bundle contains `/api/v1/users/import`, "School
+  accounts", "Bulk CSV import", "Include inactive", "Create user" and the
+  administrator-only empty-state copy.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `GET /api/v1/users`, `POST /api/v1/users/import` and
+  `PATCH /api/v1/users/{id}` return 401 without a token, confirming the new
+  routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- No migration was required: the feature reuses `users`, `tenant_memberships`,
+  `user_roles` and `audit_logs`, so production remains at Alembic head `012`.
+- Authenticated production account edits were not exercised to avoid altering
+  the live school's data; the flows are covered by backend tests and the local
+  live UI QA pass.
 
 ## Honest remaining limitations
 
