@@ -159,6 +159,14 @@ class SchoolUserImport(BaseModel):
     rows: list[SchoolUserImportRow] = Field(min_length=1, max_length=500)
 
 
+class SchoolSettingsUpdate(BaseModel):
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    default_language: Literal["en", "ur"] | None = None
+    attendance_allow_future: bool | None = None
+    complaint_sla_hours: int | None = Field(default=None, ge=1, le=720)
+    complaint_rejection_enabled: bool | None = None
+
+
 class DelegationCreate(BaseModel):
     grantee_id: str = Field(min_length=1, max_length=36)
     permission_code: str = Field(min_length=1, max_length=120)

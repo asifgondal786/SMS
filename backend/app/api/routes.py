@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import and_, func, or_
 from app.database import get_db
-from app.models.models import Tenant, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
+from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
 from app.schemas import (
     AcademicSessionCreate,
     AIReportReviewRequest,
@@ -33,6 +33,7 @@ from app.schemas import (
     DelegationCreate,
     PaymentCreate,
     RegisterRequest,
+    SchoolSettingsUpdate,
     SchoolUserCreate,
     SchoolUserImport,
     SchoolUserUpdate,
@@ -110,6 +111,7 @@ from app.modules.notification_delivery import (
 )
 from datetime import date, datetime, time, timedelta, timezone
 import secrets
+from zoneinfo import ZoneInfo
 
 router = APIRouter(prefix="/api/v1")
 
@@ -591,6 +593,112 @@ def export_audit_logs(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _settings_row(
+    db: Session, tenant_id: str, create: bool = False
+) -> TenantSettings | None:
+    row = db.query(TenantSettings).filter_by(tenant_id=tenant_id).first()
+    if row is None and create:
+        row = TenantSettings(tenant_id=tenant_id)
+        db.add(row)
+        db.flush()
+    return row
+
+
+def _settings_data(row: TenantSettings) -> dict:
+    return {
+        "timezone": row.timezone,
+        "default_language": row.default_language,
+        "attendance_allow_future": row.attendance_allow_future,
+        "complaint_sla_hours": row.complaint_sla_hours,
+        "complaint_rejection_enabled": row.complaint_rejection_enabled,
+        "updated_by": row.updated_by,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _school_timezone(row: TenantSettings | None):
+    if row is not None:
+        try:
+            return ZoneInfo(row.timezone)
+        except Exception:
+            pass
+    return timezone.utc
+
+
+def _school_today(row: TenantSettings | None) -> date:
+    return datetime.now(_school_timezone(row)).date()
+
+
+def _require_attendance_date_allowed(
+    db: Session, ctx: dict, attendance_date: date
+) -> None:
+    row = _settings_row(db, ctx["tenant_id"])
+    allow_future = row.attendance_allow_future if row is not None else False
+    if not allow_future and attendance_date > _school_today(row):
+        raise HTTPException(
+            422, "Future attendance is disabled by school settings"
+        )
+
+
+@router.get("/settings")
+def get_school_settings(
+    ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    row = _settings_row(db, ctx["tenant_id"], create=True)
+    db.commit()
+    return _settings_data(row)
+
+
+@router.patch("/settings")
+def update_school_settings(
+    payload: SchoolSettingsUpdate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    require_permission(db, ctx, "school.settings.update")
+    row = _settings_row(db, ctx["tenant_id"], create=True)
+    changed = {}
+    if payload.timezone is not None:
+        try:
+            ZoneInfo(payload.timezone)
+        except Exception:
+            raise HTTPException(422, "Unknown timezone")
+        if payload.timezone != row.timezone:
+            row.timezone = payload.timezone
+            changed["timezone"] = payload.timezone
+    if (
+        payload.default_language is not None
+        and payload.default_language != row.default_language
+    ):
+        row.default_language = payload.default_language
+        changed["default_language"] = payload.default_language
+    if (
+        payload.attendance_allow_future is not None
+        and payload.attendance_allow_future != row.attendance_allow_future
+    ):
+        row.attendance_allow_future = payload.attendance_allow_future
+        changed["attendance_allow_future"] = payload.attendance_allow_future
+    if (
+        payload.complaint_sla_hours is not None
+        and payload.complaint_sla_hours != row.complaint_sla_hours
+    ):
+        row.complaint_sla_hours = payload.complaint_sla_hours
+        changed["complaint_sla_hours"] = payload.complaint_sla_hours
+    if (
+        payload.complaint_rejection_enabled is not None
+        and payload.complaint_rejection_enabled
+        != row.complaint_rejection_enabled
+    ):
+        row.complaint_rejection_enabled = payload.complaint_rejection_enabled
+        changed["complaint_rejection_enabled"] = payload.complaint_rejection_enabled
+    if changed:
+        row.updated_by = ctx["user"].id
+        _write_audit(db, ctx, "settings.updated", "settings", row.id, changed)
+    db.commit()
+    db.refresh(row)
+    return _settings_data(row)
 
 
 def _delegation_status(row: DelegatedPermission) -> str:
@@ -1767,9 +1875,25 @@ def _complaint_manager(ctx: dict) -> bool:
 
 
 def _complaint_row(db: Session, row: Complaint, names: dict[str, str]) -> dict:
+    settings_row = _settings_row(db, row.tenant_id)
+    sla_hours = settings_row.complaint_sla_hours if settings_row else 48
+    created_at = row.created_at
+    overdue = False
+    if (
+        sla_hours
+        and row.status not in ("resolved", "rejected")
+        and created_at is not None
+    ):
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        overdue = (
+            datetime.now(timezone.utc) - created_at
+        ) > timedelta(hours=sla_hours)
     return {
         "id": row.id,
         "tracking_code": row.tracking_code,
+        "sla_hours": sla_hours,
+        "overdue": overdue,
         "category": row.category,
         "title": row.title,
         "description": row.description,
@@ -1890,6 +2014,15 @@ def update_complaint_status(
         raise HTTPException(409, f"Cannot move complaint from {row.status} to {target or 'unknown'}")
     if target in ("assigned", "rejected") and not manager:
         raise HTTPException(403, "Only managers can assign or reject complaints")
+    if target == "rejected":
+        settings_row = _settings_row(db, ctx["tenant_id"])
+        if (
+            settings_row is not None
+            and not settings_row.complaint_rejection_enabled
+        ):
+            raise HTTPException(
+                422, "Complaint rejection is disabled by school settings"
+            )
     row.status = target
     db.add(ComplaintHistory(
         tenant_id=ctx["tenant_id"],
@@ -2347,6 +2480,7 @@ def mark_attendance(
     db: Session = Depends(get_db),
 ):
     _require_attendance_staff(db, ctx)
+    _require_attendance_date_allowed(db, ctx, payload.attendance_date)
     student = _attendance_student(payload.student_id, ctx, db)
     class_id = payload.class_id or student.class_id
     if payload.class_id:
@@ -2385,6 +2519,7 @@ def mark_class_attendance(
     db: Session = Depends(get_db),
 ):
     _require_attendance_staff(db, ctx)
+    _require_attendance_date_allowed(db, ctx, payload.attendance_date)
     school_class = db.query(SchoolClass).filter_by(
         id=class_id,
         tenant_id=ctx["tenant_id"],

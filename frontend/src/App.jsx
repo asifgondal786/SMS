@@ -273,6 +273,17 @@ export default function App() {
   const [delegationBusy, setDelegationBusy] = useState(false);
   const [delegationError, setDelegationError] = useState('');
   const [delegationNotice, setDelegationNotice] = useState('');
+  const [schoolSettings, setSchoolSettings] = useState(null);
+  const [settingsDraft, setSettingsDraft] = useState({
+    timezone: 'UTC',
+    default_language: 'en',
+    attendance_allow_future: false,
+    complaint_sla_hours: 48,
+    complaint_rejection_enabled: true,
+  });
+  const [settingsBusy, setSettingsBusy] = useState(false);
+  const [settingsError, setSettingsError] = useState('');
+  const [settingsNotice, setSettingsNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -438,6 +449,22 @@ export default function App() {
     if (!token || active !== 'Delegations' || !me?.role) return;
     loadDelegations();
   }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Settings' || !me?.role) return;
+    loadSettings();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || !me?.id) return;
+    let alive = true;
+    request('/api/v1/settings').then(data => {
+      if (!alive) return;
+      setSchoolSettings(data);
+      setLang(data.default_language === 'ur' ? 'UR' : 'EN');
+    }).catch(() => {});
+    return () => { alive = false; };
+  }, [token, me?.id]);
 
   useEffect(() => {
     if (!token) {
@@ -2266,6 +2293,50 @@ export default function App() {
     }
   }
 
+  async function loadSettings() {
+    if (!token || !me?.role) return;
+    setSettingsBusy(true);
+    setSettingsError('');
+    setSettingsNotice('');
+    try {
+      const data = await request('/api/v1/settings');
+      setSchoolSettings(data);
+      setSettingsDraft({
+        timezone: data.timezone,
+        default_language: data.default_language,
+        attendance_allow_future: data.attendance_allow_future,
+        complaint_sla_hours: String(data.complaint_sla_hours),
+        complaint_rejection_enabled: data.complaint_rejection_enabled,
+      });
+    } catch (error) {
+      setSettingsError(error.message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+  async function saveSettings(event) {
+    event.preventDefault();
+    setSettingsBusy(true);
+    setSettingsError('');
+    setSettingsNotice('');
+    try {
+      const data = await request('/api/v1/settings', {method: 'PATCH', body: JSON.stringify({
+        timezone: settingsDraft.timezone.trim(),
+        default_language: settingsDraft.default_language,
+        attendance_allow_future: settingsDraft.attendance_allow_future,
+        complaint_sla_hours: Number(settingsDraft.complaint_sla_hours),
+        complaint_rejection_enabled: settingsDraft.complaint_rejection_enabled,
+      })});
+      setSchoolSettings(data);
+      setSettingsNotice('School settings saved.');
+      setLang(data.default_language === 'ur' ? 'UR' : 'EN');
+    } catch (error) {
+      setSettingsError(error.message);
+    } finally {
+      setSettingsBusy(false);
+    }
+  }
+
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
     description: 'کلاس کے طلبہ کی روزانہ حاضری درج کریں۔',
@@ -2748,6 +2819,30 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Settings'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Settings size={30}/><b>Sign in to view school settings.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {settingsError&&<div className="attendance-alert error" role="alert">{settingsError}</div>}
+            {settingsNotice&&<div className="attendance-alert success" role="status">{settingsNotice}</div>}
+            {schoolSettings&&<div className="finance-summary">
+              <div className="finance-stat"><small>Timezone</small><b>{schoolSettings.timezone}</b></div>
+              <div className="finance-stat"><small>Default language</small><b>{schoolSettings.default_language.toUpperCase()}</b></div>
+              <div className="finance-stat"><small>Complaint SLA</small><b>{schoolSettings.complaint_sla_hours}h</b></div>
+              <div className="finance-stat"><small>Future attendance</small><b>{schoolSettings.attendance_allow_future?'Allowed':'Blocked'}</b></div>
+            </div>}
+            {me?.role!=='school_admin'&&<div className="empty small"><Settings size={26}/><b>These rules are managed by school administrators.</b><span>You can see the policy but not change it.</span></div>}
+            <form className="academic-form" onSubmit={saveSettings}>
+              <label>Timezone<input value={settingsDraft.timezone} onChange={event=>setSettingsDraft({...settingsDraft, timezone:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy} placeholder="Asia/Karachi" required /></label>
+              <label>Default language<select value={settingsDraft.default_language} onChange={event=>setSettingsDraft({...settingsDraft, default_language:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy}><option value="en">English</option><option value="ur">Urdu</option></select></label>
+              <label>Complaint SLA (hours)<input type="number" min="1" max="720" value={settingsDraft.complaint_sla_hours} onChange={event=>setSettingsDraft({...settingsDraft, complaint_sla_hours:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy} required /></label>
+              <label className="inline-check"><input type="checkbox" checked={settingsDraft.attendance_allow_future} onChange={event=>setSettingsDraft({...settingsDraft, attendance_allow_future:event.target.checked})} disabled={me?.role!=='school_admin'||settingsBusy}/> Allow future-dated attendance</label>
+              <label className="inline-check"><input type="checkbox" checked={settingsDraft.complaint_rejection_enabled} onChange={event=>setSettingsDraft({...settingsDraft, complaint_rejection_enabled:event.target.checked})} disabled={me?.role!=='school_admin'||settingsBusy}/> Allow complaint rejection</label>
+              {me?.role==='school_admin'&&<button className="primary" disabled={settingsBusy||!settingsDraft.timezone.trim()||Number(settingsDraft.complaint_sla_hours)<1}>{settingsBusy?'Saving…':'Save settings'}</button>}
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>How these rules are enforced</h3><p>The API blocks future attendance unless allowed, marks complaints overdue after the SLA window, and removes the rejected complaint option when rejection is disabled. The default language is applied on sign-in; timezone is used for attendance-day calculations.</p></div></div>
+            </div>
+          </>}
+        </section>}
         {active==='Homework'&&<section className="panel academic-panel">
           {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
@@ -2899,23 +2994,23 @@ export default function App() {
               <button className="primary" disabled={complaintBusy||!complaintTitle.trim()||!complaintDescription.trim()}>{complaintBusy?'Submitting…':'Submit complaint'}</button>
             </form>
             <div className="academic-subpanel">
-              <div className="panel-head"><div><h3>Complaints</h3><p>{reviewerRoles.includes(me?.role)?'All complaints for this school.':staffRoles.includes(me?.role)?'Complaints assigned to you or visible to staff.':'Your submitted complaints.'}</p></div><div className="guardian-actions"><select value={complaintFilterStatus} onChange={event=>{setComplaintFilterStatus(event.target.value);loadComplaints(event.target.value);}}><option value="">All statuses</option>{Object.keys(complaintTransitions).map(status=><option key={status} value={status}>{status.replace('_',' ')}</option>)}</select><button className="outline-btn" onClick={()=>loadComplaints()} disabled={complaintBusy}>Refresh</button></div></div>
+              <div className="panel-head"><div><h3>Complaints</h3><p>{reviewerRoles.includes(me?.role)?'All complaints for this school.':staffRoles.includes(me?.role)?'Complaints assigned to you or visible to staff.':'Your submitted complaints.'}</p></div><div className="guardian-actions"><select value={complaintFilterStatus} onChange={event=>{setComplaintFilterStatus(event.target.value);loadComplaints(event.target.value);}}><option value="">All statuses</option>{Object.keys(complaintTransitions).filter(status=>status!=='rejected'||schoolSettings?.complaint_rejection_enabled!==false).map(status=><option key={status} value={status}>{status.replace('_',' ')}</option>)}</select><button className="outline-btn" onClick={()=>loadComplaints()} disabled={complaintBusy}>Refresh</button></div></div>
               <div className="academic-list">
                 {complaintList.map(item=><article className={`academic-card ${complaintSelected?.id===item.id?'selected':''}`} key={item.id} onClick={()=>selectComplaint(item)} style={{cursor:'pointer'}}>
-                  <div className="grow"><b>{item.title} <span className={`status-pill ${item.status}`}>{item.status.replace('_',' ')}</span></b><small>{item.tracking_code} · {item.category} · {item.priority}{item.confidential?' · confidential':''}</small><small>{item.submitter_name?`By ${item.submitter_name}`:'—'}{item.assigned_name?` · Assigned to ${item.assigned_name}`:''}</small></div>
+                  <div className="grow"><b>{item.title} <span className={`status-pill ${item.status}`}>{item.status.replace('_',' ')}</span>{item.overdue&&<span className="status-pill overdue">overdue</span>}</b><small>{item.tracking_code} · {item.category} · {item.priority}{item.confidential?' · confidential':''}</small><small>{item.submitter_name?`By ${item.submitter_name}`:'—'}{item.assigned_name?` · Assigned to ${item.assigned_name}`:''}{item.sla_hours?` · ${item.sla_hours}h SLA`:''}</small></div>
                 </article>)}
                 {!complaintList.length&&<div className="empty small">{complaintBusy?'Loading…':'No complaints yet.'}</div>}
               </div>
             </div>
             {complaintSelected&&<div className="academic-subpanel">
-              <div className="panel-head"><div><h3>{complaintSelected.title} <span className={`status-pill ${complaintSelected.status}`}>{complaintSelected.status.replace('_',' ')}</span></h3><p>{complaintSelected.tracking_code} · {complaintSelected.category} · {complaintSelected.priority}</p></div><button className="text-btn" onClick={()=>setComplaintSelected(null)}>Close</button></div>
+              <div className="panel-head"><div><h3>{complaintSelected.title} <span className={`status-pill ${complaintSelected.status}`}>{complaintSelected.status.replace('_',' ')}</span>{complaintSelected.overdue&&<span className="status-pill overdue">overdue</span>}</h3><p>{complaintSelected.tracking_code} · {complaintSelected.category} · {complaintSelected.priority}{complaintSelected.sla_hours?` · ${complaintSelected.sla_hours}h SLA`:''}</p></div><button className="text-btn" onClick={()=>setComplaintSelected(null)}>Close</button></div>
               <p>{complaintSelected.description}</p>
               {reviewerRoles.includes(me?.role)&&['submitted','under_review','assigned','reopened'].includes(complaintSelected.status)&&<form className="academic-form" onSubmit={assignComplaint}>
                 <label>Assign to<select value={complaintAssignee} onChange={event=>setComplaintAssignee(event.target.value)} required><option value="">Select staff</option>{complaintStaff.map(staff=><option key={staff.id} value={staff.id}>{staff.full_name} · {staff.role}</option>)}{!complaintStaff.length&&<option value="">No staff accounts available</option>}</select></label>
                 <button className="primary" disabled={complaintBusy||!complaintAssignee}>{complaintBusy?'Saving…':'Assign'}</button>
               </form>}
               <div className="guardian-actions">
-                {(reviewerRoles.includes(me?.role)||complaintSelected.assigned_to===me?.id)&&(complaintTransitions[complaintSelected.status]||[]).filter(target=>reviewerRoles.includes(me?.role)||!['assigned','rejected'].includes(target)).map(target=><button key={target} className="outline-btn" onClick={()=>changeComplaintStatus(target)} disabled={complaintBusy}>Mark {target.replace('_',' ')}</button>)}
+                {(reviewerRoles.includes(me?.role)||complaintSelected.assigned_to===me?.id)&&(complaintTransitions[complaintSelected.status]||[]).filter(target=>reviewerRoles.includes(me?.role)||!['assigned','rejected'].includes(target)).filter(target=>target!=='rejected'||schoolSettings?.complaint_rejection_enabled!==false).map(target=><button key={target} className="outline-btn" onClick={()=>changeComplaintStatus(target)} disabled={complaintBusy}>Mark {target.replace('_',' ')}</button>)}
               </div>
               {(reviewerRoles.includes(me?.role)||complaintSelected.assigned_to===me?.id)&&<form className="academic-form" onSubmit={addComplaintNote}>
                 <label>Note<textarea value={complaintNote} onChange={event=>setComplaintNote(event.target.value)} rows={2} placeholder="Add a note or reply" /></label>
@@ -3107,7 +3202,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
