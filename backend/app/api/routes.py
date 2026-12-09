@@ -30,6 +30,7 @@ from app.schemas import (
     InvoiceCreate,
     InvoiceGenerateRequest,
     MessageCreate,
+    DelegationCreate,
     PaymentCreate,
     RegisterRequest,
     SchoolUserCreate,
@@ -50,7 +51,13 @@ from app.core.security import (
 from app.core.config import settings
 from app.core.rate_limit import auth_rate_limit
 from app.dependencies import current_context
-from app.core.authorization import seed_school_roles, ensure_role, require_permission, effective_permissions
+from app.core.authorization import (
+    PERMISSIONS,
+    seed_school_roles,
+    ensure_role,
+    require_permission,
+    effective_permissions,
+)
 from app.modules.upgrade_models import (
     UserRole,
     ParentStudentLink,
@@ -81,6 +88,7 @@ from app.modules.upgrade_models import (
     Enrollment,
     TeacherAssignment,
     AuditLog,
+    DelegatedPermission,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -583,6 +591,216 @@ def export_audit_logs(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+def _delegation_status(row: DelegatedPermission) -> str:
+    if row.revoked_at is not None:
+        return "revoked"
+    if row.expires_at is not None:
+        expires_at = row.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            return "expired"
+    return "active"
+
+
+def _serialize_delegation(
+    row: DelegatedPermission, users: dict[str, User]
+) -> dict:
+    grantor = users.get(row.grantor_id)
+    grantee = users.get(row.grantee_id)
+    return {
+        "id": row.id,
+        "permission_code": row.permission_code,
+        "scope_type": row.scope_type,
+        "scope_id": row.scope_id,
+        "reason": row.reason,
+        "status": _delegation_status(row),
+        "expires_at": row.expires_at.isoformat() if row.expires_at else None,
+        "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "grantor": (
+            {
+                "id": grantor.id,
+                "email": grantor.email,
+                "full_name": grantor.full_name,
+            }
+            if grantor
+            else None
+        ),
+        "grantee": (
+            {
+                "id": grantee.id,
+                "email": grantee.email,
+                "full_name": grantee.full_name,
+            }
+            if grantee
+            else None
+        ),
+    }
+
+
+def _delegation_users(
+    db: Session, rows: list[DelegatedPermission]
+) -> dict[str, User]:
+    user_ids = {row.grantor_id for row in rows} | {row.grantee_id for row in rows}
+    if not user_ids:
+        return {}
+    return {
+        user.id: user
+        for user in db.query(User).filter(User.id.in_(user_ids)).all()
+    }
+
+
+@router.get("/access/permissions")
+def list_permissions(
+    ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can view permissions")
+    return [
+        {
+            "code": code,
+            "description": f"Unified School permission: {code}",
+        }
+        for code in PERMISSIONS
+    ]
+
+
+@router.get("/delegations")
+def list_delegations(
+    ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can view delegations")
+    rows = db.query(DelegatedPermission).filter(
+        DelegatedPermission.tenant_id == ctx["tenant_id"]
+    ).order_by(DelegatedPermission.created_at.desc()).limit(200).all()
+    users = _delegation_users(db, rows)
+    return {
+        "items": [_serialize_delegation(row, users) for row in rows],
+        "total": len(rows),
+    }
+
+
+@router.get("/delegations/me")
+def list_my_delegations(
+    ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    rows = db.query(DelegatedPermission).filter(
+        DelegatedPermission.tenant_id == ctx["tenant_id"],
+        DelegatedPermission.grantee_id == ctx["user"].id,
+    ).order_by(DelegatedPermission.created_at.desc()).limit(200).all()
+    users = _delegation_users(db, rows)
+    active_codes = sorted({
+        row.permission_code for row in rows if _delegation_status(row) == "active"
+    })
+    return {
+        "permissions": active_codes,
+        "items": [_serialize_delegation(row, users) for row in rows],
+    }
+
+
+@router.post("/delegations")
+def create_delegation(
+    payload: DelegationCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can grant delegations")
+    if payload.permission_code not in PERMISSIONS:
+        raise HTTPException(422, "Unknown permission code")
+    if payload.grantee_id == ctx["user"].id:
+        raise HTTPException(422, "You cannot delegate permissions to yourself")
+    grantee = db.query(User).filter(
+        User.id == payload.grantee_id, User.is_active.is_(True)
+    ).first()
+    membership = db.query(Membership).filter(
+        Membership.tenant_id == ctx["tenant_id"],
+        Membership.user_id == payload.grantee_id,
+        Membership.status == "active",
+    ).first()
+    if not grantee or not membership:
+        raise HTTPException(404, "Grantee not found in this school")
+    if payload.permission_code not in effective_permissions(db, ctx):
+        raise HTTPException(403, "You cannot grant a permission you do not hold")
+    expires_at = payload.expires_at
+    if expires_at is not None:
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        if expires_at <= datetime.now(timezone.utc):
+            raise HTTPException(422, "Expiry must be in the future")
+    existing = db.query(DelegatedPermission).filter(
+        DelegatedPermission.tenant_id == ctx["tenant_id"],
+        DelegatedPermission.grantee_id == grantee.id,
+        DelegatedPermission.permission_code == payload.permission_code,
+    ).all()
+    if any(_delegation_status(row) == "active" for row in existing):
+        raise HTTPException(409, "An active delegation already exists for this permission")
+    row = DelegatedPermission(
+        tenant_id=ctx["tenant_id"],
+        grantor_id=ctx["user"].id,
+        grantee_id=grantee.id,
+        permission_code=payload.permission_code,
+        scope_type=payload.scope_type,
+        scope_id=None,
+        expires_at=expires_at,
+        reason=payload.reason.strip(),
+    )
+    db.add(row)
+    db.flush()
+    _write_audit(
+        db,
+        ctx,
+        "delegation.granted",
+        "delegation",
+        row.id,
+        {
+            "permission_code": payload.permission_code,
+            "grantee_id": grantee.id,
+            "expires_at": expires_at.isoformat() if expires_at else "",
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    users = {ctx["user"].id: ctx["user"], grantee.id: grantee}
+    return _serialize_delegation(row, users)
+
+
+@router.post("/delegations/{delegation_id}/revoke")
+def revoke_delegation(
+    delegation_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can revoke delegations")
+    row = db.query(DelegatedPermission).filter(
+        DelegatedPermission.id == delegation_id,
+        DelegatedPermission.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Delegation not found")
+    if row.revoked_at is not None:
+        raise HTTPException(409, "Delegation is already revoked")
+    row.revoked_at = datetime.now(timezone.utc)
+    _write_audit(
+        db,
+        ctx,
+        "delegation.revoked",
+        "delegation",
+        row.id,
+        {
+            "permission_code": row.permission_code,
+            "grantee_id": row.grantee_id,
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    users = _delegation_users(db, [row])
+    return _serialize_delegation(row, users)
 
 
 @router.get("/students", response_model=list[StudentOut])

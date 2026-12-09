@@ -158,6 +158,14 @@ class SchoolUserImportRow(BaseModel):
 class SchoolUserImport(BaseModel):
     rows: list[SchoolUserImportRow] = Field(min_length=1, max_length=500)
 
+
+class DelegationCreate(BaseModel):
+    grantee_id: str = Field(min_length=1, max_length=36)
+    permission_code: str = Field(min_length=1, max_length=120)
+    scope_type: Literal["school"] = "school"
+    expires_at: datetime | None = None
+    reason: str = Field(min_length=3, max_length=500)
+
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
     message_type: str = "text"

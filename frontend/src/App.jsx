@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -22,7 +22,7 @@ const manageableRoles = ['teacher', 'parent', 'student', 'accountant', 'receptio
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
   ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog],
-  ['Audit Log', ScrollText], ['Attendance', CalendarCheck],
+  ['Audit Log', ScrollText], ['Delegations', KeyRound], ['Attendance', CalendarCheck],
   ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
@@ -262,6 +262,17 @@ export default function App() {
   const [auditExporting, setAuditExporting] = useState(false);
   const [auditError, setAuditError] = useState('');
   const [auditNotice, setAuditNotice] = useState('');
+  const [delegations, setDelegations] = useState([]);
+  const [delegationPermissions, setDelegationPermissions] = useState([]);
+  const [delegationUsers, setDelegationUsers] = useState([]);
+  const [delegationMine, setDelegationMine] = useState({permissions: [], items: []});
+  const [delegationGrantee, setDelegationGrantee] = useState('');
+  const [delegationPermission, setDelegationPermission] = useState('parents.create');
+  const [delegationExpiry, setDelegationExpiry] = useState('');
+  const [delegationReason, setDelegationReason] = useState('');
+  const [delegationBusy, setDelegationBusy] = useState(false);
+  const [delegationError, setDelegationError] = useState('');
+  const [delegationNotice, setDelegationNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -421,6 +432,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Audit Log' || !me?.role) return;
     loadAuditLogs();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Delegations' || !me?.role) return;
+    loadDelegations();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -2182,6 +2198,74 @@ export default function App() {
     }
   }
 
+  async function loadDelegations() {
+    if (!token || !me?.role) return;
+    setDelegationBusy(true);
+    setDelegationError('');
+    setDelegationNotice('');
+    try {
+      if (me.role !== 'school_admin') {
+        const mine = await request('/api/v1/delegations/me');
+        setDelegationMine(mine);
+        setDelegations([]);
+        return;
+      }
+      const [list, permissions, users] = await Promise.all([
+        request('/api/v1/delegations'),
+        request('/api/v1/access/permissions'),
+        request('/api/v1/users?include_inactive=true'),
+      ]);
+      setDelegations(list.items || []);
+      setDelegationPermissions(permissions || []);
+      const eligible = (users || []).filter(item => item.id !== me.id && item.status === 'active');
+      setDelegationUsers(eligible);
+      setDelegationGrantee(current => eligible.some(item => item.id === current) ? current : (eligible[0]?.id || ''));
+      setDelegationPermission(current => permissions.some(item => item.code === current) ? current : (permissions[0]?.code || 'parents.create'));
+    } catch (error) {
+      setDelegationError(error.message);
+    } finally {
+      setDelegationBusy(false);
+    }
+  }
+  async function grantDelegation(event) {
+    event.preventDefault();
+    setDelegationBusy(true);
+    setDelegationError('');
+    setDelegationNotice('');
+    try {
+      const body = {
+        grantee_id: delegationGrantee,
+        permission_code: delegationPermission,
+        reason: delegationReason.trim(),
+      };
+      if (delegationExpiry) body.expires_at = new Date(delegationExpiry).toISOString();
+      await request('/api/v1/delegations', {method: 'POST', body: JSON.stringify(body)});
+      setDelegationNotice('Permission delegated.');
+      setDelegationReason('');
+      setDelegationExpiry('');
+      await loadDelegations();
+    } catch (error) {
+      setDelegationError(error.message);
+    } finally {
+      setDelegationBusy(false);
+    }
+  }
+  async function revokeDelegation(item) {
+    if (!window.confirm(`Revoke ${item.permission_code} from ${item.grantee?.full_name || 'this user'}?`)) return;
+    setDelegationBusy(true);
+    setDelegationError('');
+    setDelegationNotice('');
+    try {
+      await request(`/api/v1/delegations/${item.id}/revoke`, {method: 'POST'});
+      setDelegationNotice('Delegation revoked.');
+      await loadDelegations();
+    } catch (error) {
+      setDelegationError(error.message);
+    } finally {
+      setDelegationBusy(false);
+    }
+  }
+
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
     description: 'کلاس کے طلبہ کی روزانہ حاضری درج کریں۔',
@@ -2619,6 +2703,51 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Delegations'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><KeyRound size={30}/><b>Sign in to view delegations.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<>
+            <div className="empty small"><KeyRound size={26}/><b>Your delegated permissions</b><span>School administrators can grant temporary, scoped permissions. Ask an administrator if you need one.</span></div>
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Active permissions</small><b>{delegationMine.permissions.length}</b></div>
+              <div className="finance-stat"><small>Records</small><b>{delegationMine.items.length}</b></div>
+            </div>
+            <div className="academic-list">
+              {delegationMine.items.map(item=><article className="academic-card" key={item.id}>
+                <div className="grow"><b>{item.permission_code} <span className={`status-pill ${item.status==='active'?'active':item.status}`}>{item.status}</span></b><small>{item.reason||'No reason recorded'}{item.expires_at?` · expires ${new Date(item.expires_at).toLocaleString()}`:''} · granted by {item.grantor?.full_name||'administrator'}</small></div>
+              </article>)}
+              {!delegationMine.items.length&&<div className="empty small">{delegationBusy?'Loading…':'No delegated permissions yet.'}</div>}
+            </div>
+          </>:<>
+            {delegationError&&<div className="attendance-alert error" role="alert">{delegationError}</div>}
+            {delegationNotice&&<div className="attendance-alert success" role="status">{delegationNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Active delegations</small><b>{delegations.filter(item=>item.status==='active').length}</b></div>
+              <div className="finance-stat"><small>Expired</small><b>{delegations.filter(item=>item.status==='expired').length}</b></div>
+              <div className="finance-stat"><small>Revoked</small><b>{delegations.filter(item=>item.status==='revoked').length}</b></div>
+              <div className="finance-stat"><small>Permission codes</small><b>{delegationPermissions.length}</b></div>
+            </div>
+            <form className="academic-form" onSubmit={grantDelegation}>
+              <label>Grant to<select value={delegationGrantee} onChange={event=>setDelegationGrantee(event.target.value)} required>{delegationUsers.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.role} · {item.email}</option>)}</select></label>
+              <label>Permission<select value={delegationPermission} onChange={event=>setDelegationPermission(event.target.value)} required>{delegationPermissions.map(item=><option key={item.code} value={item.code}>{item.code}</option>)}</select></label>
+              <label>Expires (optional)<input type="datetime-local" value={delegationExpiry} onChange={event=>setDelegationExpiry(event.target.value)} /></label>
+              <label>Reason<input value={delegationReason} onChange={event=>setDelegationReason(event.target.value)} required minLength={3} placeholder="Why is this access needed?" /></label>
+              <button className="primary" disabled={delegationBusy||!delegationGrantee||delegationReason.trim().length<3}>{delegationBusy?'Saving…':'Grant permission'}</button>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Active and past delegations</h3><p>Granted at school scope. Expired and revoked permissions stop working on the next request.</p></div><button className="outline-btn" onClick={loadDelegations} disabled={delegationBusy}>Refresh</button></div>
+              <div className="academic-list">
+                {delegations.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow">
+                    <b>{item.permission_code} <span className={`status-pill ${item.status==='active'?'active':item.status}`}>{item.status}</span></b>
+                    <small>For {item.grantee?`${item.grantee.full_name} (${item.grantee.email})`:'removed user'} · granted by {item.grantor?.full_name||'administrator'} · scope {item.scope_type}{item.expires_at?` · expires ${new Date(item.expires_at).toLocaleString()}`:' · no expiry'}</small>
+                    <small>Reason: {item.reason||'not recorded'}{item.revoked_at?` · revoked ${new Date(item.revoked_at).toLocaleString()}`:''}</small>
+                  </div>
+                  {item.status!=='revoked'&&<button className="text-btn danger" onClick={()=>revokeDelegation(item)} disabled={delegationBusy}>Revoke</button>}
+                </article>)}
+                {!delegations.length&&<div className="empty small">{delegationBusy?'Loading…':'No delegations yet.'}</div>}
+              </div>
+            </div>
+          </>}
+        </section>}
         {active==='Homework'&&<section className="panel academic-panel">
           {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
@@ -2978,7 +3107,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

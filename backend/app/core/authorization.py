@@ -117,7 +117,9 @@ def effective_permissions(db: Session, ctx: dict) -> set[str]:
         DelegatedPermission.revoked_at.is_(None),
     ).all():
         expires_at = delegation.expires_at
-        if expires_at is not None and expires_at.tzinfo is not None:
+        if expires_at is not None:
+            if expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=timezone.utc)
             active = expires_at > now
         else:
             active = True
