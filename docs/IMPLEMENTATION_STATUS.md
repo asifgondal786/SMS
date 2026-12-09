@@ -601,10 +601,22 @@ console errors:
 - Teacher: saw the policy and summary read-only, with every field disabled and
   no save button.
 
-### Production smoke — pending (School Settings)
+### Production smoke — 2026-12-09 (School Settings)
 
-- Migration `014`, Vercel deployment and public smoke checks are recorded after
-  they are run.
+- Production migration `014` was applied through the Supabase session-mode
+  pooler; `alembic_version` reports `014` and `tenant_settings` has all expected
+  columns.
+- Vercel production served the new frontend bundle (`index-ms89dOka.js`) on the
+  production alias; the bundle contains `/api/v1/settings`, "How these rules are
+  enforced", "Allow future-dated attendance", "Allow complaint rejection",
+  "Complaint SLA" and the overdue badge.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `GET` and `PATCH /api/v1/settings` return 401 without a token, confirming the
+  new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production settings changes were not exercised to avoid altering
+  the live school's policy; the flows are covered by backend tests and the local
+  live UI QA pass.
 
 ## Honest remaining limitations
 
