@@ -170,6 +170,12 @@
 .status-pill.in_progress{background:#fdf3dc;color:#8a6210}
 .status-pill.implemented{background:#dcf5e8;color:#18744f}
 .status-pill.declined{background:#fde8e6;color:#a73535}
+.status-pill.suspended{background:#fdf3dc;color:#8a6210}
+.status-pill.teacher{background:#e7eefb;color:#3158ad}
+.status-pill.parent{background:#efe8fb;color:#6139a8}
+.status-pill.student{background:#e7f6ef;color:#1d6f4f}
+.status-pill.accountant{background:#fdf3dc;color:#8a6210}
+.status-pill.receptionist{background:#eef2fa;color:#5b6a82}
 .academic-card[style*="cursor"] {transition:box-shadow .15s ease}
 .academic-card[style*="cursor"]:hover{border-color:#c7d3e8}
 .suggestion-response{color:#2b55a5}

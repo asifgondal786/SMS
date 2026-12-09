@@ -30,6 +30,8 @@ from app.schemas import (
     PaymentCreate,
     RegisterRequest,
     SchoolUserCreate,
+    SchoolUserImport,
+    SchoolUserUpdate,
     StudentCreate,
     StudentOut,
     SubjectCreate,
@@ -75,6 +77,7 @@ from app.modules.upgrade_models import (
     AcademicSession,
     Enrollment,
     TeacherAssignment,
+    AuditLog,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -148,6 +151,8 @@ def me(ctx=Depends(current_context)):
 @router.get("/users")
 def list_school_users(
     role: str | None = None,
+    status: str | None = None,
+    include_inactive: bool = False,
     ctx=Depends(current_context),
     db: Session = Depends(get_db),
 ):
@@ -157,10 +162,13 @@ def list_school_users(
         User, User.id == Membership.user_id
     ).filter(
         Membership.tenant_id == ctx["tenant_id"],
-        Membership.status == "active",
     )
     if role:
         query = query.filter(Membership.role == role)
+    if status:
+        query = query.filter(Membership.status == status)
+    elif not include_inactive:
+        query = query.filter(Membership.status == "active")
     rows = query.order_by(User.full_name.asc()).all()
     return [
         {
@@ -169,6 +177,8 @@ def list_school_users(
             "email": user.email,
             "role": membership.role,
             "status": membership.status,
+            "is_active": user.is_active,
+            "created_at": user.created_at.isoformat() if user.created_at else None,
         }
         for membership, user in rows
     ]
@@ -215,6 +225,161 @@ def create_school_user(
         "full_name": user.full_name,
         "role": membership.role,
         "tenant_id": membership.tenant_id,
+    }
+
+
+def _write_audit(
+    db: Session,
+    ctx: dict,
+    action: str,
+    resource_type: str,
+    resource_id: str | None,
+    metadata: dict | None = None,
+) -> None:
+    db.add(AuditLog(
+        tenant_id=ctx["tenant_id"],
+        actor_id=ctx["user"].id,
+        action=action,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        metadata_json=metadata or {},
+    ))
+
+
+@router.patch("/users/{user_id}")
+def update_school_user(
+    user_id: str,
+    payload: SchoolUserUpdate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can update users")
+    membership = db.query(Membership).filter(
+        Membership.tenant_id == ctx["tenant_id"],
+        Membership.user_id == user_id,
+    ).first()
+    user = db.query(User).filter(User.id == user_id).first() if membership else None
+    if not membership or not user:
+        raise HTTPException(404, "User not found in this school")
+    if user_id == ctx["user"].id and (
+        payload.role is not None
+        or (payload.status is not None and payload.status != membership.status)
+    ):
+        raise HTTPException(409, "You cannot change your own role or status")
+    changed = {}
+    if payload.full_name is not None and payload.full_name.strip() != user.full_name:
+        user.full_name = payload.full_name.strip()
+        changed["full_name"] = user.full_name
+    if payload.role is not None and payload.role != membership.role:
+        role = ensure_role(db, ctx["tenant_id"], payload.role, ())
+        db.query(UserRole).filter_by(
+            tenant_id=ctx["tenant_id"], user_id=user_id
+        ).delete()
+        db.add(UserRole(
+            tenant_id=ctx["tenant_id"], user_id=user_id, role_id=role.id
+        ))
+        changed["role"] = payload.role
+        membership.role = payload.role
+    if payload.status is not None and payload.status != membership.status:
+        membership.status = payload.status
+        changed["status"] = payload.status
+    if changed:
+        _write_audit(
+            db, ctx, "user.updated", "user", user.id, changed
+        )
+    db.commit()
+    db.refresh(user)
+    db.refresh(membership)
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": membership.role,
+        "status": membership.status,
+        "is_active": user.is_active,
+    }
+
+
+@router.post("/users/import")
+def import_school_users(
+    payload: SchoolUserImport,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can import users")
+    results = []
+    created = 0
+    seen: set[str] = set()
+    for index, row in enumerate(payload.rows, start=1):
+        email = row.email.lower()
+        if email in seen:
+            results.append({
+                "row": index,
+                "email": email,
+                "status": "failed",
+                "error": "Duplicate email in this import",
+            })
+            continue
+        seen.add(email)
+        if db.query(User).filter(User.email == email).first():
+            results.append({
+                "row": index,
+                "email": email,
+                "status": "failed",
+                "error": "Email already registered",
+            })
+            continue
+        try:
+            with db.begin_nested():
+                role = ensure_role(db, ctx["tenant_id"], row.role, ())
+                user = User(
+                    email=email,
+                    full_name=row.full_name.strip(),
+                    password_hash=hash_password(row.password),
+                )
+                db.add(user)
+                db.flush()
+                db.add(Membership(
+                    tenant_id=ctx["tenant_id"],
+                    user_id=user.id,
+                    role=row.role,
+                ))
+                db.add(UserRole(
+                    tenant_id=ctx["tenant_id"],
+                    user_id=user.id,
+                    role_id=role.id,
+                ))
+        except IntegrityError:
+            results.append({
+                "row": index,
+                "email": email,
+                "status": "failed",
+                "error": "Email already registered",
+            })
+            continue
+        created += 1
+        results.append({
+            "row": index,
+            "email": email,
+            "status": "created",
+            "error": "",
+        })
+    if created:
+        _write_audit(
+            db,
+            ctx,
+            "users.imported",
+            "user",
+            None,
+            {"created": created, "failed": len(results) - created},
+        )
+    db.commit()
+    return {
+        "created": created,
+        "failed": len(results) - created,
+        "results": results,
     }
 
 @router.get("/students", response_model=list[StudentOut])

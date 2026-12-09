@@ -139,6 +139,25 @@ class SchoolUserCreate(BaseModel):
 
     _password_strength = field_validator("password")(_validate_password_strength)
 
+
+class SchoolUserUpdate(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=180)
+    role: Literal["teacher", "parent", "student", "accountant", "receptionist"] | None = None
+    status: Literal["active", "suspended", "archived"] | None = None
+
+
+class SchoolUserImportRow(BaseModel):
+    email: EmailStr
+    full_name: str = Field(min_length=2, max_length=180)
+    role: Literal["teacher", "parent", "student", "accountant", "receptionist"]
+    password: str = Field(min_length=10, max_length=128)
+
+    _password_strength = field_validator("password")(_validate_password_strength)
+
+
+class SchoolUserImport(BaseModel):
+    rows: list[SchoolUserImportRow] = Field(min_length=1, max_length=500)
+
 class MessageCreate(BaseModel):
     content: str = Field(min_length=1, max_length=10000)
     message_type: str = "text"

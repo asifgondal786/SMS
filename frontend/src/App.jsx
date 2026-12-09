@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, AlertTriangle, Lightbulb } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -18,9 +18,10 @@ const complaintTransitions = {
   rejected: [],
 };
 const suggestionStatuses = ['under_review', 'planned', 'in_progress', 'implemented', 'declined'];
+const manageableRoles = ['teacher', 'parent', 'student', 'accountant', 'receptionist'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
-  ['Guardians', UserCheck], ['Teachers', Users], ['Attendance', CalendarCheck],
+  ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog], ['Attendance', CalendarCheck],
   ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
@@ -234,6 +235,20 @@ export default function App() {
   const [suggestionBusy, setSuggestionBusy] = useState(false);
   const [suggestionError, setSuggestionError] = useState('');
   const [suggestionNotice, setSuggestionNotice] = useState('');
+  const [userList, setUserList] = useState([]);
+  const [userFilterRole, setUserFilterRole] = useState('');
+  const [userFilterStatus, setUserFilterStatus] = useState('');
+  const [userIncludeInactive, setUserIncludeInactive] = useState(true);
+  const [userEmail, setUserEmail] = useState('');
+  const [userFullName, setUserFullName] = useState('');
+  const [userRole, setUserRole] = useState('teacher');
+  const [userPassword, setUserPassword] = useState('');
+  const [userEdit, setUserEdit] = useState(null);
+  const [userImportText, setUserImportText] = useState('');
+  const [userImportResults, setUserImportResults] = useState(null);
+  const [userBusy, setUserBusy] = useState(false);
+  const [userError, setUserError] = useState('');
+  const [userNotice, setUserNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -383,6 +398,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Suggestions' || !me?.role) return;
     loadSuggestions();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Users' || !me?.role) return;
+    loadUsers();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -1934,6 +1954,125 @@ export default function App() {
       setSuggestionBusy(false);
     }
   }
+  async function loadUsers(overrides) {
+    if (!token || !me?.role) return;
+    setUserBusy(true);
+    setUserError('');
+    try {
+      if (me.role !== 'school_admin') {
+        setUserList([]);
+        return;
+      }
+      const role = overrides?.role ?? userFilterRole;
+      const status = overrides?.status ?? userFilterStatus;
+      const includeInactive = overrides?.includeInactive ?? userIncludeInactive;
+      const params = new URLSearchParams();
+      if (role) params.set('role', role);
+      if (status) params.set('status', status);
+      if (includeInactive && !status) params.set('include_inactive', 'true');
+      const query = params.toString();
+      setUserList(await request(`/api/v1/users${query ? `?${query}` : ''}`));
+    } catch (error) {
+      setUserError(error.message);
+    } finally {
+      setUserBusy(false);
+    }
+  }
+  async function createUserForm(event) {
+    event.preventDefault();
+    setUserBusy(true);
+    setUserError('');
+    setUserNotice('');
+    try {
+      await request('/api/v1/users', {method: 'POST', body: JSON.stringify({
+        email: userEmail.trim(),
+        full_name: userFullName.trim(),
+        role: userRole,
+        password: userPassword,
+      })});
+      setUserNotice('User account created.');
+      setUserEmail('');
+      setUserFullName('');
+      setUserPassword('');
+      await loadUsers();
+    } catch (error) {
+      setUserError(error.message);
+    } finally {
+      setUserBusy(false);
+    }
+  }
+  function startUserEdit(item) {
+    setUserEdit({
+      id: item.id,
+      full_name: item.full_name,
+      role: manageableRoles.includes(item.role) ? item.role : item.role,
+      status: item.status,
+      editableRole: manageableRoles.includes(item.role),
+      self: item.id === me?.id,
+    });
+  }
+  async function saveUserEdit(event) {
+    event.preventDefault();
+    if (!userEdit) return;
+    setUserBusy(true);
+    setUserError('');
+    setUserNotice('');
+    try {
+      const body = {full_name: userEdit.full_name};
+      if (userEdit.editableRole) body.role = userEdit.role;
+      if (!userEdit.self) body.status = userEdit.status;
+      await request(`/api/v1/users/${userEdit.id}`, {method: 'PATCH', body: JSON.stringify(body)});
+      setUserNotice('User updated.');
+      setUserEdit(null);
+      await loadUsers();
+    } catch (error) {
+      setUserError(error.message);
+    } finally {
+      setUserBusy(false);
+    }
+  }
+  async function changeUserStatus(item, status) {
+    if (!window.confirm(`Set ${item.full_name}'s membership to ${status}?`)) return;
+    setUserBusy(true);
+    setUserError('');
+    setUserNotice('');
+    try {
+      await request(`/api/v1/users/${item.id}`, {method: 'PATCH', body: JSON.stringify({status})});
+      setUserNotice(`User set to ${status}.`);
+      await loadUsers();
+    } catch (error) {
+      setUserError(error.message);
+    } finally {
+      setUserBusy(false);
+    }
+  }
+  async function importUsersForm(event) {
+    event.preventDefault();
+    setUserBusy(true);
+    setUserError('');
+    setUserNotice('');
+    setUserImportResults(null);
+    try {
+      const lines = userImportText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+      const dataLines = lines[0]?.toLowerCase().startsWith('email') ? lines.slice(1) : lines;
+      const rows = dataLines.map(line => {
+        const [email, full_name, role, password] = line.split(',').map(cell => cell.trim());
+        return {email, full_name, role: role || 'teacher', password};
+      });
+      if (!rows.length) {
+        setUserError('Paste at least one CSV row.');
+        return;
+      }
+      const result = await request('/api/v1/users/import', {method: 'POST', body: JSON.stringify({rows})});
+      setUserImportResults(result);
+      setUserNotice(`Imported ${result.created} user(s); ${result.failed} row(s) failed.`);
+      await loadUsers();
+    } catch (error) {
+      setUserError(error.message);
+    } finally {
+      setUserBusy(false);
+    }
+  }
 
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
@@ -2271,6 +2410,65 @@ export default function App() {
                   {!teacherWorkspace.classes.length&&<div className="empty small">No active class assignments for this teacher.</div>}
                 </div>
               </>:<div className="empty small">{teacherBusy?'Loading workspace…':'Select a teacher to view their workspace.'}</div>}
+            </div>
+          </>}
+        </section>}
+        {active==='Users'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><UserCog size={30}/><b>Sign in to manage users.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><UserCog size={30}/><b>User management is for school administrators.</b><span>Teachers, parents and students can use their own workspace screens.</span></div>:<>
+            {userError&&<div className="attendance-alert error" role="alert">{userError}</div>}
+            {userNotice&&<div className="attendance-alert success" role="status">{userNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Total accounts</small><b>{userList.length}</b></div>
+              <div className="finance-stat"><small>Active</small><b>{userList.filter(item=>item.status==='active').length}</b></div>
+              <div className="finance-stat"><small>Suspended</small><b>{userList.filter(item=>item.status==='suspended').length}</b></div>
+              <div className="finance-stat"><small>Archived</small><b>{userList.filter(item=>item.status==='archived').length}</b></div>
+            </div>
+            <form className="academic-form" onSubmit={createUserForm}>
+              <label>Email<input type="email" value={userEmail} onChange={event=>setUserEmail(event.target.value)} required placeholder="name@example.com" /></label>
+              <label>Full name<input value={userFullName} onChange={event=>setUserFullName(event.target.value)} required placeholder="Display name" /></label>
+              <label>Role<select value={userRole} onChange={event=>setUserRole(event.target.value)}>{manageableRoles.map(role=><option key={role} value={role}>{role}</option>)}</select></label>
+              <label>Temporary password<input type="password" value={userPassword} onChange={event=>setUserPassword(event.target.value)} required minLength={10} placeholder="At least 10 characters" /></label>
+              <button className="primary" disabled={userBusy||!userEmail.trim()||!userFullName.trim()||userPassword.length<10}>{userBusy?'Saving…':'Create user'}</button>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>School accounts</h3><p>Manage roles and membership status. Suspended or archived accounts lose access immediately.</p></div><div className="guardian-actions"><select value={userFilterRole} onChange={event=>{setUserFilterRole(event.target.value);loadUsers({role:event.target.value});}}><option value="">All roles</option>{['school_admin','principal','teacher','parent','student','accountant','receptionist'].map(role=><option key={role} value={role}>{role}</option>)}</select><select value={userFilterStatus} onChange={event=>{setUserFilterStatus(event.target.value);loadUsers({status:event.target.value});}}><option value="">All statuses</option><option value="active">active</option><option value="suspended">suspended</option><option value="archived">archived</option></select><label className="inline-check"><input type="checkbox" checked={userIncludeInactive} onChange={event=>{setUserIncludeInactive(event.target.checked);loadUsers({includeInactive:event.target.checked});}}/> Include inactive</label><button className="outline-btn" onClick={()=>loadUsers()} disabled={userBusy}>Refresh</button></div></div>
+              <div className="academic-list">
+                {userList.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.full_name} <span className={`status-pill ${item.role==='school_admin'||item.role==='principal'?'verified':item.role}`}>{item.role}</span> <span className={`status-pill ${item.status}`}>{item.status}</span>{item.id===me?.id?' · you':''}</b><small>{item.email}{item.created_at?` · joined ${new Date(item.created_at).toLocaleDateString()}`:''}</small></div>
+                  <div className="guardian-actions">
+                    <button className="text-btn" onClick={()=>startUserEdit(item)} disabled={userBusy}>Edit</button>
+                    {item.id!==me?.id&&item.status==='active'&&<><button className="text-btn danger" onClick={()=>changeUserStatus(item,'suspended')} disabled={userBusy}>Suspend</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>Archive</button></>}
+                    {item.id!==me?.id&&item.status==='suspended'&&<><button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>Archive</button></>}
+                    {item.id!==me?.id&&item.status==='archived'&&<button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button>}
+                  </div>
+                </article>)}
+                {!userList.length&&<div className="empty small">{userBusy?'Loading…':'No accounts match these filters.'}</div>}
+              </div>
+            </div>
+            {userEdit&&<div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Edit account</h3><p>Role or status changes are audited and take effect on the next request.</p></div><button className="text-btn" onClick={()=>setUserEdit(null)}>Close</button></div>
+              <form className="academic-form" onSubmit={saveUserEdit}>
+                <label>Full name<input value={userEdit.full_name} onChange={event=>setUserEdit({...userEdit, full_name:event.target.value})} required /></label>
+                <label>Role<select value={userEdit.role} onChange={event=>setUserEdit({...userEdit, role:event.target.value})} disabled={!userEdit.editableRole}>{userEdit.editableRole?manageableRoles.map(role=><option key={role} value={role}>{role}</option>):<option value={userEdit.role}>{userEdit.role}</option>}</select></label>
+                <label>Status<select value={userEdit.status} onChange={event=>setUserEdit({...userEdit, status:event.target.value})} disabled={userEdit.self}>{['active','suspended','archived'].map(status=><option key={status} value={status}>{status}</option>)}</select></label>
+                <button className="primary" disabled={userBusy||!userEdit.full_name.trim()}>{userBusy?'Saving…':'Save changes'}</button>
+              </form>
+            </div>}
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Bulk CSV import</h3><p>One row per account: email, full name, role, temporary password.</p></div></div>
+              <form className="academic-form" onSubmit={importUsersForm}>
+                <label className="wide">CSV rows<textarea value={userImportText} onChange={event=>setUserImportText(event.target.value)} rows={4} placeholder={'email,full_name,role,password\nteacher1@example.com,Teacher One,teacher,SecurePassword123!'} /></label>
+                <button className="primary" disabled={userBusy||!userImportText.trim()}>{userBusy?'Importing…':'Import users'}</button>
+              </form>
+              {userImportResults&&<div className="academic-list">
+                <div className="finance-summary">
+                  <div className="finance-stat"><small>Created</small><b>{userImportResults.created}</b></div>
+                  <div className="finance-stat"><small>Failed</small><b>{userImportResults.failed}</b></div>
+                </div>
+                {userImportResults.results.map(row=><article className="academic-card" key={`${row.row}-${row.email}`}>
+                  <div className="grow"><b>Row {row.row} <span className={`status-pill ${row.status==='created'?'active':'rejected'}`}>{row.status}</span></b><small>{row.email}{row.error?` · ${row.error}`:''}</small></div>
+                </article>)}
+              </div>}
             </div>
           </>}
         </section>}
@@ -2633,7 +2831,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
