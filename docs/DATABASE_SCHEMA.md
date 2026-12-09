@@ -120,6 +120,18 @@ Core relationships:
   subject of that class. `(tenant_id, teacher_user_id, class_id, subject_id)` is
   unique; archived rows are reactivated on re-assignment. It drives the teacher
   workspace rosters and workload counts.
+- `complaints` carries a globally unique, non-guessable `tracking_code`,
+  submitter, category, priority, confidentiality and assignment. Visibility is
+  role- and assignment-scoped: managers see all, officers see assigned rows,
+  submitters see their own, and other staff see only non-confidential rows.
+- `complaint_history` is the immutable status/assignment/action log. Rows with
+  `action = internal_note` are manager-only; `action = reply` is parent-visible.
+  The status transition graph is enforced by the API.
+- `suggestions` stores category, title, body, anonymous display, moderation
+  status, `published`, and the official `response`/`responded_at` fields added
+  in migration `012`. Unpublished suggestions are manager-only.
+- `suggestion_votes` has a database-level unique constraint on
+  `(tenant_id, suggestion_id, user_id)` so one authenticated user votes once.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
 sections as first-class records, attendance_sessions,

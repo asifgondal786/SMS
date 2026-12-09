@@ -24,6 +24,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Academic structure: tenant-scoped campuses and academic sessions with a single active session, campus/session-bound classes, per-session student enrollments with idempotent bulk enrolment, withdrawal that clears the current class, reactivation of withdrawn rows on re-enrolment, archived-session enrollment blocking, teacher read-only structure visibility, parent/student enrollment history, and an Academics screen for staff, parents and students.
 - P1 Guardian links & parent portal: pending/verified/rejected/revoked parent-student links with admin approval, rejection, revocation and reactivation, admin parent-account listing for the picker, parent portal access that follows verification (revoking a link removes access immediately), read-only guardian visibility for teachers and parents, and a Guardians screen for administrators, teachers and parents.
 - P1 Teacher workspace: admin-managed teacher assignments to classes with an optional subject (class/subject validation, duplicate protection, archive and reactivation), teacher-scoped assignment lists, a per-teacher workspace with assigned classes, subject names, student rosters and homework/exam/correction workload counts, principal read-only staff views, parent/student denial, and a Teachers screen for administrators, principals and teachers.
+- P1 Complaints and suggestions: complaint submission with tracking codes, manager assignment, server-enforced status transitions, internal notes versus parent-visible replies, submitter reopening with a reason, staff visibility scoped by assignment/confidentiality, and a Complaints screen; moderated suggestions with roadmap statuses, publish/unpublish, anonymous display, official responses, database-enforced one-vote-per-user and a Suggestions screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -394,11 +395,51 @@ the browser at a 611px mobile viewport with no unexpected console errors:
   the live school's teachers; the same flows are covered by backend tests and
   the local live UI QA pass.
 
+## Validation record — 2026-12-08 (P1 Complaints & Suggestions)
+
+- Backend Python compilation: passed.
+- Backend pytest: **57 tests passed** (54 existing + 3 complaint/suggestion
+  tests). The new tests cover complaint submit/list scoping, manager
+  assignment, server-enforced status transitions, internal-note versus
+  parent-reply visibility, submitter reopening, non-confidential staff
+  visibility, suggestion moderation, published-only listing, anonymous author
+  hiding, vote uniqueness and cross-tenant isolation.
+- Frontend production build: passed with Vite; Complaints and Suggestions
+  screens added to the sidebar.
+- Alembic head: `012` (`suggestions.response`, `suggestions.responded_at` and
+  `ix_suggestion_tenant_published`).
+- Migration chain `001` → `012` verified on a temporary SQLite database.
+
+### Live UI QA — 2026-12-08 (complaints & suggestions, dummy local school)
+
+The Complaints and Suggestions screens were exercised through the browser at a
+611px mobile viewport with no unexpected console errors:
+
+- Parent: submitted a complaint, saw only their own complaint, opened the
+  detail, confirmed no manager controls were shown, and after resolution
+  confirmed internal notes stayed hidden while the parent-visible reply
+  appeared; reopened the complaint with a reason.
+- Admin: saw all complaints, assigned the complaint to a teacher, saved an
+  internal note and a parent reply, and confirmed the summary/history updated.
+- Teacher: saw only the assigned complaint, confirmed internal notes and replies
+  were both visible with no assignment form, and moved the complaint to
+  `action_taken` then `resolved`.
+- Suggestions: parent submitted a suggestion that stayed unpublished until
+  moderation; admin enabled "Include unpublished", published it with a `planned`
+  status and official response; parent then saw it and voted, with the vote
+  button disappearing and counts updating. An anonymous suggestion displayed
+  "Anonymous" to parents without leaking the author's name.
+
+### Production smoke — pending (P1 Complaints & Suggestions)
+
+- Production migration through `012`, Vercel deployment and public smoke checks
+  are recorded after they are run.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
-- full complaint assignment/status history and attachment private-storage workflows;
+- complaint attachment private-storage workflows and overdue/escalation tracking (assignment/status history and internal notes are implemented);
 - WebSocket messaging and removed-member history enforcement;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);

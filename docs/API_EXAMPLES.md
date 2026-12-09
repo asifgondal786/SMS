@@ -636,3 +636,48 @@ Returns the caller's own workspace when the caller is a teacher. Staff with
 otherwise). The response contains the teacher profile, active assigned classes
 with their subject names and student rosters, and workload counts
 (`assigned_classes`, `students`, `homework`, `exams`, `pending_corrections`).
+
+## Complaints and suggestions
+
+Complaint managers are `school_admin` and `principal`. Assigned officers (any
+active staff member) can add notes and move their assigned complaint forward;
+only managers can assign or reject. Submitters see their own complaints, staff
+see non-confidential complaints plus anything assigned to them, and managers
+see all complaints in the school.
+
+### Submit and read complaints
+- POST `/api/v1/complaints` with `category`, `title`, `description`, optional
+  `priority` and `confidential` (default `true`). The response includes a
+  non-guessable `tracking_code` and the initial `submitted` status.
+- GET `/api/v1/complaints` supports `status`, `category` and manager-only
+  `assigned_to` filters.
+- GET `/api/v1/complaints/{id}` returns the complaint plus `history`. Internal
+  notes (`action: internal_note`) are hidden from the submitter unless the
+  caller is a manager; parent-visible replies use `action: reply`.
+
+### Manage complaints
+- POST `/api/v1/complaints/{id}/status` accepts a target status. Transitions are
+  enforced on the server: `submitted → under_review/assigned/rejected`,
+  `under_review → assigned/action_taken/resolved/rejected`,
+  `assigned → under_review/action_taken/resolved`,
+  `action_taken → resolved/reopened`, `resolved → reopened`,
+  `reopened → under_review/assigned/resolved`. `assigned` and `rejected` are
+  manager-only; other transitions are allowed for managers or the assigned
+  officer.
+- POST `/api/v1/complaints/{id}/assign` with `assigned_to` (active staff user).
+- POST `/api/v1/complaints/{id}/notes` with `note` and `visibility`
+  (`internal` or `parent`).
+- POST `/api/v1/complaints/{id}/reopen` with `reason`; only the submitter can
+  reopen a complaint in `action_taken`, `resolved` or `rejected`.
+
+### Submit and moderate suggestions
+- POST `/api/v1/suggestions` with `category`, `title`, `description` and the
+  `anonymous` display flag. New suggestions start unpublished and
+  `under_review`.
+- GET `/api/v1/suggestions` lists published suggestions with vote counts and the
+  caller's `has_voted` state. Managers may pass `include_unpublished=true`.
+- POST `/api/v1/suggestions/{id}/vote` records one vote per authenticated user;
+  duplicates return HTTP 409. Anonymous suggestions return `author_name: null`.
+- POST `/api/v1/suggestions/{id}/moderate` (managers only) accepts `status`
+  (`under_review`, `planned`, `in_progress`, `implemented`, `declined`),
+  `published` and `response`. Setting a response records `responded_at`.
