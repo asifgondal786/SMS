@@ -27,10 +27,11 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Complaints and suggestions: complaint submission with tracking codes, manager assignment, server-enforced status transitions, internal notes versus parent-visible replies, submitter reopening with a reason, staff visibility scoped by assignment/confidentiality, and a Complaints screen; moderated suggestions with roadmap statuses, publish/unpublish, anonymous display, official responses, database-enforced one-vote-per-user and a Suggestions screen.
 - Admin user lifecycle: admin-only user listing with role/status filters, account creation, full-name/role/membership-status updates, suspend/restore/archive with immediate access loss, self role/status protection, audited changes, bulk CSV import with per-row results, and a Users screen.
 - Admin audit log: admin-only tenant-scoped audit search with action/resource-type/actor/date filters and free-text search, newest-first pagination, credential/secret field redaction, CSV export capped at 5,000 rows, an `audit.exported` trail event, and an Audit Log screen.
+- Admin delegation center: admin-only permission catalogue, school-scoped grants with mandatory reasons and optional expiry, grantor-limit/self/duplicate/cross-tenant validation, immediate revoke and expiry enforcement, grantee visibility of their own delegated permissions, audit events, and a Delegations screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
-- Custom roles/permission matrix, delegation center and school-settings screens.
+- Custom roles/permission matrix and school-settings screens, plus class/resource-scoped delegation enforcement (school scope is implemented).
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
@@ -528,6 +529,37 @@ console errors:
 - Authenticated production audit reads/exports were not exercised to avoid
   exporting live school data; the flows are covered by backend tests and the
   local live UI QA pass.
+
+## Validation record — 2026-12-09 (Delegation Center)
+
+- Backend Python compilation: passed.
+- Backend pytest: **64 tests passed** (62 existing + 2 delegation tests). The new
+  tests cover the permission catalogue, admin-only management, grantee
+  visibility, real delegated `parents.create` access, duplicate/unknown/self/
+  past-expiry/cross-tenant rejection, immediate revoke effect, expired-row
+  filtering (including naive SQLite timestamps) and delegation audit records.
+- Frontend production build: passed with Vite; Delegations screen added.
+- Migration `013` adds `delegated_permissions.reason`; the Alembic head is `013`.
+- Expiry handling was corrected so a stored naive `expires_at` is treated as UTC
+  instead of remaining active forever.
+
+### Live UI QA — 2026-12-09 (delegation center, dummy local school)
+
+The Delegations screen was exercised through the browser with no unexpected
+console errors:
+
+- Admin: saw the 12-code permission catalogue and active school accounts,
+  granted `parents.create` to an accountant with a reason and future expiry,
+  saw the active card, then revoked it with a confirmation prompt and saw the
+  revoked status and counters update.
+- Grantee: saw only their own delegated permission and reason while active, and
+  the permission disappeared (record retained as revoked) after the admin
+  revoked it.
+
+### Production smoke — pending (Delegation Center)
+
+- Migration `013`, Vercel deployment and public smoke checks are recorded after
+  they are run.
 
 ## Honest remaining limitations
 

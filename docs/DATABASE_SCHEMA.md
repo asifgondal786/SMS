@@ -132,6 +132,10 @@ Core relationships:
   in migration `012`. Unpublished suggestions are manager-only.
 - `suggestion_votes` has a database-level unique constraint on
   `(tenant_id, suggestion_id, user_id)` so one authenticated user votes once.
+- `delegated_permissions` stores grantor, grantee, permission code, scope,
+  `reason` (migration `013`), `expires_at` and `revoked_at`. Effective
+  permissions include only active, unexpired, unrevoked rows; naive SQLite
+  timestamps are treated as UTC.
 - `audit_logs` records admin user-lifecycle changes (`user.updated`,
   `users.imported`), audit exports (`audit.exported`) and other admin actions
   with actor, tenant, resource and changed-field metadata. Reads are tenant-scoped

@@ -718,3 +718,25 @@ the caller's tenant.
   listing and the CSV.
 - Each export writes an `audit.exported` event with the applied action filter
   and exported row count.
+
+## Delegation center
+
+Only `school_admin` can grant, list or revoke school delegations. A delegation
+grants one permission code to one active tenant member at school scope, with an
+optional future expiry and a mandatory reason.
+
+- GET `/api/v1/access/permissions` returns the permission codes available in the
+  school.
+- GET `/api/v1/delegations` lists the tenant's delegations with grantor, grantee,
+  reason, expiry and `active`/`expired`/`revoked` status.
+- GET `/api/v1/delegations/me` lets any authenticated member see their own
+  delegations and currently active permission codes.
+- POST `/api/v1/delegations` accepts `grantee_id`, `permission_code`,
+  `scope_type` (`school` only), optional `expires_at` and `reason`. Unknown
+  permission codes, self-grants, past expiries and grantees outside the school
+  are rejected; a second active delegation for the same grantee and permission
+  returns 409. Grants are audited as `delegation.granted`.
+- POST `/api/v1/delegations/{id}/revoke` sets `revoked_at` immediately and audits
+  `delegation.revoked`; repeated revocation returns 409.
+- Delegated permissions take effect on the next request. Class/resource scope is
+  not yet enforced, so only school scope is accepted.
