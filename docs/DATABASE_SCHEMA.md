@@ -132,6 +132,11 @@ Core relationships:
   in migration `012`. Unpublished suggestions are manager-only.
 - `suggestion_votes` has a database-level unique constraint on
   `(tenant_id, suggestion_id, user_id)` so one authenticated user votes once.
+- `tenant_settings` (migration `014`) stores one row per tenant with `timezone`,
+  `default_language`, `attendance_allow_future`, `complaint_sla_hours` (1-720),
+  `complaint_rejection_enabled`, `updated_by` and `updated_at`. Defaults are UTC,
+  English, future attendance blocked, a 48-hour complaint SLA and rejection
+  enabled.
 - `delegated_permissions` stores grantor, grantee, permission code, scope,
   `reason` (migration `013`), `expires_at` and `revoked_at`. Effective
   permissions include only active, unexpired, unrevoked rows; naive SQLite

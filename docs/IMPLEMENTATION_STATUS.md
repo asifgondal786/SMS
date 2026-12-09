@@ -28,10 +28,11 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Admin user lifecycle: admin-only user listing with role/status filters, account creation, full-name/role/membership-status updates, suspend/restore/archive with immediate access loss, self role/status protection, audited changes, bulk CSV import with per-row results, and a Users screen.
 - Admin audit log: admin-only tenant-scoped audit search with action/resource-type/actor/date filters and free-text search, newest-first pagination, credential/secret field redaction, CSV export capped at 5,000 rows, an `audit.exported` trail event, and an Audit Log screen.
 - Admin delegation center: admin-only permission catalogue, school-scoped grants with mandatory reasons and optional expiry, grantor-limit/self/duplicate/cross-tenant validation, immediate revoke and expiry enforcement, grantee visibility of their own delegated permissions, audit events, and a Delegations screen.
+- School settings: tenant-scoped timezone, default language, future-attendance policy, complaint SLA and complaint-rejection policy, readable by any member and editable through `school.settings.update` (admin or delegated), with audited updates, enforced attendance/complaint rules, overdue badges and a Settings screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
-- Custom roles/permission matrix and school-settings screens, plus class/resource-scoped delegation enforcement (school scope is implemented).
+- Custom roles/permission matrix, plus class/resource-scoped delegation enforcement (school scope is implemented).
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
@@ -573,6 +574,37 @@ console errors:
 - Authenticated production grants/revocations were not exercised to avoid
   altering live school access; the flows are covered by backend tests and the
   local live UI QA pass.
+
+## Validation record — 2026-12-09 (School Settings)
+
+- Backend Python compilation: passed.
+- Backend pytest: **66 tests passed** (64 existing + 2 school-settings tests).
+  The new tests cover settings defaults and tenant isolation, admin/delegated
+  update permissions with teacher denial, timezone and SLA validation, the
+  future-attendance guard, complaint SLA/overdue calculation, the complaint
+  rejection policy and `settings.updated` auditing.
+- Frontend production build: passed with Vite; Settings screen and complaint
+  overdue badges added.
+- Migration `014` adds the `tenant_settings` table; the Alembic head is `014`.
+
+### Live UI QA — 2026-12-09 (school settings, dummy local school)
+
+The Settings screen was exercised through the browser with no unexpected
+console errors:
+
+- Admin: saw the default policy (UTC, English, 48-hour SLA, future attendance
+  blocked, rejection allowed), saved Asia/Karachi, Urdu, a 72-hour SLA, future
+  attendance allowed and rejection disabled, saw the summary and language
+  switch update, and confirmed the values persisted after a reload.
+- Complaints: with rejection disabled the "rejected" filter option disappeared,
+  and a complaint backdated past the 72-hour SLA showed the overdue badge.
+- Teacher: saw the policy and summary read-only, with every field disabled and
+  no save button.
+
+### Production smoke — pending (School Settings)
+
+- Migration `014`, Vercel deployment and public smoke checks are recorded after
+  they are run.
 
 ## Honest remaining limitations
 

@@ -740,3 +740,27 @@ optional future expiry and a mandatory reason.
   `delegation.revoked`; repeated revocation returns 409.
 - Delegated permissions take effect on the next request. Class/resource scope is
   not yet enforced, so only school scope is accepted.
+
+## School settings
+
+School settings are tenant-scoped and readable by any authenticated member.
+Updates require the `school.settings.update` permission, which school
+administrators hold by default and can also delegate.
+
+- GET `/api/v1/settings` returns `timezone`, `default_language`,
+  `attendance_allow_future`, `complaint_sla_hours`,
+  `complaint_rejection_enabled`, `updated_by` and `updated_at`. A missing row is
+  created with the defaults: `UTC`, `en`, future attendance blocked, 48-hour
+  complaint SLA and complaint rejection enabled.
+- PATCH `/api/v1/settings` accepts any subset of `timezone` (a valid IANA zone),
+  `default_language` (`en`/`ur`), `attendance_allow_future` (boolean),
+  `complaint_sla_hours` (1-720) and `complaint_rejection_enabled` (boolean).
+  Unknown timezones and out-of-range values return 422; changes are audited as
+  `settings.updated`.
+- Future-dated attendance is rejected with 422 unless
+  `attendance_allow_future` is enabled. The attendance day is evaluated in the
+  school timezone.
+- Complaint detail/list responses include `sla_hours` and an `overdue` flag when
+  a non-resolved, non-rejected complaint has passed the SLA window. Rejecting a
+  complaint returns 422 when `complaint_rejection_enabled` is false.
+- The default language is applied when a signed-in user loads the workspace.

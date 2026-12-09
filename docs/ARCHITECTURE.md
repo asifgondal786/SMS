@@ -19,6 +19,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - Admin-managed school user lifecycle (role/membership status, suspension and archiving, audited changes) with bulk CSV account import
 - Admin-only tenant-scoped audit log search with action/resource/actor/date/text filters, metadata redaction, paginated results and redacted CSV export
 - Admin delegation center with permission catalogue, school-scoped grants, mandatory reasons, expiry/revocation enforcement and grantee visibility of their own delegated permissions
+- Tenant school settings (timezone, default language, future-attendance policy, complaint SLA and rejection policy) with delegated `school.settings.update`, audited changes and rule enforcement in attendance and complaints
 - Provider-independent notification delivery (`disabled`/`mock`/SMTP/webhook) with an in-app notification center and queued retries
 
 ## Tenancy
