@@ -513,9 +513,21 @@ console errors:
 - Teacher: received the administrator-only empty state with no audit data or
   forms.
 
-### Production smoke — pending (Admin Audit Log)
+### Production smoke — 2026-12-09 (Admin Audit Log)
 
-- Vercel deployment and public smoke checks are recorded after they are run.
+- Vercel production served the new frontend bundle (`index-Bkms_8sR.js`) on the
+  production alias; the bundle contains `/api/v1/audit-logs`,
+  `/api/v1/audit-logs/export`, "Audit trail", "Export CSV", "Matching events"
+  and the administrator-only empty-state copy.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `GET /api/v1/audit-logs` and `GET /api/v1/audit-logs/export` return 401
+  without a token, confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- No migration was required: the feature reads and appends to the existing
+  `audit_logs` table, so production remains at Alembic head `012`.
+- Authenticated production audit reads/exports were not exercised to avoid
+  exporting live school data; the flows are covered by backend tests and the
+  local live UI QA pass.
 
 ## Honest remaining limitations
 
