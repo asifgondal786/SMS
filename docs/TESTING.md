@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 60 tests:
+The current suite contains 62 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -69,6 +69,10 @@ The current suite contains 60 tests:
   full-name/role/status updates, immediate suspension behaviour, self role/status
   protection, non-admin denial, CSV import row results with duplicate handling,
   audit records and cross-tenant isolation.
+- `test_audit_logs.py` — admin-only audit listing and export, action/resource/
+  actor/date/text filters, pagination, metadata redaction for password/token/
+  secret fields, tenant isolation, CSV export headers and content, and the
+  `audit.exported` trail event.
 
 ## Frontend
 

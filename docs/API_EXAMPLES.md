@@ -700,3 +700,21 @@ cannot change their own role or membership status.
   `failed` and a per-row `results` list; duplicate emails (within the import or
   already registered) fail only that row, and successful rows are audited as
   `users.imported`.
+
+## Audit log
+
+Only `school_admin` can read or export audit logs, and every query is scoped to
+the caller's tenant.
+
+- GET `/api/v1/audit-logs` accepts `action`, `resource_type`, `actor_id`, `q`
+  (matches action, resource type/id, actor name or actor email), `date_from`,
+  `date_to`, `limit` (maximum 200, default 50) and `offset`. It returns `total`,
+  `limit`, `offset` and newest-first `items` with the actor summary, resource,
+  IP address and metadata.
+- GET `/api/v1/audit-logs/export` accepts the same filters and returns a
+  UTF-8 CSV attachment (maximum 5,000 rows) with the same fields. Keys containing
+  `password`, `token`, `secret`, `authorization`, `api_key`, `apikey`,
+  `credential` or `private_key` are replaced with `[redacted]` in both the
+  listing and the CSV.
+- Each export writes an `audit.exported` event with the applied action filter
+  and exported row count.

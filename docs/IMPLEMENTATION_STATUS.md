@@ -26,10 +26,11 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P1 Teacher workspace: admin-managed teacher assignments to classes with an optional subject (class/subject validation, duplicate protection, archive and reactivation), teacher-scoped assignment lists, a per-teacher workspace with assigned classes, subject names, student rosters and homework/exam/correction workload counts, principal read-only staff views, parent/student denial, and a Teachers screen for administrators, principals and teachers.
 - P1 Complaints and suggestions: complaint submission with tracking codes, manager assignment, server-enforced status transitions, internal notes versus parent-visible replies, submitter reopening with a reason, staff visibility scoped by assignment/confidentiality, and a Complaints screen; moderated suggestions with roadmap statuses, publish/unpublish, anonymous display, official responses, database-enforced one-vote-per-user and a Suggestions screen.
 - Admin user lifecycle: admin-only user listing with role/status filters, account creation, full-name/role/membership-status updates, suspend/restore/archive with immediate access loss, self role/status protection, audited changes, bulk CSV import with per-row results, and a Users screen.
+- Admin audit log: admin-only tenant-scoped audit search with action/resource-type/actor/date filters and free-text search, newest-first pagination, credential/secret field redaction, CSV export capped at 5,000 rows, an `audit.exported` trail event, and an Audit Log screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
-- Custom roles/permission matrix, delegation center, audit search/export UI and school-settings screens.
+- Custom roles/permission matrix, delegation center and school-settings screens.
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
@@ -488,6 +489,33 @@ with no unexpected console errors:
 - Authenticated production account edits were not exercised to avoid altering
   the live school's data; the flows are covered by backend tests and the local
   live UI QA pass.
+
+## Validation record — 2026-12-09 (Admin Audit Log)
+
+- Backend Python compilation: passed.
+- Backend pytest: **62 tests passed** (60 existing + 2 audit-log tests). The new
+  tests cover admin-only listing/export, action/resource/date/text filters,
+  pagination, metadata redaction for password/token/secret fields, tenant
+  isolation, CSV headers/content and the `audit.exported` trail event.
+- Frontend production build: passed with Vite; Audit Log screen added.
+- No schema migration is required: the feature reads and appends to the existing
+  `audit_logs` table, so the Alembic head remains `012`.
+
+### Live UI QA — 2026-12-09 (audit log, dummy local school)
+
+The Audit Log screen was exercised through the browser with no unexpected
+console errors:
+
+- Admin: saw the existing `user.updated`/`users.imported` events with actor,
+  resource, IP and metadata, filtered to `user.updated` (2 matches), exported the
+  filtered CSV and received `text/csv` with redacted metadata, and confirmed the
+  export notice.
+- Teacher: received the administrator-only empty state with no audit data or
+  forms.
+
+### Production smoke — pending (Admin Audit Log)
+
+- Vercel deployment and public smoke checks are recorded after they are run.
 
 ## Honest remaining limitations
 
