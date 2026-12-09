@@ -430,10 +430,21 @@ The Complaints and Suggestions screens were exercised through the browser at a
   button disappearing and counts updating. An anonymous suggestion displayed
   "Anonymous" to parents without leaking the author's name.
 
-### Production smoke — pending (P1 Complaints & Suggestions)
+### Production smoke — 2026-12-09 (P1 Complaints & Suggestions)
 
-- Production migration through `012`, Vercel deployment and public smoke checks
-  are recorded after they are run.
+- Production migration applied through `012` using the Supabase session-mode
+  pooler; `alembic current` reports `012 (head)`, and `suggestions` now has
+  `response`/`responded_at` plus `ix_suggestion_tenant_published`.
+- Vercel production served the new frontend bundle (`index-C1cijmos.js`) on the
+  production alias; the bundle contains the complaint/suggestion API paths and
+  the Complaints/Suggestions screen controls.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `/api/v1/complaints` and `/api/v1/suggestions` return 401 without a token,
+  confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production complaint/suggestion flows were not exercised to
+  avoid altering the live school's data; the same flows are covered by backend
+  tests and the local live UI QA pass.
 
 ## Honest remaining limitations
 
