@@ -1107,25 +1107,17 @@ def submit_complaint(payload: dict, ctx=Depends(current_context), db: Session = 
 
 @router.get("/complaints/{complaint_id}")
 def get_complaint(complaint_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)):
-    row = db.query(Complaint).filter(
-        Complaint.id == complaint_id,
-        Complaint.tenant_id == ctx["tenant_id"],
-    ).first()
-    if not row:
-        raise HTTPException(404, "Complaint not found")
-    can_admin = "complaints.resolve" in effective_permissions(db, ctx)
-    if row.submitted_by != ctx["user"].id and row.assigned_to != ctx["user"].id and not can_admin:
-        raise HTTPException(403, "Complaint is not visible")
-    return {
-        "id": row.id,
-        "tracking_code": row.tracking_code,
-        "category": row.category,
-        "title": row.title,
-        "description": row.description,
-        "priority": row.priority,
-        "status": row.status,
-        "confidential": row.confidential,
+    row = _complaint_or_404(complaint_id, ctx, db)
+    manager = _complaint_manager(ctx)
+    names = {
+        item.id: item.full_name
+        for item in db.query(User).filter(
+            User.id.in_({row.submitted_by, row.assigned_to} - {None})
+        ).all()
     }
+    data = _complaint_row(db, row, names)
+    data["history"] = _complaint_history_data(db, row.id, ctx, manager)
+    return data
 
 
 @router.post("/suggestions")
@@ -1164,6 +1156,372 @@ def vote_suggestion(suggestion_id: str, ctx=Depends(current_context), db: Sessio
         db.rollback()
         raise HTTPException(409, "Vote already submitted")
     return {"suggestion_id": suggestion.id, "voted": True}
+
+
+# ---------------------------------------------------------------------------
+# Complaint and suggestion dashboards
+# ---------------------------------------------------------------------------
+
+COMPLAINT_MANAGER_ROLES = ("school_admin", "principal")
+COMPLAINT_STAFF_ROLES = ("school_admin", "principal", "teacher")
+COMPLAINT_TRANSITIONS = {
+    "submitted": {"under_review", "assigned", "rejected"},
+    "under_review": {"assigned", "action_taken", "resolved", "rejected"},
+    "assigned": {"under_review", "action_taken", "resolved"},
+    "action_taken": {"resolved", "reopened"},
+    "resolved": {"reopened"},
+    "reopened": {"under_review", "assigned", "resolved"},
+    "rejected": set(),
+}
+SUGGESTION_STATUSES = ("under_review", "planned", "in_progress", "implemented", "declined")
+
+
+def _complaint_manager(ctx: dict) -> bool:
+    return ctx["membership"].role in COMPLAINT_MANAGER_ROLES
+
+
+def _complaint_row(db: Session, row: Complaint, names: dict[str, str]) -> dict:
+    return {
+        "id": row.id,
+        "tracking_code": row.tracking_code,
+        "category": row.category,
+        "title": row.title,
+        "description": row.description,
+        "priority": row.priority,
+        "status": row.status,
+        "confidential": row.confidential,
+        "assigned_to": row.assigned_to,
+        "assigned_name": names.get(row.assigned_to or "", ""),
+        "submitted_by": row.submitted_by,
+        "submitter_name": names.get(row.submitted_by, ""),
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+def _complaint_visible(row: Complaint, ctx: dict, manager: bool) -> bool:
+    if manager or row.submitted_by == ctx["user"].id or row.assigned_to == ctx["user"].id:
+        return True
+    if not row.confidential and ctx["membership"].role in COMPLAINT_STAFF_ROLES:
+        return True
+    return False
+
+
+def _complaint_or_404(complaint_id: str, ctx: dict, db: Session) -> Complaint:
+    row = db.query(Complaint).filter(
+        Complaint.id == complaint_id,
+        Complaint.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Complaint not found")
+    if not _complaint_visible(row, ctx, _complaint_manager(ctx)):
+        raise HTTPException(403, "Complaint is not visible")
+    return row
+
+
+def _complaint_history_data(
+    db: Session, complaint_id: str, ctx: dict, manager: bool
+) -> list[dict]:
+    rows = db.query(ComplaintHistory).filter(
+        ComplaintHistory.tenant_id == ctx["tenant_id"],
+        ComplaintHistory.complaint_id == complaint_id,
+    ).order_by(ComplaintHistory.created_at.asc()).all()
+    actor_ids = {row.actor_id for row in rows}
+    names = {
+        item.id: item.full_name
+        for item in db.query(User).filter(User.id.in_(actor_ids)).all()
+    } if actor_ids else {}
+    submitter = db.query(Complaint).filter(
+        Complaint.id == complaint_id,
+        Complaint.tenant_id == ctx["tenant_id"],
+    ).first()
+    is_submitter = bool(submitter and submitter.submitted_by == ctx["user"].id)
+    data = []
+    for row in rows:
+        internal = row.action == "internal_note"
+        if internal and is_submitter and not manager:
+            continue
+        data.append({
+            "id": row.id,
+            "action": row.action,
+            "note": row.note,
+            "actor_name": names.get(row.actor_id, ""),
+            "visibility": "internal" if internal else "parent",
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        })
+    return data
+
+
+@router.get("/complaints")
+def list_complaints(
+    status: str | None = None,
+    category: str | None = None,
+    assigned_to: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    manager = _complaint_manager(ctx)
+    query = db.query(Complaint).filter(Complaint.tenant_id == ctx["tenant_id"])
+    if manager:
+        pass
+    elif role in COMPLAINT_STAFF_ROLES:
+        query = query.filter(Complaint.assigned_to == ctx["user"].id)
+    else:
+        query = query.filter(Complaint.submitted_by == ctx["user"].id)
+    if status:
+        query = query.filter(Complaint.status == status)
+    if category:
+        query = query.filter(Complaint.category == category)
+    if assigned_to:
+        if not manager:
+            raise HTTPException(403, "Only managers can filter by assignee")
+        query = query.filter(Complaint.assigned_to == assigned_to)
+    rows = query.order_by(Complaint.created_at.desc()).all()
+    user_ids = {row.submitted_by for row in rows} | {
+        row.assigned_to for row in rows if row.assigned_to
+    }
+    names = {
+        item.id: item.full_name
+        for item in db.query(User).filter(User.id.in_(user_ids)).all()
+    } if user_ids else {}
+    return [_complaint_row(db, row, names) for row in rows]
+
+
+@router.post("/complaints/{complaint_id}/status")
+def update_complaint_status(
+    complaint_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _complaint_or_404(complaint_id, ctx, db)
+    manager = _complaint_manager(ctx)
+    if not manager and row.assigned_to != ctx["user"].id:
+        raise HTTPException(403, "Only managers or the assigned officer can change status")
+    target = (payload.get("status") or "").strip()
+    if target not in COMPLAINT_TRANSITIONS.get(row.status, set()):
+        raise HTTPException(409, f"Cannot move complaint from {row.status} to {target or 'unknown'}")
+    if target in ("assigned", "rejected") and not manager:
+        raise HTTPException(403, "Only managers can assign or reject complaints")
+    row.status = target
+    db.add(ComplaintHistory(
+        tenant_id=ctx["tenant_id"],
+        complaint_id=row.id,
+        actor_id=ctx["user"].id,
+        action=f"status:{target}",
+        note=(payload.get("note") or "").strip(),
+    ))
+    db.commit()
+    db.refresh(row)
+    names = {
+        item.id: item.full_name
+        for item in db.query(User).filter(
+            User.id.in_({row.submitted_by, row.assigned_to} - {None})
+        ).all()
+    }
+    return _complaint_row(db, row, names)
+
+
+@router.post("/complaints/{complaint_id}/assign")
+def assign_complaint(
+    complaint_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if not _complaint_manager(ctx):
+        raise HTTPException(403, "Only managers can assign complaints")
+    row = _complaint_or_404(complaint_id, ctx, db)
+    assignee_id = payload.get("assigned_to") or ""
+    membership = db.query(Membership).filter(
+        Membership.tenant_id == ctx["tenant_id"],
+        Membership.user_id == assignee_id,
+        Membership.status == "active",
+    ).first()
+    if not membership or membership.role not in COMPLAINT_STAFF_ROLES:
+        raise HTTPException(404, "Staff member not found in this school")
+    if row.status not in ("submitted", "under_review", "assigned", "reopened"):
+        raise HTTPException(409, "Complaints can only be assigned before resolution")
+    row.assigned_to = assignee_id
+    row.status = "assigned"
+    db.add(ComplaintHistory(
+        tenant_id=ctx["tenant_id"],
+        complaint_id=row.id,
+        actor_id=ctx["user"].id,
+        action="assigned",
+        note=(payload.get("note") or "").strip(),
+    ))
+    db.commit()
+    db.refresh(row)
+    names = {
+        item.id: item.full_name
+        for item in db.query(User).filter(
+            User.id.in_({row.submitted_by, row.assigned_to} - {None})
+        ).all()
+    }
+    return _complaint_row(db, row, names)
+
+
+@router.post("/complaints/{complaint_id}/notes")
+def add_complaint_note(
+    complaint_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _complaint_or_404(complaint_id, ctx, db)
+    manager = _complaint_manager(ctx)
+    if not manager and row.assigned_to != ctx["user"].id:
+        raise HTTPException(403, "Only managers or the assigned officer can add notes")
+    note = (payload.get("note") or "").strip()
+    if not note:
+        raise HTTPException(422, "Note text is required")
+    visibility = payload.get("visibility", "internal")
+    if visibility not in ("internal", "parent"):
+        raise HTTPException(422, "Visibility must be internal or parent")
+    action = "internal_note" if visibility == "internal" else "reply"
+    history = ComplaintHistory(
+        tenant_id=ctx["tenant_id"],
+        complaint_id=row.id,
+        actor_id=ctx["user"].id,
+        action=action,
+        note=note,
+    )
+    db.add(history)
+    db.commit()
+    db.refresh(history)
+    return {
+        "id": history.id,
+        "action": history.action,
+        "note": history.note,
+        "visibility": visibility,
+        "created_at": history.created_at.isoformat() if history.created_at else None,
+    }
+
+
+@router.post("/complaints/{complaint_id}/reopen")
+def reopen_complaint(
+    complaint_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = db.query(Complaint).filter(
+        Complaint.id == complaint_id,
+        Complaint.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Complaint not found")
+    if row.submitted_by != ctx["user"].id:
+        raise HTTPException(403, "Only the submitter can request reopening")
+    if row.status not in ("action_taken", "resolved", "rejected"):
+        raise HTTPException(409, "Only resolved, action-taken or rejected complaints can be reopened")
+    reason = (payload.get("reason") or "").strip()
+    if not reason:
+        raise HTTPException(422, "Reopen reason is required")
+    row.status = "reopened"
+    db.add(ComplaintHistory(
+        tenant_id=ctx["tenant_id"],
+        complaint_id=row.id,
+        actor_id=ctx["user"].id,
+        action="reopened",
+        note=reason,
+    ))
+    db.commit()
+    db.refresh(row)
+    names = {
+        item.id: item.full_name
+        for item in db.query(User).filter(User.id == row.submitted_by).all()
+    }
+    return _complaint_row(db, row, names)
+
+
+@router.get("/suggestions")
+def list_suggestions(
+    include_unpublished: bool = False,
+    status: str | None = None,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    manager = _complaint_manager(ctx)
+    query = db.query(Suggestion).filter(Suggestion.tenant_id == ctx["tenant_id"])
+    if include_unpublished and manager:
+        pass
+    else:
+        query = query.filter(Suggestion.published == True)
+    if status:
+        query = query.filter(Suggestion.status == status)
+    rows = query.order_by(Suggestion.created_at.desc()).all()
+    votes = db.query(SuggestionVote).filter(
+        SuggestionVote.tenant_id == ctx["tenant_id"],
+        SuggestionVote.suggestion_id.in_([row.id for row in rows]),
+    ).all() if rows else []
+    vote_counts: dict[str, int] = {}
+    my_votes: set[str] = set()
+    for vote in votes:
+        vote_counts[vote.suggestion_id] = vote_counts.get(vote.suggestion_id, 0) + 1
+        if vote.user_id == ctx["user"].id:
+            my_votes.add(vote.suggestion_id)
+    author_ids = {row.submitted_by for row in rows if row.submitted_by}
+    authors = {
+        item.id: item.full_name
+        for item in db.query(User).filter(User.id.in_(author_ids)).all()
+    } if author_ids else {}
+    return [
+        {
+            "id": row.id,
+            "category": row.category,
+            "title": row.title,
+            "description": row.description,
+            "status": row.status,
+            "published": row.published,
+            "anonymous": row.anonymous,
+            "author_name": None if row.anonymous else authors.get(row.submitted_by or "", ""),
+            "vote_count": vote_counts.get(row.id, 0),
+            "has_voted": row.id in my_votes,
+            "response": getattr(row, "response", "") or "",
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+        }
+        for row in rows
+    ]
+
+
+@router.post("/suggestions/{suggestion_id}/moderate")
+def moderate_suggestion(
+    suggestion_id: str,
+    payload: dict,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if not _complaint_manager(ctx):
+        raise HTTPException(403, "Only managers can moderate suggestions")
+    row = db.query(Suggestion).filter(
+        Suggestion.id == suggestion_id,
+        Suggestion.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Suggestion not found")
+    if "status" in payload:
+        status = (payload.get("status") or "").strip()
+        if status not in SUGGESTION_STATUSES:
+            raise HTTPException(422, "Unknown suggestion status")
+        row.status = status
+    if "published" in payload:
+        row.published = bool(payload.get("published"))
+    if "response" in payload:
+        row.response = (payload.get("response") or "").strip()
+        row.responded_at = (
+            datetime.now(timezone.utc) if row.response else None
+        )
+    db.commit()
+    db.refresh(row)
+    return {
+        "id": row.id,
+        "status": row.status,
+        "published": row.published,
+        "response": row.response or "",
+    }
 
 
 def _require_attendance_staff(db: Session, ctx: dict) -> None:

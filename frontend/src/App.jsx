@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, AlertTriangle, Lightbulb } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -8,11 +8,22 @@ const reviewerRoles = ['school_admin', 'principal'];
 const financeRoles = ['school_admin', 'principal', 'accountant'];
 const structureAdminRoles = ['school_admin', 'principal'];
 const structureViewRoles = ['school_admin', 'principal', 'teacher'];
+const complaintTransitions = {
+  submitted: ['under_review', 'assigned', 'rejected'],
+  under_review: ['assigned', 'action_taken', 'resolved', 'rejected'],
+  assigned: ['under_review', 'action_taken', 'resolved'],
+  action_taken: ['resolved', 'reopened'],
+  resolved: ['reopened'],
+  reopened: ['under_review', 'assigned', 'resolved'],
+  rejected: [],
+};
+const suggestionStatuses = ['under_review', 'planned', 'in_progress', 'implemented', 'declined'];
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
   ['Guardians', UserCheck], ['Teachers', Users], ['Attendance', CalendarCheck],
   ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
+  ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
@@ -194,6 +205,35 @@ export default function App() {
   const [teacherBusy, setTeacherBusy] = useState(false);
   const [teacherError, setTeacherError] = useState('');
   const [teacherNotice, setTeacherNotice] = useState('');
+  const [complaintList, setComplaintList] = useState([]);
+  const [complaintFilterStatus, setComplaintFilterStatus] = useState('');
+  const [complaintCategory, setComplaintCategory] = useState('transport');
+  const [complaintTitle, setComplaintTitle] = useState('');
+  const [complaintDescription, setComplaintDescription] = useState('');
+  const [complaintPriority, setComplaintPriority] = useState('normal');
+  const [complaintConfidential, setComplaintConfidential] = useState(true);
+  const [complaintSelected, setComplaintSelected] = useState(null);
+  const [complaintNote, setComplaintNote] = useState('');
+  const [complaintNoteVisibility, setComplaintNoteVisibility] = useState('internal');
+  const [complaintStaff, setComplaintStaff] = useState([]);
+  const [complaintAssignee, setComplaintAssignee] = useState('');
+  const [complaintReopenReason, setComplaintReopenReason] = useState('');
+  const [complaintBusy, setComplaintBusy] = useState(false);
+  const [complaintError, setComplaintError] = useState('');
+  const [complaintNotice, setComplaintNotice] = useState('');
+  const [suggestionList, setSuggestionList] = useState([]);
+  const [suggestionCategory, setSuggestionCategory] = useState('facilities');
+  const [suggestionTitle, setSuggestionTitle] = useState('');
+  const [suggestionDescription, setSuggestionDescription] = useState('');
+  const [suggestionAnonymous, setSuggestionAnonymous] = useState(false);
+  const [suggestionIncludeUnpublished, setSuggestionIncludeUnpublished] = useState(false);
+  const [suggestionModeration, setSuggestionModeration] = useState(null);
+  const [suggestionStatus, setSuggestionStatus] = useState('under_review');
+  const [suggestionResponse, setSuggestionResponse] = useState('');
+  const [suggestionPublished, setSuggestionPublished] = useState(true);
+  const [suggestionBusy, setSuggestionBusy] = useState(false);
+  const [suggestionError, setSuggestionError] = useState('');
+  const [suggestionNotice, setSuggestionNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -333,6 +373,16 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Teachers' || !me?.role) return;
     loadTeachers();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Complaints' || !me?.role) return;
+    loadComplaints();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Suggestions' || !me?.role) return;
+    loadSuggestions();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -1670,6 +1720,220 @@ export default function App() {
       setTeacherBusy(false);
     }
   }
+  async function loadComplaints(statusOverride) {
+    if (!token || !me?.role) return;
+    setComplaintBusy(true);
+    setComplaintError('');
+    try {
+      const status = statusOverride ?? complaintFilterStatus;
+      const rows = await request(`/api/v1/complaints${status ? `?status=${status}` : ''}`);
+      setComplaintList(rows);
+      if (reviewerRoles.includes(me.role) && !complaintStaff.length) {
+        try {
+          const staff = await request('/api/v1/users');
+          setComplaintStaff(staff.filter(item => staffRoles.includes(item.role)));
+        } catch {
+          setComplaintStaff([]);
+        }
+      }
+    } catch (error) {
+      setComplaintError(error.message);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function submitComplaintForm(event) {
+    event.preventDefault();
+    if (!complaintTitle.trim() || !complaintDescription.trim()) return;
+    setComplaintBusy(true);
+    setComplaintError('');
+    setComplaintNotice('');
+    try {
+      const created = await request('/api/v1/complaints', {method: 'POST', body: JSON.stringify({
+        category: complaintCategory,
+        title: complaintTitle.trim(),
+        description: complaintDescription.trim(),
+        priority: complaintPriority,
+        confidential: complaintConfidential,
+      })});
+      setComplaintNotice(`Complaint submitted. Tracking code ${created.tracking_code}.`);
+      setComplaintTitle('');
+      setComplaintDescription('');
+      await loadComplaints();
+    } catch (error) {
+      setComplaintError(error.message);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function selectComplaint(item) {
+    if (!item) {
+      setComplaintSelected(null);
+      return;
+    }
+    setComplaintBusy(true);
+    setComplaintError('');
+    try {
+      const detail = await request(`/api/v1/complaints/${item.id}`);
+      setComplaintSelected(detail);
+      setComplaintAssignee(detail.assigned_to || '');
+    } catch (error) {
+      setComplaintError(error.message);
+      setComplaintSelected(null);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function changeComplaintStatus(target) {
+    if (!complaintSelected) return;
+    setComplaintBusy(true);
+    setComplaintError('');
+    setComplaintNotice('');
+    try {
+      await request(`/api/v1/complaints/${complaintSelected.id}/status`, {method: 'POST', body: JSON.stringify({status: target})});
+      setComplaintNotice(`Complaint moved to ${target.replace('_', ' ')}.`);
+      const detail = await request(`/api/v1/complaints/${complaintSelected.id}`);
+      setComplaintSelected(detail);
+      await loadComplaints();
+    } catch (error) {
+      setComplaintError(error.message);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function assignComplaint(event) {
+    event.preventDefault();
+    if (!complaintSelected || !complaintAssignee) return;
+    setComplaintBusy(true);
+    setComplaintError('');
+    setComplaintNotice('');
+    try {
+      await request(`/api/v1/complaints/${complaintSelected.id}/assign`, {method: 'POST', body: JSON.stringify({assigned_to: complaintAssignee})});
+      setComplaintNotice('Complaint assigned.');
+      const detail = await request(`/api/v1/complaints/${complaintSelected.id}`);
+      setComplaintSelected(detail);
+      await loadComplaints();
+    } catch (error) {
+      setComplaintError(error.message);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function addComplaintNote(event) {
+    event.preventDefault();
+    if (!complaintSelected || !complaintNote.trim()) return;
+    setComplaintBusy(true);
+    setComplaintError('');
+    setComplaintNotice('');
+    try {
+      await request(`/api/v1/complaints/${complaintSelected.id}/notes`, {method: 'POST', body: JSON.stringify({note: complaintNote.trim(), visibility: complaintNoteVisibility})});
+      setComplaintNote('');
+      setComplaintNotice(complaintNoteVisibility === 'internal' ? 'Internal note saved.' : 'Reply sent to the submitter.');
+      const detail = await request(`/api/v1/complaints/${complaintSelected.id}`);
+      setComplaintSelected(detail);
+    } catch (error) {
+      setComplaintError(error.message);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function reopenComplaint(event) {
+    event.preventDefault();
+    if (!complaintSelected || !complaintReopenReason.trim()) return;
+    setComplaintBusy(true);
+    setComplaintError('');
+    setComplaintNotice('');
+    try {
+      await request(`/api/v1/complaints/${complaintSelected.id}/reopen`, {method: 'POST', body: JSON.stringify({reason: complaintReopenReason.trim()})});
+      setComplaintReopenReason('');
+      setComplaintNotice('Complaint reopened.');
+      const detail = await request(`/api/v1/complaints/${complaintSelected.id}`);
+      setComplaintSelected(detail);
+      await loadComplaints();
+    } catch (error) {
+      setComplaintError(error.message);
+    } finally {
+      setComplaintBusy(false);
+    }
+  }
+  async function loadSuggestions(includeUnpublishedOverride) {
+    if (!token || !me?.role) return;
+    setSuggestionBusy(true);
+    setSuggestionError('');
+    try {
+      const includeUnpublished = includeUnpublishedOverride ?? suggestionIncludeUnpublished;
+      const query = includeUnpublished && reviewerRoles.includes(me.role) ? '?include_unpublished=true' : '';
+      setSuggestionList(await request(`/api/v1/suggestions${query}`));
+    } catch (error) {
+      setSuggestionError(error.message);
+    } finally {
+      setSuggestionBusy(false);
+    }
+  }
+  async function submitSuggestion(event) {
+    event.preventDefault();
+    if (!suggestionTitle.trim() || !suggestionDescription.trim()) return;
+    setSuggestionBusy(true);
+    setSuggestionError('');
+    setSuggestionNotice('');
+    try {
+      await request('/api/v1/suggestions', {method: 'POST', body: JSON.stringify({
+        category: suggestionCategory,
+        title: suggestionTitle.trim(),
+        description: suggestionDescription.trim(),
+        anonymous: suggestionAnonymous,
+      })});
+      setSuggestionNotice('Suggestion submitted for moderation.');
+      setSuggestionTitle('');
+      setSuggestionDescription('');
+      await loadSuggestions();
+    } catch (error) {
+      setSuggestionError(error.message);
+    } finally {
+      setSuggestionBusy(false);
+    }
+  }
+  async function voteSuggestion(item) {
+    setSuggestionBusy(true);
+    setSuggestionError('');
+    setSuggestionNotice('');
+    try {
+      await request(`/api/v1/suggestions/${item.id}/vote`, {method: 'POST'});
+      setSuggestionNotice('Vote recorded.');
+      await loadSuggestions();
+    } catch (error) {
+      setSuggestionError(error.message);
+    } finally {
+      setSuggestionBusy(false);
+    }
+  }
+  function startSuggestionModeration(item) {
+    setSuggestionModeration(item);
+    setSuggestionStatus(item.status);
+    setSuggestionResponse(item.response || '');
+    setSuggestionPublished(item.published);
+  }
+  async function moderateSuggestion(event) {
+    event.preventDefault();
+    if (!suggestionModeration) return;
+    setSuggestionBusy(true);
+    setSuggestionError('');
+    setSuggestionNotice('');
+    try {
+      await request(`/api/v1/suggestions/${suggestionModeration.id}/moderate`, {method: 'POST', body: JSON.stringify({
+        status: suggestionStatus,
+        published: suggestionPublished,
+        response: suggestionResponse,
+      })});
+      setSuggestionNotice('Suggestion updated.');
+      setSuggestionModeration(null);
+      await loadSuggestions();
+    } catch (error) {
+      setSuggestionError(error.message);
+    } finally {
+      setSuggestionBusy(false);
+    }
+  }
 
   const attendanceText = lang === 'UR' ? {
     title: 'حاضری',
@@ -2142,6 +2406,102 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Complaints'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><AlertTriangle size={30}/><b>Sign in to use complaints.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {complaintError&&<div className="attendance-alert error" role="alert">{complaintError}</div>}
+            {complaintNotice&&<div className="attendance-alert success" role="status">{complaintNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Total</small><b>{complaintList.length}</b></div>
+              <div className="finance-stat"><small>Open</small><b>{complaintList.filter(item=>['submitted','under_review','assigned','reopened'].includes(item.status)).length}</b></div>
+              <div className="finance-stat"><small>Action taken</small><b>{complaintList.filter(item=>item.status==='action_taken').length}</b></div>
+              <div className="finance-stat"><small>Resolved</small><b>{complaintList.filter(item=>item.status==='resolved').length}</b></div>
+            </div>
+            <form className="academic-form" onSubmit={submitComplaintForm}>
+              <label>Category<select value={complaintCategory} onChange={event=>setComplaintCategory(event.target.value)}><option value="transport">Transport</option><option value="academics">Academics</option><option value="facilities">Facilities</option><option value="safety">Safety</option><option value="staff">Staff</option><option value="other">Other</option></select></label>
+              <label>Title<input value={complaintTitle} onChange={event=>setComplaintTitle(event.target.value)} maxLength={180} required placeholder="Short summary" /></label>
+              <label>Description<textarea value={complaintDescription} onChange={event=>setComplaintDescription(event.target.value)} rows={3} required placeholder="What happened?" /></label>
+              <label>Priority<select value={complaintPriority} onChange={event=>setComplaintPriority(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
+              <label className="inline-check"><input type="checkbox" checked={complaintConfidential} onChange={event=>setComplaintConfidential(event.target.checked)}/> Confidential</label>
+              <button className="primary" disabled={complaintBusy||!complaintTitle.trim()||!complaintDescription.trim()}>{complaintBusy?'Submitting…':'Submit complaint'}</button>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Complaints</h3><p>{reviewerRoles.includes(me?.role)?'All complaints for this school.':staffRoles.includes(me?.role)?'Complaints assigned to you or visible to staff.':'Your submitted complaints.'}</p></div><div className="guardian-actions"><select value={complaintFilterStatus} onChange={event=>{setComplaintFilterStatus(event.target.value);loadComplaints(event.target.value);}}><option value="">All statuses</option>{Object.keys(complaintTransitions).map(status=><option key={status} value={status}>{status.replace('_',' ')}</option>)}</select><button className="outline-btn" onClick={()=>loadComplaints()} disabled={complaintBusy}>Refresh</button></div></div>
+              <div className="academic-list">
+                {complaintList.map(item=><article className={`academic-card ${complaintSelected?.id===item.id?'selected':''}`} key={item.id} onClick={()=>selectComplaint(item)} style={{cursor:'pointer'}}>
+                  <div className="grow"><b>{item.title} <span className={`status-pill ${item.status}`}>{item.status.replace('_',' ')}</span></b><small>{item.tracking_code} · {item.category} · {item.priority}{item.confidential?' · confidential':''}</small><small>{item.submitter_name?`By ${item.submitter_name}`:'—'}{item.assigned_name?` · Assigned to ${item.assigned_name}`:''}</small></div>
+                </article>)}
+                {!complaintList.length&&<div className="empty small">{complaintBusy?'Loading…':'No complaints yet.'}</div>}
+              </div>
+            </div>
+            {complaintSelected&&<div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{complaintSelected.title} <span className={`status-pill ${complaintSelected.status}`}>{complaintSelected.status.replace('_',' ')}</span></h3><p>{complaintSelected.tracking_code} · {complaintSelected.category} · {complaintSelected.priority}</p></div><button className="text-btn" onClick={()=>setComplaintSelected(null)}>Close</button></div>
+              <p>{complaintSelected.description}</p>
+              {reviewerRoles.includes(me?.role)&&['submitted','under_review','assigned','reopened'].includes(complaintSelected.status)&&<form className="academic-form" onSubmit={assignComplaint}>
+                <label>Assign to<select value={complaintAssignee} onChange={event=>setComplaintAssignee(event.target.value)} required><option value="">Select staff</option>{complaintStaff.map(staff=><option key={staff.id} value={staff.id}>{staff.full_name} · {staff.role}</option>)}{!complaintStaff.length&&<option value="">No staff accounts available</option>}</select></label>
+                <button className="primary" disabled={complaintBusy||!complaintAssignee}>{complaintBusy?'Saving…':'Assign'}</button>
+              </form>}
+              <div className="guardian-actions">
+                {(reviewerRoles.includes(me?.role)||complaintSelected.assigned_to===me?.id)&&(complaintTransitions[complaintSelected.status]||[]).filter(target=>reviewerRoles.includes(me?.role)||!['assigned','rejected'].includes(target)).map(target=><button key={target} className="outline-btn" onClick={()=>changeComplaintStatus(target)} disabled={complaintBusy}>Mark {target.replace('_',' ')}</button>)}
+              </div>
+              {(reviewerRoles.includes(me?.role)||complaintSelected.assigned_to===me?.id)&&<form className="academic-form" onSubmit={addComplaintNote}>
+                <label>Note<textarea value={complaintNote} onChange={event=>setComplaintNote(event.target.value)} rows={2} placeholder="Add a note or reply" /></label>
+                <label>Visibility<select value={complaintNoteVisibility} onChange={event=>setComplaintNoteVisibility(event.target.value)}><option value="internal">Internal note</option><option value="parent">Reply to submitter</option></select></label>
+                <button className="primary" disabled={complaintBusy||!complaintNote.trim()}>{complaintBusy?'Saving…':'Add note'}</button>
+              </form>}
+              {complaintSelected.submitted_by===me?.id&&['action_taken','resolved','rejected'].includes(complaintSelected.status)&&<form className="academic-form" onSubmit={reopenComplaint}>
+                <label>Reopen reason<input value={complaintReopenReason} onChange={event=>setComplaintReopenReason(event.target.value)} required placeholder="Why should this be reopened?" /></label>
+                <button className="primary" disabled={complaintBusy||!complaintReopenReason.trim()}>{complaintBusy?'Saving…':'Request reopen'}</button>
+              </form>}
+              <div className="academic-list">
+                {(complaintSelected.history||[]).map(entry=><article className="academic-card" key={entry.id}>
+                  <div className="grow"><b>{entry.action.replace('_',' ')} <span className={`status-pill ${entry.visibility==='internal'?'archived':'active'}`}>{entry.visibility}</span></b><small>{entry.actor_name||'—'} · {entry.created_at?new Date(entry.created_at).toLocaleString():''}</small>{entry.note&&<small>{entry.note}</small>}</div>
+                </article>)}
+                {!(complaintSelected.history||[]).length&&<div className="empty small">No history yet.</div>}
+              </div>
+            </div>}
+          </>}
+        </section>}
+        {active==='Suggestions'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Lightbulb size={30}/><b>Sign in to use suggestions.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {suggestionError&&<div className="attendance-alert error" role="alert">{suggestionError}</div>}
+            {suggestionNotice&&<div className="attendance-alert success" role="status">{suggestionNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Suggestions</small><b>{suggestionList.length}</b></div>
+              <div className="finance-stat"><small>Published</small><b>{suggestionList.filter(item=>item.published).length}</b></div>
+              <div className="finance-stat"><small>Implemented</small><b>{suggestionList.filter(item=>item.status==='implemented').length}</b></div>
+              <div className="finance-stat"><small>Total votes</small><b>{suggestionList.reduce((sum,item)=>sum+(item.vote_count||0),0)}</b></div>
+            </div>
+            <form className="academic-form" onSubmit={submitSuggestion}>
+              <label>Category<select value={suggestionCategory} onChange={event=>setSuggestionCategory(event.target.value)}><option value="facilities">Facilities</option><option value="academics">Academics</option><option value="safety">Safety</option><option value="transport">Transport</option><option value="activities">Activities</option><option value="other">Other</option></select></label>
+              <label>Title<input value={suggestionTitle} onChange={event=>setSuggestionTitle(event.target.value)} maxLength={180} required placeholder="Your idea" /></label>
+              <label>Description<textarea value={suggestionDescription} onChange={event=>setSuggestionDescription(event.target.value)} rows={3} required placeholder="Describe the suggestion" /></label>
+              <label className="inline-check"><input type="checkbox" checked={suggestionAnonymous} onChange={event=>setSuggestionAnonymous(event.target.checked)}/> Display anonymously</label>
+              <button className="primary" disabled={suggestionBusy||!suggestionTitle.trim()||!suggestionDescription.trim()}>{suggestionBusy?'Submitting…':'Submit suggestion'}</button>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Suggestions</h3><p>Vote on ideas and follow the roadmap.</p></div><div className="guardian-actions">{reviewerRoles.includes(me?.role)&&<label className="inline-check"><input type="checkbox" checked={suggestionIncludeUnpublished} onChange={event=>{setSuggestionIncludeUnpublished(event.target.checked);loadSuggestions(event.target.checked);}}/> Include unpublished</label>}<button className="outline-btn" onClick={()=>loadSuggestions()} disabled={suggestionBusy}>Refresh</button></div></div>
+              <div className="academic-list">
+                {suggestionList.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.title} <span className={`status-pill ${item.status}`}>{item.status.replace('_',' ')}</span>{!item.published&&<span className="status-pill archived"> unpublished</span>}</b><small>{item.category} · {item.author_name||'Anonymous'} · {item.vote_count} vote(s)</small><small>{item.description}</small>{item.response&&<small className="suggestion-response">Response: {item.response}</small>}</div>
+                  <div className="guardian-actions">
+                    {item.published&&!item.has_voted&&<button className="outline-btn" onClick={()=>voteSuggestion(item)} disabled={suggestionBusy}>Vote</button>}
+                    {reviewerRoles.includes(me?.role)&&<button className="text-btn" onClick={()=>startSuggestionModeration(item)}>Moderate</button>}
+                  </div>
+                </article>)}
+                {!suggestionList.length&&<div className="empty small">{suggestionBusy?'Loading…':'No published suggestions yet.'}</div>}
+              </div>
+            </div>
+            {suggestionModeration&&<div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Moderate · {suggestionModeration.title}</h3><p>Set the roadmap status, publish state and official response.</p></div><button className="text-btn" onClick={()=>setSuggestionModeration(null)}>Close</button></div>
+              <form className="academic-form" onSubmit={moderateSuggestion}>
+                <label>Status<select value={suggestionStatus} onChange={event=>setSuggestionStatus(event.target.value)}>{suggestionStatuses.map(status=><option key={status} value={status}>{status.replace('_',' ')}</option>)}</select></label>
+                <label>Response<textarea value={suggestionResponse} onChange={event=>setSuggestionResponse(event.target.value)} rows={2} placeholder="Official response" /></label>
+                <label className="inline-check"><input type="checkbox" checked={suggestionPublished} onChange={event=>setSuggestionPublished(event.target.checked)}/> Published</label>
+                <button className="primary" disabled={suggestionBusy}>{suggestionBusy?'Saving…':'Save'}</button>
+              </form>
+            </div>}
+          </>}
+        </section>}
         {active==='Finance'&&<section className="panel academic-panel">
           {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {financeError&&<div className="attendance-alert error" role="alert">{financeError}</div>}
@@ -2273,7 +2633,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Finance','Academics','Guardians','Teachers'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

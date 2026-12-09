@@ -160,6 +160,19 @@
 .roster-list{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px}
 .roster-list li{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#334155;border-bottom:1px dashed #e6ebf3;padding-bottom:3px}
 .roster-list li span{color:#7b8798;font-variant-numeric:tabular-nums}
+.status-pill.submitted{background:#e7eefb;color:#3158ad}
+.status-pill.under_review{background:#fdf3dc;color:#8a6210}
+.status-pill.assigned{background:#e7eefb;color:#3158ad}
+.status-pill.action_taken{background:#dbe7fb;color:#2b55a5}
+.status-pill.resolved{background:#dcf5e8;color:#18744f}
+.status-pill.reopened{background:#fdf3dc;color:#8a6210}
+.status-pill.planned{background:#e7eefb;color:#3158ad}
+.status-pill.in_progress{background:#fdf3dc;color:#8a6210}
+.status-pill.implemented{background:#dcf5e8;color:#18744f}
+.status-pill.declined{background:#fde8e6;color:#a73535}
+.academic-card[style*="cursor"] {transition:box-shadow .15s ease}
+.academic-card[style*="cursor"]:hover{border-color:#c7d3e8}
+.suggestion-response{color:#2b55a5}
 .enroll-picker{display:flex;flex-direction:column;gap:8px}
 .enroll-picker .field-label{font-size:11px;font-weight:600;color:#66748b}
 .enroll-options{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px;max-height:220px;overflow:auto;border:1px solid #e3e9f4;border-radius:9px;padding:10px;background:#fff}
