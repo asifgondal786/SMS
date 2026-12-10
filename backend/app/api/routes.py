@@ -4,11 +4,12 @@ import hmac
 import io
 import json
 import re
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import and_, func, or_
+from urllib.parse import quote
 from app.database import get_db
 from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
 from app.schemas import (
@@ -70,6 +71,7 @@ from app.modules.upgrade_models import (
     CommunicationRequest,
     Complaint,
     ComplaintHistory,
+    ComplaintAttachment,
     Suggestion,
     SuggestionVote,
     FeedbackSurvey,
@@ -2211,6 +2213,214 @@ def _complaint_history_data(
             "created_at": row.created_at.isoformat() if row.created_at else None,
         })
     return data
+
+
+COMPLAINT_ATTACHMENT_TYPES = {
+    "application/pdf": {".pdf"},
+    "image/png": {".png"},
+    "image/jpeg": {".jpg", ".jpeg"},
+}
+
+
+def _attachment_signature(
+    complaint_id: str, attachment_id: str, expires: int
+) -> str:
+    message = f"{complaint_id}:{attachment_id}:{expires}".encode("utf-8")
+    return hmac.new(
+        settings.jwt_secret.encode("utf-8"), message, hashlib.sha256
+    ).hexdigest()
+
+
+def _sanitize_attachment_filename(value: str | None) -> str:
+    name = (value or "").replace("\\", "/").split("/")[-1]
+    name = re.sub(r"[\x00-\x1f\x7f]+", "", name).strip().strip(".")
+    return name[:255]
+
+
+def _detect_attachment_type(content: bytes) -> str | None:
+    if content.startswith(b"%PDF-"):
+        return "application/pdf"
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if (
+        len(content) >= 12
+        and content[:4] == b"RIFF"
+        and content[8:12] == b"WEBP"
+    ):
+        return "image/webp"
+    return None
+
+
+def _attachment_can_manage(row: Complaint, ctx: dict) -> bool:
+    return bool(
+        _complaint_manager(ctx)
+        or row.submitted_by == ctx["user"].id
+        or row.assigned_to == ctx["user"].id
+    )
+
+
+def _attachment_metadata(
+    row: ComplaintAttachment, expires: int
+) -> dict:
+    signature = _attachment_signature(
+        row.complaint_id, row.id, expires
+    )
+    return {
+        "id": row.id,
+        "filename": row.filename,
+        "content_type": row.content_type,
+        "size_bytes": row.size_bytes,
+        "sha256": row.sha256,
+        "scan_status": row.scan_status,
+        "uploaded_by": row.uploaded_by,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "download_url": (
+            f"/api/v1/complaints/{row.complaint_id}/attachments/{row.id}/download"
+            f"?expires={expires}&signature={signature}"
+        ),
+        "expires_at": expires,
+    }
+
+
+@router.get("/complaints/{complaint_id}/attachments")
+def list_complaint_attachments(
+    complaint_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    complaint = _complaint_or_404(complaint_id, ctx, db)
+    rows = db.query(ComplaintAttachment).filter(
+        ComplaintAttachment.tenant_id == ctx["tenant_id"],
+        ComplaintAttachment.complaint_id == complaint.id,
+    ).order_by(ComplaintAttachment.created_at.asc()).all()
+    expires = int(datetime.now(timezone.utc).timestamp()) + (
+        settings.attachment_url_ttl_seconds
+    )
+    return {
+        "items": [_attachment_metadata(row, expires) for row in rows],
+        "total": len(rows),
+        "max_bytes": settings.attachment_max_bytes,
+        "max_per_complaint": settings.attachment_max_per_complaint,
+        "url_ttl_seconds": settings.attachment_url_ttl_seconds,
+    }
+
+
+@router.post("/complaints/{complaint_id}/attachments")
+async def upload_complaint_attachment(
+    complaint_id: str,
+    file: UploadFile = File(...),
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    complaint = _complaint_or_404(complaint_id, ctx, db)
+    if not _attachment_can_manage(complaint, ctx):
+        raise HTTPException(
+            403, "Only the submitter, assignee or a manager can attach files"
+        )
+    existing = db.query(ComplaintAttachment).filter(
+        ComplaintAttachment.tenant_id == ctx["tenant_id"],
+        ComplaintAttachment.complaint_id == complaint.id,
+    ).count()
+    if existing >= settings.attachment_max_per_complaint:
+        raise HTTPException(
+            409,
+            f"A complaint can have at most "
+            f"{settings.attachment_max_per_complaint} attachments",
+        )
+    filename = _sanitize_attachment_filename(file.filename)
+    if not filename:
+        raise HTTPException(422, "A safe file name is required")
+    content = await file.read(settings.attachment_max_bytes + 1)
+    if not content:
+        raise HTTPException(422, "Attachment is empty")
+    if len(content) > settings.attachment_max_bytes:
+        raise HTTPException(
+            413,
+            f"Attachment exceeds the {settings.attachment_max_bytes}-byte limit",
+        )
+    content_type = _detect_attachment_type(content)
+    if not content_type:
+        raise HTTPException(
+            422, "Only PDF, PNG, JPEG or WebP attachments are supported"
+        )
+    suffix = (
+        "." + filename.rsplit(".", 1)[-1].lower()
+        if "." in filename
+        else ""
+    )
+    if suffix not in COMPLAINT_ATTACHMENT_TYPES[content_type]:
+        raise HTTPException(
+            422, "File extension does not match the detected file type"
+        )
+    attachment = ComplaintAttachment(
+        tenant_id=ctx["tenant_id"],
+        complaint_id=complaint.id,
+        uploaded_by=ctx["user"].id,
+        filename=filename,
+        content_type=content_type,
+        size_bytes=len(content),
+        sha256=hashlib.sha256(content).hexdigest(),
+        scan_status="not_scanned",
+        content=content,
+    )
+    db.add(attachment)
+    _write_audit(
+        db,
+        ctx,
+        "complaint.attachment_added",
+        "complaint",
+        complaint.id,
+        {"content_type": content_type, "size_bytes": len(content)},
+    )
+    db.commit()
+    db.refresh(attachment)
+    expires = int(datetime.now(timezone.utc).timestamp()) + (
+        settings.attachment_url_ttl_seconds
+    )
+    return _attachment_metadata(attachment, expires)
+
+
+@router.get(
+    "/complaints/{complaint_id}/attachments/{attachment_id}/download"
+)
+def download_complaint_attachment(
+    complaint_id: str,
+    attachment_id: str,
+    expires: int,
+    signature: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    complaint = _complaint_or_404(complaint_id, ctx, db)
+    attachment = db.query(ComplaintAttachment).filter(
+        ComplaintAttachment.id == attachment_id,
+        ComplaintAttachment.tenant_id == ctx["tenant_id"],
+        ComplaintAttachment.complaint_id == complaint.id,
+    ).first()
+    if not attachment:
+        raise HTTPException(404, "Attachment not found")
+    now = int(datetime.now(timezone.utc).timestamp())
+    if expires < now:
+        raise HTTPException(403, "Download link has expired")
+    expected = _attachment_signature(complaint.id, attachment.id, expires)
+    if not hmac.compare_digest(signature, expected):
+        raise HTTPException(403, "Invalid download signature")
+    fallback = attachment.filename.replace('"', "")
+    headers = {
+        "Content-Disposition": (
+            f'attachment; filename="{fallback}"; '
+            f"filename*=UTF-8''{quote(attachment.filename)}"
+        ),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return Response(
+        content=attachment.content,
+        media_type=attachment.content_type,
+        headers=headers,
+    )
 
 
 @router.get("/complaints")

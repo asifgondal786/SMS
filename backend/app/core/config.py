@@ -26,6 +26,9 @@ class Settings(BaseSettings):
     notification_webhook_url: str = ""
     notification_webhook_token: str = ""
     notification_max_attempts: int = 3
+    attachment_max_bytes: int = 2_000_000
+    attachment_max_per_complaint: int = 10
+    attachment_url_ttl_seconds: int = 300
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()

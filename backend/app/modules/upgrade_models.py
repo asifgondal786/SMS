@@ -6,7 +6,7 @@ migrations before deploying; do not rely on create_all in production.
 import uuid
 from datetime import datetime, timezone
 from sqlalchemy import (String, Boolean, DateTime, ForeignKey, Text, Integer,
-                        UniqueConstraint, Index, JSON, text)
+                        LargeBinary, UniqueConstraint, Index, JSON, text)
 from sqlalchemy.orm import Mapped, mapped_column
 from app.database import Base
 
@@ -130,6 +130,32 @@ class ComplaintHistory(Base):
     action: Mapped[str] = mapped_column(String(60), nullable=False)
     note: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ComplaintAttachment(Base):
+    __tablename__ = "complaint_attachments"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    complaint_id: Mapped[str] = mapped_column(
+        ForeignKey("complaints.id"), index=True
+    )
+    uploaded_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    scan_status: Mapped[str] = mapped_column(
+        String(20), default="not_scanned"
+    )
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        Index(
+            "ix_complaint_attachment_tenant_complaint",
+            "tenant_id",
+            "complaint_id",
+        ),
+    )
 
 
 class Suggestion(Base):

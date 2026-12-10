@@ -30,6 +30,7 @@ const nav = [
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
+const formatBytes = value => !value ? '0 B' : value < 1024 ? `${value} B` : value < 1048576 ? `${(value/1024).toFixed(1)} KB` : `${(value/1048576).toFixed(1)} MB`;
 const isoToday = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -216,6 +217,11 @@ export default function App() {
   const [complaintPriority, setComplaintPriority] = useState('normal');
   const [complaintConfidential, setComplaintConfidential] = useState(true);
   const [complaintSelected, setComplaintSelected] = useState(null);
+  const [complaintAttachments, setComplaintAttachments] = useState([]);
+  const [complaintAttachmentLimits, setComplaintAttachmentLimits] = useState(null);
+  const [complaintAttachmentFile, setComplaintAttachmentFile] = useState(null);
+  const [complaintAttachmentBusy, setComplaintAttachmentBusy] = useState(false);
+  const [complaintAttachmentError, setComplaintAttachmentError] = useState('');
   const [complaintNote, setComplaintNote] = useState('');
   const [complaintNoteVisibility, setComplaintNoteVisibility] = useState('internal');
   const [complaintStaff, setComplaintStaff] = useState([]);
@@ -328,7 +334,8 @@ export default function App() {
   }, [showLogin]);
 
   async function request(path, options={}) {
-    const res = await fetch(`${API}${path}`, { ...options, headers: { 'Content-Type':'application/json', ...(token ? {Authorization:`Bearer ${token}`} : {}), ...(options.headers || {}) } });
+    const headers = options.body instanceof FormData ? {} : { 'Content-Type':'application/json' };
+    const res = await fetch(`${API}${path}`, { ...options, headers: { ...headers, ...(token ? {Authorization:`Bearer ${token}`} : {}), ...(options.headers || {}) } });
     if (!res.ok) {
       const data = await res.json().catch(()=>({detail:'Request failed'}));
       let detail = data.detail || 'Request failed';
@@ -1890,19 +1897,79 @@ export default function App() {
   async function selectComplaint(item) {
     if (!item) {
       setComplaintSelected(null);
+      setComplaintAttachments([]);
+      setComplaintAttachmentLimits(null);
+      setComplaintAttachmentFile(null);
+      setComplaintAttachmentError('');
       return;
     }
     setComplaintBusy(true);
     setComplaintError('');
+    setComplaintAttachmentError('');
     try {
       const detail = await request(`/api/v1/complaints/${item.id}`);
       setComplaintSelected(detail);
       setComplaintAssignee(detail.assigned_to || '');
+      await loadComplaintAttachments(item.id);
     } catch (error) {
       setComplaintError(error.message);
       setComplaintSelected(null);
     } finally {
       setComplaintBusy(false);
+    }
+  }
+  async function loadComplaintAttachments(complaintId) {
+    if (!complaintId) return;
+    setComplaintAttachmentError('');
+    try {
+      const data = await request(`/api/v1/complaints/${complaintId}/attachments`);
+      setComplaintAttachments(data.items || []);
+      setComplaintAttachmentLimits(data);
+    } catch (error) {
+      setComplaintAttachmentError(error.message);
+      setComplaintAttachments([]);
+    }
+  }
+  async function uploadComplaintAttachment(event) {
+    event.preventDefault();
+    if (!complaintSelected || !complaintAttachmentFile) return;
+    const formElement = event.currentTarget;
+    setComplaintAttachmentBusy(true);
+    setComplaintAttachmentError('');
+    setComplaintNotice('');
+    try {
+      const form = new FormData();
+      form.append('file', complaintAttachmentFile);
+      await request(`/api/v1/complaints/${complaintSelected.id}/attachments`, {method: 'POST', body: form});
+      setComplaintNotice('Attachment uploaded.');
+      setComplaintAttachmentFile(null);
+      formElement.reset();
+      await loadComplaintAttachments(complaintSelected.id);
+    } catch (error) {
+      setComplaintAttachmentError(error.message);
+    } finally {
+      setComplaintAttachmentBusy(false);
+    }
+  }
+  async function downloadComplaintAttachment(item) {
+    setComplaintAttachmentError('');
+    try {
+      const res = await fetch(`${API}${item.download_url}`, {headers: token ? {Authorization:`Bearer ${token}`} : {}});
+      if (!res.ok) {
+        const data = await res.json().catch(()=>({detail:'Download failed'}));
+        throw new Error(data.detail || 'Download failed');
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = item.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(()=>URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setComplaintAttachmentError(error.message);
     }
   }
   async function changeComplaintStatus(target) {
@@ -3329,6 +3396,22 @@ export default function App() {
             {complaintSelected&&<div className="academic-subpanel">
               <div className="panel-head"><div><h3>{complaintSelected.title} <span className={`status-pill ${complaintSelected.status}`}>{complaintSelected.status.replace('_',' ')}</span>{complaintSelected.overdue&&<span className="status-pill overdue">overdue</span>}</h3><p>{complaintSelected.tracking_code} · {complaintSelected.category} · {complaintSelected.priority}{complaintSelected.sla_hours?` · ${complaintSelected.sla_hours}h SLA`:''}</p></div><button className="text-btn" onClick={()=>setComplaintSelected(null)}>Close</button></div>
               <p>{complaintSelected.description}</p>
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Attachments</h3><p>Private files with short-lived download links.</p></div><button className="outline-btn" onClick={()=>loadComplaintAttachments(complaintSelected.id)} disabled={complaintAttachmentBusy}>Refresh</button></div>
+                {complaintAttachmentError&&<div className="attendance-alert error" role="alert">{complaintAttachmentError}</div>}
+                <div className="academic-list">
+                  {complaintAttachments.map(item=><article className="academic-card" key={item.id}>
+                    <div className="grow"><b>{item.filename} <span className={`status-pill ${item.scan_status==='not_scanned'?'archived':'active'}`}>{item.scan_status.replace('_',' ')}</span></b><small>{item.content_type} · {formatBytes(item.size_bytes)} · uploaded {item.created_at?new Date(item.created_at).toLocaleString():''}</small></div>
+                    <button className="outline-btn" onClick={()=>downloadComplaintAttachment(item)}>Download</button>
+                  </article>)}
+                  {!complaintAttachments.length&&<div className="empty small">No attachments yet.</div>}
+                </div>
+                {(reviewerRoles.includes(me?.role)||complaintSelected.submitted_by===me?.id||complaintSelected.assigned_to===me?.id)&&<form className="academic-form" onSubmit={uploadComplaintAttachment}>
+                  <label className="wide">Add attachment<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={event=>setComplaintAttachmentFile(event.target.files?.[0]||null)} /></label>
+                  <button className="primary" disabled={complaintAttachmentBusy||!complaintAttachmentFile}>{complaintAttachmentBusy?'Uploading…':'Upload attachment'}</button>
+                </form>}
+                <small>PDF, PNG, JPEG or WebP only · maximum {formatBytes(complaintAttachmentLimits?.max_bytes||2000000)} · up to {complaintAttachmentLimits?.max_per_complaint||10} files. Files are stored privately; no malware scanner is configured, so uploads are type- and size-checked only.</small>
+              </div>
               {reviewerRoles.includes(me?.role)&&['submitted','under_review','assigned','reopened'].includes(complaintSelected.status)&&<form className="academic-form" onSubmit={assignComplaint}>
                 <label>Assign to<select value={complaintAssignee} onChange={event=>setComplaintAssignee(event.target.value)} required><option value="">Select staff</option>{complaintStaff.map(staff=><option key={staff.id} value={staff.id}>{staff.full_name} · {staff.role}</option>)}{!complaintStaff.length&&<option value="">No staff accounts available</option>}</select></label>
                 <button className="primary" disabled={complaintBusy||!complaintAssignee}>{complaintBusy?'Saving…':'Assign'}</button>
