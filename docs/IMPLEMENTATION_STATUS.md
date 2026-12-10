@@ -697,10 +697,22 @@ errors:
 - Duplicate responses, anonymity locking and tenant isolation are covered by the
   backend tests.
 
-### Production smoke — pending (Parent Feedback Surveys)
+### Production smoke — 2026-12-10 (Parent Feedback Surveys)
 
-- Vercel deployment, migration `015` and public smoke checks are recorded after
-  they are run.
+- Production migration `015` was applied through the Supabase pooler; the live
+  `alembic_version` is `015`, and `feedback_surveys`/`feedback_responses` exist
+  with the expected columns.
+- Vercel production served the new frontend bundle (`index-Hm4dF4Vk.js`) on the
+  production alias; the bundle contains `/api/v1/feedback/surveys`,
+  "Create survey", "Anonymous responses", "Submit feedback" and the
+  parent/manager empty-state copy.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `GET /api/v1/feedback/surveys` and
+  `GET /api/v1/feedback/surveys/{id}/results` return 401 without a token,
+  confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production surveys were not created to avoid adding live school
+  data; the flows are covered by backend tests and the local live UI QA pass.
 
 ## Honest remaining limitations
 
