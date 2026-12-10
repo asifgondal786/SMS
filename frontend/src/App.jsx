@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -22,7 +22,7 @@ const manageableRoles = ['teacher', 'parent', 'student', 'accountant', 'receptio
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
   ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog],
-  ['Audit Log', ScrollText], ['Delegations', KeyRound], ['Attendance', CalendarCheck],
+  ['Audit Log', ScrollText], ['Delegations', KeyRound], ['Roles', ShieldCheck], ['Attendance', CalendarCheck],
   ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
@@ -284,6 +284,18 @@ export default function App() {
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [settingsNotice, setSettingsNotice] = useState('');
+  const [roles, setRoles] = useState([]);
+  const [rolePermissionCodes, setRolePermissionCodes] = useState([]);
+  const [roleEdits, setRoleEdits] = useState({});
+  const [roleName, setRoleName] = useState('');
+  const [roleCreatePermissions, setRoleCreatePermissions] = useState([]);
+  const [roleUserOptions, setRoleUserOptions] = useState([]);
+  const [roleAssignmentUser, setRoleAssignmentUser] = useState('');
+  const [roleAssignments, setRoleAssignments] = useState([]);
+  const [roleAssignRole, setRoleAssignRole] = useState('');
+  const [roleBusy, setRoleBusy] = useState(false);
+  const [roleError, setRoleError] = useState('');
+  const [roleNotice, setRoleNotice] = useState('');
   const loginEmailRef = useRef(null);
 
   useEffect(() => {
@@ -454,6 +466,16 @@ export default function App() {
     if (!token || active !== 'Settings' || !me?.role) return;
     loadSettings();
   }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Roles' || !me?.role) return;
+    loadRoles();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Roles' || me?.role !== 'school_admin' || !roleAssignmentUser) return;
+    loadRoleAssignments(roleAssignmentUser);
+  }, [token, active, me?.role, roleAssignmentUser]);
 
   useEffect(() => {
     if (!token || !me?.id) return;
@@ -2229,7 +2251,6 @@ export default function App() {
     if (!token || !me?.role) return;
     setDelegationBusy(true);
     setDelegationError('');
-    setDelegationNotice('');
     try {
       if (me.role !== 'school_admin') {
         const mine = await request('/api/v1/delegations/me');
@@ -2290,6 +2311,131 @@ export default function App() {
       setDelegationError(error.message);
     } finally {
       setDelegationBusy(false);
+    }
+  }
+
+  async function loadRoles() {
+    if (!token || !me?.role) return;
+    setRoleBusy(true);
+    setRoleError('');
+    try {
+      if (me.role !== 'school_admin') {
+        setRoles([]);
+        return;
+      }
+      const [data, users] = await Promise.all([
+        request('/api/v1/roles'),
+        request('/api/v1/users?include_inactive=true'),
+      ]);
+      const items = data.items || [];
+      setRoles(items);
+      setRolePermissionCodes(data.permission_codes || []);
+      setRoleEdits(Object.fromEntries(items.map(item => [item.id, item.permissions])));
+      const eligible = (users || []).filter(item => item.status === 'active' && item.id !== me.id);
+      setRoleUserOptions(eligible);
+      setRoleAssignmentUser(current => eligible.some(item => item.id === current) ? current : (eligible[0]?.id || ''));
+      setRoleAssignRole(current => {
+        const assignable = items.filter(item => !(item.is_system && item.name === 'school_admin'));
+        return assignable.some(item => item.id === current) ? current : (assignable[0]?.id || '');
+      });
+    } catch (error) {
+      setRoleError(error.message);
+    } finally {
+      setRoleBusy(false);
+    }
+  }
+  async function loadRoleAssignments(userId = roleAssignmentUser) {
+    if (!token || !userId) { setRoleAssignments([]); return; }
+    try {
+      const data = await request(`/api/v1/users/${userId}/roles`);
+      setRoleAssignments(data.items || []);
+    } catch (error) {
+      setRoleError(error.message);
+    }
+  }
+  function toggleCode(list, code) {
+    return list.includes(code) ? list.filter(item => item !== code) : [...list, code];
+  }
+  async function createRole(event) {
+    event.preventDefault();
+    setRoleBusy(true);
+    setRoleError('');
+    setRoleNotice('');
+    try {
+      await request('/api/v1/roles', {method: 'POST', body: JSON.stringify({
+        name: roleName.trim(),
+        permissions: roleCreatePermissions,
+      })});
+      setRoleNotice('Role created.');
+      setRoleName('');
+      setRoleCreatePermissions([]);
+      await loadRoles();
+    } catch (error) {
+      setRoleError(error.message);
+    } finally {
+      setRoleBusy(false);
+    }
+  }
+  async function saveRolePermissions(role) {
+    setRoleBusy(true);
+    setRoleError('');
+    setRoleNotice('');
+    try {
+      await request(`/api/v1/roles/${role.id}`, {method: 'PATCH', body: JSON.stringify({
+        permissions: roleEdits[role.id] || [],
+      })});
+      setRoleNotice(`Permissions saved for ${role.name}.`);
+      await loadRoles();
+    } catch (error) {
+      setRoleError(error.message);
+    } finally {
+      setRoleBusy(false);
+    }
+  }
+  async function deleteRole(role) {
+    if (!window.confirm(`Delete the role ${role.name}?`)) return;
+    setRoleBusy(true);
+    setRoleError('');
+    setRoleNotice('');
+    try {
+      await request(`/api/v1/roles/${role.id}`, {method: 'DELETE'});
+      setRoleNotice('Role deleted.');
+      await loadRoles();
+    } catch (error) {
+      setRoleError(error.message);
+    } finally {
+      setRoleBusy(false);
+    }
+  }
+  async function assignRole(event) {
+    event.preventDefault();
+    if (!roleAssignmentUser || !roleAssignRole) return;
+    setRoleBusy(true);
+    setRoleError('');
+    setRoleNotice('');
+    try {
+      await request(`/api/v1/users/${roleAssignmentUser}/roles`, {method: 'POST', body: JSON.stringify({role_id: roleAssignRole})});
+      setRoleNotice('Role assigned.');
+      await Promise.all([loadRoleAssignments(), loadRoles()]);
+    } catch (error) {
+      setRoleError(error.message);
+    } finally {
+      setRoleBusy(false);
+    }
+  }
+  async function removeUserRole(role) {
+    if (!window.confirm(`Remove ${role.name} from this user?`)) return;
+    setRoleBusy(true);
+    setRoleError('');
+    setRoleNotice('');
+    try {
+      await request(`/api/v1/users/${roleAssignmentUser}/roles/${role.id}`, {method: 'DELETE'});
+      setRoleNotice('Role removed.');
+      await Promise.all([loadRoleAssignments(), loadRoles()]);
+    } catch (error) {
+      setRoleError(error.message);
+    } finally {
+      setRoleBusy(false);
     }
   }
 
@@ -2819,6 +2965,59 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Roles'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><ShieldCheck size={30}/><b>Sign in to view roles.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ShieldCheck size={30}/><b>Role management is for school administrators.</b><span>Custom roles grant permission-gated actions; ask an administrator if you need additional access.</span></div>:<>
+            {roleError&&<div className="attendance-alert error" role="alert">{roleError}</div>}
+            {roleNotice&&<div className="attendance-alert success" role="status">{roleNotice}</div>}
+            <div className="finance-summary">
+              <div className="finance-stat"><small>Roles</small><b>{roles.length}</b></div>
+              <div className="finance-stat"><small>Custom roles</small><b>{roles.filter(item=>!item.is_system).length}</b></div>
+              <div className="finance-stat"><small>Permission codes</small><b>{rolePermissionCodes.length}</b></div>
+            </div>
+            <form className="academic-form" onSubmit={createRole}>
+              <label>New role name<input value={roleName} onChange={event=>setRoleName(event.target.value)} required minLength={2} placeholder="e.g. front_desk" /></label>
+              <div className="guardian-actions">
+                <button className="primary" disabled={roleBusy||roleName.trim().length<2}>{roleBusy?'Saving…':'Create role'}</button>
+              </div>
+              <div className="role-matrix">
+                {rolePermissionCodes.map(code=><label className="inline-check" key={code}><input type="checkbox" checked={roleCreatePermissions.includes(code)} onChange={()=>setRoleCreatePermissions(toggleCode(roleCreatePermissions, code))}/> {code}</label>)}
+              </div>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Permission matrix</h3><p>Custom roles grant permission-gated actions. The school administrator role always keeps every permission and cannot be edited or deleted. Legacy role checks still apply to classic screens.</p></div><button className="outline-btn" onClick={loadRoles} disabled={roleBusy}>Refresh</button></div>
+              <div className="academic-list">
+                {roles.map(role=><article className="academic-card" key={role.id}>
+                  <div className="grow">
+                    <b>{role.name} <span className={`status-pill ${role.is_system?'active':'teacher'}`}>{role.is_system?'system':'custom'}</span> <span className="status-pill verified">{role.user_count} assigned</span></b>
+                    <div className="role-matrix">
+                      {rolePermissionCodes.map(code=><label className="inline-check" key={code}><input type="checkbox" checked={(roleEdits[role.id]||[]).includes(code)} disabled={roleBusy||(role.is_system&&role.name==='school_admin')} onChange={()=>setRoleEdits({...roleEdits, [role.id]:toggleCode(roleEdits[role.id]||[], code)})}/> {code}</label>)}
+                    </div>
+                  </div>
+                  <div className="guardian-actions">
+                    {(role.is_system&&role.name==='school_admin')?<small>All permissions</small>:<button className="outline-btn" onClick={()=>saveRolePermissions(role)} disabled={roleBusy}>Save</button>}
+                    {!role.is_system&&<button className="text-btn danger" onClick={()=>deleteRole(role)} disabled={roleBusy}>Delete</button>}
+                  </div>
+                </article>)}
+                {!roles.length&&<div className="empty small">{roleBusy?'Loading…':'No roles found.'}</div>}
+              </div>
+            </div>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>Assign roles</h3><p>Assign a custom or system role to an active member. You cannot change your own assignments or assign the school administrator role.</p></div></div>
+              <form className="academic-form" onSubmit={assignRole}>
+                <label>Member<select value={roleAssignmentUser} onChange={event=>{setRoleAssignmentUser(event.target.value);loadRoleAssignments(event.target.value);}} required>{roleUserOptions.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.role} · {item.email}</option>)}</select></label>
+                <label>Role<select value={roleAssignRole} onChange={event=>setRoleAssignRole(event.target.value)} required>{roles.filter(item=>!(item.is_system&&item.name==='school_admin')).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <button className="primary" disabled={roleBusy||!roleAssignmentUser||!roleAssignRole}>{roleBusy?'Saving…':'Assign role'}</button>
+              </form>
+              <div className="academic-list">
+                {roleAssignments.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.name} <span className={`status-pill ${item.is_system?'active':'teacher'}`}>{item.is_system?'system':'custom'}</span></b><small>{item.permissions.length} permissions</small></div>
+                  <button className="text-btn danger" onClick={()=>removeUserRole(item)} disabled={roleBusy}>Remove</button>
+                </article>)}
+                {!roleAssignments.length&&<div className="empty small">Select a member to see their role assignments.</div>}
+              </div>
+            </div>
+          </>}
+        </section>}
         {active==='Settings'&&<section className="panel academic-panel">
           {!token?<div className="empty"><Settings size={30}/><b>Sign in to view school settings.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {settingsError&&<div className="attendance-alert error" role="alert">{settingsError}</div>}
@@ -3202,7 +3401,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

@@ -89,10 +89,13 @@ def effective_permissions(db: Session, ctx: dict) -> set[str]:
         ).all()
     ]
     legacy_role = ctx["membership"].role
-    if legacy_role and not role_ids:
-        role = db.query(Role).filter_by(tenant_id=tenant_id, name=legacy_role).first()
+    if legacy_role:
+        role = db.query(Role).filter_by(
+            tenant_id=tenant_id, name=legacy_role
+        ).first()
         if role:
-            role_ids = [role.id]
+            role_ids.append(role.id)
+    role_ids = list(dict.fromkeys(role_ids))
 
     permissions: set[str] = set()
     if role_ids:

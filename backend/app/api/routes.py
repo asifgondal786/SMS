@@ -90,6 +90,10 @@ from app.modules.upgrade_models import (
     TeacherAssignment,
     AuditLog,
     DelegatedPermission,
+    Permission,
+    Role,
+    RolePermission,
+    UserRole,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -699,6 +703,246 @@ def update_school_settings(
     db.commit()
     db.refresh(row)
     return _settings_data(row)
+
+
+def _role_permission_codes(db: Session, role_id: str) -> list[str]:
+    rows = db.query(Permission).join(
+        RolePermission, RolePermission.permission_id == Permission.id
+    ).filter(RolePermission.role_id == role_id).all()
+    return sorted(row.code for row in rows)
+
+
+def _serialize_role(db: Session, role: Role) -> dict:
+    return {
+        "id": role.id,
+        "name": role.name,
+        "is_system": role.is_system,
+        "permissions": _role_permission_codes(db, role.id),
+        "user_count": db.query(UserRole).filter_by(
+            tenant_id=role.tenant_id, role_id=role.id
+        ).count(),
+    }
+
+
+def _validate_role_name(value: str) -> str:
+    name = re.sub(r"[^a-z0-9_-]+", "_", value.strip().lower()).strip("_")
+    if len(name) < 2 or len(name) > 80:
+        raise HTTPException(
+            422, "Role name must be 2-80 characters using letters, digits, _ or -"
+        )
+    return name
+
+
+def _validated_permission_codes(value) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise HTTPException(422, "permissions must be a list of permission codes")
+    unknown = sorted({item for item in value if item not in PERMISSIONS})
+    if unknown:
+        raise HTTPException(422, f"Unknown permission codes: {', '.join(unknown)}")
+    return sorted(set(value))
+
+
+def _set_role_permissions(
+    db: Session, role: Role, codes: list[str]
+) -> None:
+    wanted = {
+        row.id
+        for row in db.query(Permission).filter(Permission.code.in_(codes)).all()
+    } if codes else set()
+    current = {
+        row.permission_id: row
+        for row in db.query(RolePermission).filter_by(role_id=role.id).all()
+    }
+    for permission_id, row in current.items():
+        if permission_id not in wanted:
+            db.delete(row)
+    for permission_id in wanted:
+        if permission_id not in current:
+            db.add(RolePermission(role_id=role.id, permission_id=permission_id))
+    db.flush()
+
+
+@router.get("/roles")
+def list_roles(ctx=Depends(current_context), db: Session = Depends(get_db)):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can view roles")
+    rows = db.query(Role).filter(
+        Role.tenant_id == ctx["tenant_id"]
+    ).order_by(Role.is_system.desc(), Role.name.asc()).all()
+    return {
+        "items": [_serialize_role(db, row) for row in rows],
+        "total": len(rows),
+        "permission_codes": list(PERMISSIONS),
+    }
+
+
+@router.post("/roles")
+def create_role(payload: dict, ctx=Depends(current_context), db: Session = Depends(get_db)):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can create roles")
+    name = _validate_role_name(payload.get("name") or "")
+    codes = _validated_permission_codes(payload.get("permissions") or [])
+    if db.query(Role).filter_by(tenant_id=ctx["tenant_id"], name=name).first():
+        raise HTTPException(409, "A role with that name already exists")
+    role = Role(tenant_id=ctx["tenant_id"], name=name, is_system=False)
+    db.add(role)
+    db.flush()
+    _set_role_permissions(db, role, codes)
+    _write_audit(
+        db, ctx, "role.created", "role", role.id,
+        {"name": name, "permissions": codes},
+    )
+    db.commit()
+    db.refresh(role)
+    return _serialize_role(db, role)
+
+
+@router.patch("/roles/{role_id}")
+def update_role(
+    role_id: str, payload: dict,
+    ctx=Depends(current_context), db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can update roles")
+    role = db.query(Role).filter(
+        Role.id == role_id, Role.tenant_id == ctx["tenant_id"]
+    ).first()
+    if not role:
+        raise HTTPException(404, "Role not found")
+    if role.is_system and role.name == "school_admin":
+        raise HTTPException(
+            403, "The school administrator role always keeps every permission"
+        )
+    changed = {}
+    if "name" in payload and payload["name"] is not None:
+        if role.is_system:
+            raise HTTPException(403, "System roles cannot be renamed")
+        name = _validate_role_name(payload["name"])
+        if name != role.name:
+            if db.query(Role).filter_by(
+                tenant_id=ctx["tenant_id"], name=name
+            ).first():
+                raise HTTPException(409, "A role with that name already exists")
+            role.name = name
+            changed["name"] = name
+    if "permissions" in payload and payload["permissions"] is not None:
+        codes = _validated_permission_codes(payload["permissions"])
+        if codes != _role_permission_codes(db, role.id):
+            _set_role_permissions(db, role, codes)
+            changed["permissions"] = codes
+    if changed:
+        _write_audit(db, ctx, "role.updated", "role", role.id, changed)
+    db.commit()
+    db.refresh(role)
+    return _serialize_role(db, role)
+
+
+@router.delete("/roles/{role_id}")
+def delete_role(
+    role_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can delete roles")
+    role = db.query(Role).filter(
+        Role.id == role_id, Role.tenant_id == ctx["tenant_id"]
+    ).first()
+    if not role:
+        raise HTTPException(404, "Role not found")
+    if role.is_system:
+        raise HTTPException(403, "System roles cannot be deleted")
+    assigned = db.query(UserRole).filter_by(role_id=role.id).count()
+    if assigned:
+        raise HTTPException(409, "Remove all user assignments before deleting this role")
+    db.query(RolePermission).filter_by(role_id=role.id).delete()
+    db.delete(role)
+    _write_audit(
+        db, ctx, "role.deleted", "role", role_id, {"name": role.name}
+    )
+    db.commit()
+    return {"id": role_id, "deleted": True}
+
+
+@router.get("/users/{user_id}/roles")
+def list_user_roles(
+    user_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can view role assignments")
+    membership = db.query(Membership).filter_by(
+        tenant_id=ctx["tenant_id"], user_id=user_id
+    ).first()
+    if not membership:
+        raise HTTPException(404, "User not found in this school")
+    rows = db.query(Role).join(
+        UserRole, UserRole.role_id == Role.id
+    ).filter(
+        UserRole.tenant_id == ctx["tenant_id"],
+        UserRole.user_id == user_id,
+    ).all()
+    return {
+        "user_id": user_id,
+        "items": [_serialize_role(db, row) for row in rows],
+    }
+
+
+@router.post("/users/{user_id}/roles")
+def assign_user_role(
+    user_id: str, payload: dict,
+    ctx=Depends(current_context), db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can assign roles")
+    if user_id == ctx["user"].id:
+        raise HTTPException(422, "You cannot change your own role assignments")
+    membership = db.query(Membership).filter_by(
+        tenant_id=ctx["tenant_id"], user_id=user_id, status="active"
+    ).first()
+    if not membership:
+        raise HTTPException(404, "Actively enrolled user not found in this school")
+    role = db.query(Role).filter(
+        Role.id == payload.get("role_id"), Role.tenant_id == ctx["tenant_id"]
+    ).first()
+    if not role:
+        raise HTTPException(404, "Role not found")
+    if role.is_system and role.name == "school_admin":
+        raise HTTPException(422, "The school administrator role cannot be assigned")
+    existing = db.query(UserRole).filter_by(
+        tenant_id=ctx["tenant_id"], user_id=user_id, role_id=role.id
+    ).first()
+    if existing:
+        raise HTTPException(409, "That role is already assigned to this user")
+    assignment = UserRole(
+        tenant_id=ctx["tenant_id"], user_id=user_id, role_id=role.id
+    )
+    db.add(assignment)
+    _write_audit(
+        db, ctx, "role.assigned", "user", user_id,
+        {"role_id": role.id, "role": role.name},
+    )
+    db.commit()
+    return {"user_id": user_id, "role_id": role.id, "assigned": True}
+
+
+@router.delete("/users/{user_id}/roles/{role_id}")
+def unassign_user_role(
+    user_id: str, role_id: str,
+    ctx=Depends(current_context), db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can remove role assignments")
+    if user_id == ctx["user"].id:
+        raise HTTPException(422, "You cannot change your own role assignments")
+    assignment = db.query(UserRole).filter_by(
+        tenant_id=ctx["tenant_id"], user_id=user_id, role_id=role_id
+    ).first()
+    if not assignment:
+        raise HTTPException(404, "Role assignment not found")
+    db.delete(assignment)
+    _write_audit(
+        db, ctx, "role.unassigned", "user", user_id, {"role_id": role_id}
+    )
+    db.commit()
+    return {"user_id": user_id, "role_id": role_id, "assigned": False}
 
 
 def _delegation_status(row: DelegatedPermission) -> str:

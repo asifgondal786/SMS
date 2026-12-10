@@ -171,6 +171,7 @@
 .status-pill.implemented{background:#dcf5e8;color:#18744f}
 .status-pill.declined{background:#fde8e6;color:#a73535}
 .audit-meta{background:#f4f6fb;border:1px solid #e2e6f0;border-radius:8px;color:#3f4a5c;font-size:.75rem;margin:.5rem 0 0;max-height:180px;overflow:auto;padding:.6rem .75rem;white-space:pre-wrap}
+.role-matrix{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:.35rem .9rem;margin:.5rem 0;font-size:.8rem}
 .status-pill.suspended{background:#fdf3dc;color:#8a6210}
 .status-pill.expired{background:#eef1f6;color:#5b6a82}
 .status-pill.overdue{background:#fde8e6;color:#a73535;margin-left:.25rem}
