@@ -646,9 +646,21 @@ errors:
   assigned and received 403 immediately after removal.
 - Teacher: saw the administrator-only empty state with no forms or role data.
 
-### Production smoke — pending (Custom Roles & Permission Matrix)
+### Production smoke — 2026-12-09 (Custom Roles & Permission Matrix)
 
-- Vercel deployment and public smoke checks are recorded after they are run.
+- Vercel production served the new frontend bundle (`index-C5_Dk21J.js`) on the
+  production alias; the bundle contains `/api/v1/roles`, "Permission matrix",
+  "Create role", "Assign roles" and the administrator-only empty-state copy.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `GET /api/v1/roles` and `GET /api/v1/users/{id}/roles` return 401 without a
+  token, confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- No migration was required: the feature uses the existing `roles`,
+  `permissions`, `role_permissions` and `user_roles` tables, so production
+  remains at Alembic head `014`.
+- Authenticated production role changes were not exercised to avoid altering the
+  live school's access model; the flows are covered by backend tests and the
+  local live UI QA pass.
 
 ## Honest remaining limitations
 
