@@ -682,6 +682,38 @@ see all complaints in the school.
   (`under_review`, `planned`, `in_progress`, `implemented`, `declined`),
   `published` and `response`. Setting a response records `responded_at`.
 
+## Parent feedback surveys
+
+Feedback surveys are managed by `school_admin` and `principal`; responses are
+submitted by members with the `parent` role. Surveys are `draft`, `open` or
+`closed`, and parents only see open surveys. Each parent may respond once per
+survey.
+
+- GET `/api/v1/feedback/surveys` returns the caller's visible surveys. Managers
+  see every survey with `response_count` and `average_rating`; parents see open
+  surveys with `has_responded` and their own `my_response`.
+- POST `/api/v1/feedback/surveys` (managers) accepts `title`, `description`,
+  `anonymous` (default `true`) and `status` (`draft` or `open`).
+- PATCH `/api/v1/feedback/surveys/{id}` (managers) updates the title,
+  description, status (`draft`, `open`, `closed`) or anonymity. Anonymity cannot
+  change once responses exist (HTTP 422).
+- DELETE `/api/v1/feedback/surveys/{id}` (managers) deletes a survey only when it
+  has no responses; use `closed` to retire a survey with responses (HTTP 409
+  otherwise).
+- POST `/api/v1/feedback/surveys/{id}/responses` (parents) accepts `rating`
+  (1–5) and an optional `comment` (1000 characters). Duplicate responses return
+  HTTP 409 and non-open surveys return HTTP 422.
+- GET `/api/v1/feedback/surveys/{id}/results` (managers) returns the response
+  count, average, 1–5 distribution and comments. Identified surveys include the
+  respondent name and email; anonymous surveys return `respondent: null` and
+  never store the respondent's user id.
+- Anonymous responses use a keyed one-way deduplication key so repeat responses
+  are rejected without retaining a link to the parent account. Identified
+  responses are audited as `feedback.response_submitted`; anonymous responses are
+  deliberately not audited to preserve anonymity. Survey changes are audited as
+  `feedback.survey_created`, `feedback.survey_updated` and
+  `feedback.survey_deleted`.
+
 ## User lifecycle and CSV import
 
 Only `school_admin` can manage school accounts. Membership status controls

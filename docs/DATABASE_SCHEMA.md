@@ -52,6 +52,10 @@ P1 academic structure tables (Alembic `010`):
 P1 teacher workspace table (Alembic `011`):
 - teacher_assignments
 
+P1 parent feedback tables (Alembic `015`):
+- feedback_surveys
+- feedback_responses
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -132,6 +136,12 @@ Core relationships:
   in migration `012`. Unpublished suggestions are manager-only.
 - `suggestion_votes` has a database-level unique constraint on
   `(tenant_id, suggestion_id, user_id)` so one authenticated user votes once.
+- `feedback_surveys` stores the title, description, `anonymous` flag and
+  `draft`/`open`/`closed` status. `feedback_responses` stores a 1–5 `rating`, an
+  optional comment and a unique `(survey_id, respondent_key)` pair so each parent
+  responds once. For anonymous surveys, `respondent_user_id` is `NULL` and the
+  `respondent_key` is a keyed one-way digest used only for duplicate prevention;
+  identified surveys store the user id and audit the submission.
 - `tenant_settings` (migration `014`) stores one row per tenant with `timezone`,
   `default_language`, `attendance_allow_future`, `complaint_sla_hours` (1-720),
   `complaint_rejection_enabled`, `updated_by` and `updated_at`. Defaults are UTC,

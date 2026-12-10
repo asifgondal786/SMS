@@ -21,6 +21,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - Admin delegation center with permission catalogue, school-scoped grants, mandatory reasons, expiry/revocation enforcement and grantee visibility of their own delegated permissions
 - Tenant school settings (timezone, default language, future-attendance policy, complaint SLA and rejection policy) with delegated `school.settings.update`, audited changes and rule enforcement in attendance and complaints
 - Admin role management with a tenant permission matrix, custom roles, user-role assignments, system-role protection and audited changes; effective permissions union the legacy role, assigned roles and active delegations
+- Parent feedback surveys with draft/open/closed lifecycle, configurable anonymity, one response per parent, keyed anonymous deduplication, manager-only aggregate results and audited survey changes
 - Provider-independent notification delivery (`disabled`/`mock`/SMTP/webhook) with an in-app notification center and queued retries
 
 ## Tenancy

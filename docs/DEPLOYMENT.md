@@ -86,7 +86,7 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `014`. Migration `004` adds `attendance_corrections` and
+The current head is `015`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -106,7 +106,9 @@ indexes; migration `012` adds `suggestions.response`/`responded_at` and the
 tenant/published index used by the published-suggestion listing; migration `013`
 adds the required `delegated_permissions.reason` column used by the delegation
 center; migration `014` adds the tenant-scoped `tenant_settings` table used by
-school settings.
+school settings; migration `015` adds `feedback_surveys` and
+`feedback_responses` with their tenant/status and survey/respondent uniqueness
+indexes.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 

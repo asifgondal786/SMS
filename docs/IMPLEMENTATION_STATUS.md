@@ -30,6 +30,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Admin delegation center: admin-only permission catalogue, school-scoped grants with mandatory reasons and optional expiry, grantor-limit/self/duplicate/cross-tenant validation, immediate revoke and expiry enforcement, grantee visibility of their own delegated permissions, audit events, and a Delegations screen.
 - School settings: tenant-scoped timezone, default language, future-attendance policy, complaint SLA and complaint-rejection policy, readable by any member and editable through `school.settings.update` (admin or delegated), with audited updates, enforced attendance/complaint rules, overdue badges and a Settings screen.
 - Custom roles and permission matrix: admin-only role listing, custom role creation/rename/delete, per-role permission editing from the catalogue, protected `school_admin` role, user-role assignment/removal with self and admin-role guards, effective permissions that union legacy roles, assigned roles and delegations, audited changes, and a Roles screen.
+- Parent feedback surveys: manager-created draft/open/closed surveys with configurable anonymity, one parent response per survey, keyed anonymous deduplication, manager-only response counts/averages/distribution/comments, anonymity locked after responses, delete guarded by responses, audited survey changes and a Feedback screen for managers and parents.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -661,6 +662,45 @@ errors:
 - Authenticated production role changes were not exercised to avoid altering the
   live school's access model; the flows are covered by backend tests and the
   local live UI QA pass.
+
+## Validation record — 2026-12-10 (Parent Feedback Surveys)
+
+- Backend Python compilation: passed.
+- Backend pytest: **69 tests passed** (67 existing + 2 feedback tests). The new
+  tests cover manager-only survey creation and results, parent-only responses,
+  one response per parent, open/closed visibility, anonymity locking after the
+  first response, anonymous respondent hiding, duplicate rejection, audit
+  behaviour and tenant isolation.
+- Frontend production build: passed with Vite; Feedback screen added with
+  manager survey management and parent response forms.
+- Migration `015` adds `feedback_surveys` and `feedback_responses`; the local QA
+  database was upgraded from `014` to `015` successfully.
+
+### Live UI QA — 2026-12-10 (feedback, dummy local school)
+
+The Feedback screen was exercised through the browser with no unexpected console
+errors:
+
+- Admin: saw the empty state, created an identified open survey, then saw its
+  response count and average after a parent responded.
+- Parent: saw only the open survey, submitted a 4/5 rating with a comment, and
+  the form was replaced by the recorded response note.
+- Manager results: showed the identified respondent name/email, rating, comment,
+  distribution and submitted time.
+- Anonymous: the admin created an anonymous open survey; the parent submitted a
+  3/5 response and the manager results showed `Anonymous` with no respondent
+  identity.
+- Lifecycle: closing the anonymous survey updated the open/closed counts and
+  removed it from the parent's visible survey list.
+- Teacher: saw the read-only "Feedback surveys are for parents and school
+  managers" empty state.
+- Duplicate responses, anonymity locking and tenant isolation are covered by the
+  backend tests.
+
+### Production smoke — pending (Parent Feedback Surveys)
+
+- Vercel deployment, migration `015` and public smoke checks are recorded after
+  they are run.
 
 ## Honest remaining limitations
 
