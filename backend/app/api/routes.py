@@ -1,4 +1,6 @@
 import csv
+import hashlib
+import hmac
 import io
 import json
 import re
@@ -24,6 +26,9 @@ from app.schemas import (
     ExamCreate,
     ExamResultsRequest,
     FeeStructureCreate,
+    FeedbackResponseCreate,
+    FeedbackSurveyCreate,
+    FeedbackSurveyUpdate,
     HomeworkCreate,
     HomeworkGradeRequest,
     HomeworkSubmissionCreate,
@@ -67,6 +72,8 @@ from app.modules.upgrade_models import (
     ComplaintHistory,
     Suggestion,
     SuggestionVote,
+    FeedbackSurvey,
+    FeedbackResponse,
     AttendanceRecord,
     AttendanceCorrection,
     Notification,
@@ -2484,6 +2491,364 @@ def moderate_suggestion(
         "status": row.status,
         "published": row.published,
         "response": row.response or "",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Parent feedback and satisfaction surveys
+# ---------------------------------------------------------------------------
+
+FEEDBACK_MANAGER_ROLES = ("school_admin", "principal")
+FEEDBACK_STATUSES = ("draft", "open", "closed")
+
+
+def _feedback_manager(ctx: dict) -> bool:
+    return ctx["membership"].role in FEEDBACK_MANAGER_ROLES
+
+
+def _feedback_respondent_key(tenant_id: str, survey_id: str, user_id: str) -> str:
+    message = f"{tenant_id}:{survey_id}:{user_id}".encode("utf-8")
+    return hmac.new(
+        settings.jwt_secret.encode("utf-8"), message, hashlib.sha256
+    ).hexdigest()
+
+
+def _feedback_survey_data(
+    survey: FeedbackSurvey,
+    responses: list[FeedbackResponse],
+    user_key: str,
+    manager: bool,
+) -> dict:
+    ratings = [row.rating for row in responses]
+    has_responded = any(row.respondent_key == user_key for row in responses)
+    mine = next(
+        (row for row in responses if row.respondent_key == user_key), None
+    )
+    data = {
+        "id": survey.id,
+        "title": survey.title,
+        "description": survey.description or "",
+        "anonymous": survey.anonymous,
+        "status": survey.status,
+        "created_at": survey.created_at.isoformat() if survey.created_at else None,
+        "updated_at": survey.updated_at.isoformat() if survey.updated_at else None,
+        "has_responded": has_responded,
+    }
+    if mine is not None:
+        data["my_response"] = {
+            "rating": mine.rating,
+            "comment": mine.comment or "",
+            "submitted_at": mine.created_at.isoformat()
+            if mine.created_at
+            else None,
+        }
+    if manager:
+        data["response_count"] = len(ratings)
+        data["average_rating"] = (
+            round(sum(ratings) / len(ratings), 2) if ratings else None
+        )
+    return data
+
+
+@router.get("/feedback/surveys")
+def list_feedback_surveys(
+    ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    manager = _feedback_manager(ctx)
+    query = db.query(FeedbackSurvey).filter(
+        FeedbackSurvey.tenant_id == ctx["tenant_id"]
+    )
+    if not manager:
+        query = query.filter(FeedbackSurvey.status == "open")
+    rows = query.order_by(FeedbackSurvey.created_at.desc()).all()
+    survey_ids = [row.id for row in rows]
+    responses = (
+        db.query(FeedbackResponse)
+        .filter(
+            FeedbackResponse.tenant_id == ctx["tenant_id"],
+            FeedbackResponse.survey_id.in_(survey_ids),
+        )
+        .all()
+        if survey_ids
+        else []
+    )
+    grouped: dict[str, list[FeedbackResponse]] = {row.id: [] for row in rows}
+    for response in responses:
+        grouped.setdefault(response.survey_id, []).append(response)
+    return {
+        "items": [
+            _feedback_survey_data(
+                row,
+                grouped.get(row.id, []),
+                _feedback_respondent_key(
+                    ctx["tenant_id"], row.id, ctx["user"].id
+                ),
+                manager,
+            )
+            for row in rows
+        ],
+        "total": len(rows),
+    }
+
+
+@router.post("/feedback/surveys")
+def create_feedback_survey(
+    payload: FeedbackSurveyCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if not _feedback_manager(ctx):
+        raise HTTPException(
+            403, "Only school managers can create feedback surveys"
+        )
+    row = FeedbackSurvey(
+        tenant_id=ctx["tenant_id"],
+        title=payload.title.strip(),
+        description=payload.description.strip(),
+        anonymous=payload.anonymous,
+        status=payload.status,
+        created_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.flush()
+    _write_audit(
+        db,
+        ctx,
+        "feedback.survey_created",
+        "feedback_survey",
+        row.id,
+        {"anonymous": row.anonymous, "status": row.status},
+    )
+    db.commit()
+    db.refresh(row)
+    return _feedback_survey_data(row, [], "", True)
+
+
+@router.patch("/feedback/surveys/{survey_id}")
+def update_feedback_survey(
+    survey_id: str,
+    payload: FeedbackSurveyUpdate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if not _feedback_manager(ctx):
+        raise HTTPException(
+            403, "Only school managers can update feedback surveys"
+        )
+    row = db.query(FeedbackSurvey).filter(
+        FeedbackSurvey.id == survey_id,
+        FeedbackSurvey.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Feedback survey not found")
+    responses = db.query(FeedbackResponse).filter(
+        FeedbackResponse.tenant_id == ctx["tenant_id"],
+        FeedbackResponse.survey_id == row.id,
+    ).all()
+    changed = {}
+    if payload.title is not None:
+        row.title = payload.title.strip()
+        changed["title"] = row.title
+    if payload.description is not None:
+        row.description = payload.description.strip()
+        changed["description"] = row.description
+    if payload.status is not None and payload.status != row.status:
+        row.status = payload.status
+        changed["status"] = row.status
+    if payload.anonymous is not None and payload.anonymous != row.anonymous:
+        if responses:
+            raise HTTPException(
+                422,
+                "Anonymity cannot change after the survey has responses",
+            )
+        row.anonymous = payload.anonymous
+        changed["anonymous"] = row.anonymous
+    if changed:
+        _write_audit(
+            db,
+            ctx,
+            "feedback.survey_updated",
+            "feedback_survey",
+            row.id,
+            changed,
+        )
+    db.commit()
+    db.refresh(row)
+    return _feedback_survey_data(
+        row,
+        responses,
+        _feedback_respondent_key(ctx["tenant_id"], row.id, ctx["user"].id),
+        True,
+    )
+
+
+@router.delete("/feedback/surveys/{survey_id}")
+def delete_feedback_survey(
+    survey_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if not _feedback_manager(ctx):
+        raise HTTPException(
+            403, "Only school managers can delete feedback surveys"
+        )
+    row = db.query(FeedbackSurvey).filter(
+        FeedbackSurvey.id == survey_id,
+        FeedbackSurvey.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Feedback survey not found")
+    if db.query(FeedbackResponse).filter(
+        FeedbackResponse.tenant_id == ctx["tenant_id"],
+        FeedbackResponse.survey_id == row.id,
+    ).first():
+        raise HTTPException(
+            409, "Survey has responses and cannot be deleted; close it instead"
+        )
+    _write_audit(
+        db, ctx, "feedback.survey_deleted", "feedback_survey", row.id,
+        {"title": row.title},
+    )
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": survey_id}
+
+
+@router.get("/feedback/surveys/{survey_id}/results")
+def feedback_survey_results(
+    survey_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if not _feedback_manager(ctx):
+        raise HTTPException(
+            403, "Only school managers can view feedback results"
+        )
+    row = db.query(FeedbackSurvey).filter(
+        FeedbackSurvey.id == survey_id,
+        FeedbackSurvey.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Feedback survey not found")
+    responses = (
+        db.query(FeedbackResponse)
+        .filter(
+            FeedbackResponse.tenant_id == ctx["tenant_id"],
+            FeedbackResponse.survey_id == row.id,
+        )
+        .order_by(FeedbackResponse.created_at.desc())
+        .all()
+    )
+    respondent_ids = {
+        item.respondent_user_id
+        for item in responses
+        if item.respondent_user_id
+    }
+    respondents = {
+        item.id: item
+        for item in db.query(User).filter(User.id.in_(respondent_ids)).all()
+    } if respondent_ids else {}
+    ratings = [item.rating for item in responses]
+    distribution = {
+        str(score): len([rating for rating in ratings if rating == score])
+        for score in range(1, 6)
+    }
+    return {
+        "survey": {
+            "id": row.id,
+            "title": row.title,
+            "description": row.description or "",
+            "anonymous": row.anonymous,
+            "status": row.status,
+            "created_at": row.created_at.isoformat()
+            if row.created_at
+            else None,
+        },
+        "response_count": len(responses),
+        "average_rating": (
+            round(sum(ratings) / len(ratings), 2) if ratings else None
+        ),
+        "distribution": distribution,
+        "items": [
+            {
+                "id": item.id,
+                "rating": item.rating,
+                "comment": item.comment or "",
+                "submitted_at": item.created_at.isoformat()
+                if item.created_at
+                else None,
+                "respondent": (
+                    {
+                        "id": user.id,
+                        "full_name": user.full_name,
+                        "email": user.email,
+                    }
+                    if not row.anonymous
+                    and (user := respondents.get(item.respondent_user_id or ""))
+                    else None
+                ),
+            }
+            for item in responses
+        ],
+    }
+
+
+@router.post("/feedback/surveys/{survey_id}/responses")
+def submit_feedback_response(
+    survey_id: str,
+    payload: FeedbackResponseCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "parent":
+        raise HTTPException(403, "Only parents can submit feedback")
+    row = db.query(FeedbackSurvey).filter(
+        FeedbackSurvey.id == survey_id,
+        FeedbackSurvey.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Feedback survey not found")
+    if row.status != "open":
+        raise HTTPException(422, "This survey is not accepting responses")
+    key = _feedback_respondent_key(ctx["tenant_id"], row.id, ctx["user"].id)
+    if db.query(FeedbackResponse).filter(
+        FeedbackResponse.survey_id == row.id,
+        FeedbackResponse.respondent_key == key,
+    ).first():
+        raise HTTPException(409, "You have already responded to this survey")
+    response = FeedbackResponse(
+        tenant_id=ctx["tenant_id"],
+        survey_id=row.id,
+        respondent_user_id=None if row.anonymous else ctx["user"].id,
+        respondent_key=key,
+        rating=payload.rating,
+        comment=payload.comment.strip(),
+    )
+    db.add(response)
+    if not row.anonymous:
+        _write_audit(
+            db,
+            ctx,
+            "feedback.response_submitted",
+            "feedback_survey",
+            row.id,
+            {"rating": response.rating},
+        )
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "You have already responded to this survey")
+    db.refresh(response)
+    return {
+        "id": response.id,
+        "survey_id": row.id,
+        "rating": response.rating,
+        "comment": response.comment,
+        "anonymous": row.anonymous,
+        "created_at": response.created_at.isoformat()
+        if response.created_at
+        else None,
     }
 
 

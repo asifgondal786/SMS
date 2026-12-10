@@ -167,6 +167,25 @@ class SchoolSettingsUpdate(BaseModel):
     complaint_rejection_enabled: bool | None = None
 
 
+class FeedbackSurveyCreate(BaseModel):
+    title: str = Field(min_length=2, max_length=180)
+    description: str = Field(default="", max_length=2000)
+    anonymous: bool = True
+    status: Literal["draft", "open"] = "draft"
+
+
+class FeedbackSurveyUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=2, max_length=180)
+    description: str | None = Field(default=None, max_length=2000)
+    anonymous: bool | None = None
+    status: Literal["draft", "open", "closed"] | None = None
+
+
+class FeedbackResponseCreate(BaseModel):
+    rating: int = Field(ge=1, le=5)
+    comment: str = Field(default="", max_length=1000)
+
+
 class DelegationCreate(BaseModel):
     grantee_id: str = Field(min_length=1, max_length=36)
     permission_code: str = Field(min_length=1, max_length=120)

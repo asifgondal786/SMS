@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
@@ -26,6 +26,7 @@ const nav = [
   ['Meetings', CalendarClock], ['Timeline', History], ['AI Reports', Sparkles],
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
+  ['Feedback', Star],
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
@@ -236,6 +237,18 @@ export default function App() {
   const [suggestionBusy, setSuggestionBusy] = useState(false);
   const [suggestionError, setSuggestionError] = useState('');
   const [suggestionNotice, setSuggestionNotice] = useState('');
+  const [feedbackSurveys, setFeedbackSurveys] = useState([]);
+  const [feedbackTitle, setFeedbackTitle] = useState('');
+  const [feedbackDescription, setFeedbackDescription] = useState('');
+  const [feedbackAnonymous, setFeedbackAnonymous] = useState(true);
+  const [feedbackStatus, setFeedbackStatus] = useState('draft');
+  const [feedbackSelected, setFeedbackSelected] = useState(null);
+  const [feedbackResults, setFeedbackResults] = useState(null);
+  const [feedbackRating, setFeedbackRating] = useState('5');
+  const [feedbackComment, setFeedbackComment] = useState('');
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const [feedbackError, setFeedbackError] = useState('');
+  const [feedbackNotice, setFeedbackNotice] = useState('');
   const [userList, setUserList] = useState([]);
   const [userFilterRole, setUserFilterRole] = useState('');
   const [userFilterStatus, setUserFilterStatus] = useState('');
@@ -445,6 +458,11 @@ export default function App() {
   useEffect(() => {
     if (!token || active !== 'Suggestions' || !me?.role) return;
     loadSuggestions();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Feedback' || !me?.role) return;
+    loadFeedback();
   }, [token, active, me?.role]);
 
   useEffect(() => {
@@ -2037,6 +2055,113 @@ export default function App() {
       setSuggestionBusy(false);
     }
   }
+  async function loadFeedback() {
+    if (!token || !me?.role) return;
+    setFeedbackBusy(true);
+    setFeedbackError('');
+    try {
+      const data = await request('/api/v1/feedback/surveys');
+      setFeedbackSurveys(data.items || []);
+    } catch (error) {
+      setFeedbackError(error.message);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+  async function createFeedbackSurvey(event) {
+    event.preventDefault();
+    if (!feedbackTitle.trim()) return;
+    setFeedbackBusy(true);
+    setFeedbackError('');
+    setFeedbackNotice('');
+    try {
+      await request('/api/v1/feedback/surveys', {method: 'POST', body: JSON.stringify({
+        title: feedbackTitle.trim(),
+        description: feedbackDescription.trim(),
+        anonymous: feedbackAnonymous,
+        status: feedbackStatus,
+      })});
+      setFeedbackNotice('Feedback survey created.');
+      setFeedbackTitle('');
+      setFeedbackDescription('');
+      setFeedbackStatus('draft');
+      setFeedbackAnonymous(true);
+      await loadFeedback();
+    } catch (error) {
+      setFeedbackError(error.message);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+  async function updateFeedbackSurvey(item, changes) {
+    setFeedbackBusy(true);
+    setFeedbackError('');
+    setFeedbackNotice('');
+    try {
+      await request(`/api/v1/feedback/surveys/${item.id}`, {method: 'PATCH', body: JSON.stringify(changes)});
+      setFeedbackNotice('Survey updated.');
+      if (feedbackSelected?.id === item.id) {
+        await loadFeedbackResults(item);
+      }
+      await loadFeedback();
+    } catch (error) {
+      setFeedbackError(error.message);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+  async function deleteFeedbackSurvey(item) {
+    if (!window.confirm(`Delete the feedback survey "${item.title}"?`)) return;
+    setFeedbackBusy(true);
+    setFeedbackError('');
+    setFeedbackNotice('');
+    try {
+      await request(`/api/v1/feedback/surveys/${item.id}`, {method: 'DELETE'});
+      if (feedbackSelected?.id === item.id) {
+        setFeedbackSelected(null);
+        setFeedbackResults(null);
+      }
+      setFeedbackNotice('Survey deleted.');
+      await loadFeedback();
+    } catch (error) {
+      setFeedbackError(error.message);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+  async function loadFeedbackResults(item) {
+    setFeedbackBusy(true);
+    setFeedbackError('');
+    try {
+      const data = await request(`/api/v1/feedback/surveys/${item.id}/results`);
+      setFeedbackSelected(item);
+      setFeedbackResults(data);
+    } catch (error) {
+      setFeedbackError(error.message);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
+  async function submitFeedbackResponse(event, item) {
+    event.preventDefault();
+    setFeedbackBusy(true);
+    setFeedbackError('');
+    setFeedbackNotice('');
+    try {
+      await request(`/api/v1/feedback/surveys/${item.id}/responses`, {method: 'POST', body: JSON.stringify({
+        rating: Number(feedbackRating),
+        comment: feedbackComment.trim(),
+      })});
+      setFeedbackNotice('Thank you, your feedback was recorded.');
+      setFeedbackComment('');
+      setFeedbackRating('5');
+      await loadFeedback();
+    } catch (error) {
+      setFeedbackError(error.message);
+    } finally {
+      setFeedbackBusy(false);
+    }
+  }
   async function loadUsers(overrides) {
     if (!token || !me?.role) return;
     setUserBusy(true);
@@ -3270,6 +3395,65 @@ export default function App() {
             </div>}
           </>}
         </section>}
+        {active==='Feedback'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Star size={30}/><b>Sign in to use feedback surveys.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+            {feedbackError&&<div className="attendance-alert error" role="alert">{feedbackError}</div>}
+            {feedbackNotice&&<div className="attendance-alert success" role="status">{feedbackNotice}</div>}
+            {reviewerRoles.includes(me?.role)?<>
+              <div className="finance-summary">
+                <div className="finance-stat"><small>Surveys</small><b>{feedbackSurveys.length}</b></div>
+                <div className="finance-stat"><small>Open</small><b>{feedbackSurveys.filter(item=>item.status==='open').length}</b></div>
+                <div className="finance-stat"><small>Responses</small><b>{feedbackSurveys.reduce((sum,item)=>sum+(item.response_count||0),0)}</b></div>
+                <div className="finance-stat"><small>Closed</small><b>{feedbackSurveys.filter(item=>item.status==='closed').length}</b></div>
+              </div>
+              <form className="academic-form" onSubmit={createFeedbackSurvey}>
+                <label>Title<input value={feedbackTitle} onChange={event=>setFeedbackTitle(event.target.value)} maxLength={180} required placeholder="e.g. Term 1 parent satisfaction" /></label>
+                <label>Description<textarea value={feedbackDescription} onChange={event=>setFeedbackDescription(event.target.value)} rows={2} maxLength={2000} placeholder="What should parents know about this survey?" /></label>
+                <label>Status<select value={feedbackStatus} onChange={event=>setFeedbackStatus(event.target.value)}><option value="draft">Draft</option><option value="open">Open</option></select></label>
+                <label className="inline-check"><input type="checkbox" checked={feedbackAnonymous} onChange={event=>setFeedbackAnonymous(event.target.checked)}/> Anonymous responses</label>
+                <button className="primary" disabled={feedbackBusy||!feedbackTitle.trim()}>{feedbackBusy?'Creating…':'Create survey'}</button>
+              </form>
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Feedback surveys</h3><p>Create, open and close parent satisfaction surveys. Anonymity is locked once responses arrive.</p></div><button className="outline-btn" onClick={()=>loadFeedback()} disabled={feedbackBusy}>Refresh</button></div>
+                <div className="academic-list">
+                  {feedbackSurveys.map(item=><article className="academic-card" key={item.id}>
+                    <div className="grow"><b>{item.title} <span className={`status-pill ${item.status}`}>{item.status}</span><span className={`status-pill ${item.anonymous?'archived':'parent'}`}>{item.anonymous?'anonymous':'identified'}</span></b><small>{item.description||'No description'}</small><small>{item.response_count||0} response(s){item.average_rating!=null?` · average ${item.average_rating}/5`:''} · created {item.created_at?new Date(item.created_at).toLocaleDateString():''}</small></div>
+                    <div className="guardian-actions">
+                      <button className="outline-btn" onClick={()=>loadFeedbackResults(item)} disabled={feedbackBusy}>Results</button>
+                      {item.status!=='open'&&<button className="text-btn" onClick={()=>updateFeedbackSurvey(item,{status:'open'})} disabled={feedbackBusy}>Open</button>}
+                      {item.status==='open'&&<button className="text-btn" onClick={()=>updateFeedbackSurvey(item,{status:'closed'})} disabled={feedbackBusy}>Close</button>}
+                      {!item.response_count&&<button className="text-btn danger" onClick={()=>deleteFeedbackSurvey(item)} disabled={feedbackBusy}>Delete</button>}
+                    </div>
+                  </article>)}
+                  {!feedbackSurveys.length&&<div className="empty small">{feedbackBusy?'Loading…':'No feedback surveys yet.'}</div>}
+                </div>
+              </div>
+              {feedbackResults&&feedbackSelected&&<div className="academic-subpanel">
+                <div className="panel-head"><div><h3>Results · {feedbackResults.survey.title}</h3><p>{feedbackResults.response_count} response(s){feedbackResults.average_rating!=null?` · average ${feedbackResults.average_rating}/5`:''} · {feedbackResults.survey.anonymous?'anonymous':'identified'}</p></div><button className="text-btn" onClick={()=>{setFeedbackSelected(null);setFeedbackResults(null);}}>Close</button></div>
+                <div className="finance-summary">
+                  {[1,2,3,4,5].map(score=><div className="finance-stat" key={score}><small>{score} star{score>1?'s':''}</small><b>{feedbackResults.distribution?.[String(score)]||0}</b></div>)}
+                </div>
+                <div className="academic-list">
+                  {feedbackResults.items.map(item=><article className="academic-card" key={item.id}><div className="grow"><b>{item.rating}/5 · {item.respondent?`${item.respondent.full_name} (${item.respondent.email})`:'Anonymous'}</b><small>{item.comment||'No comment'}</small><small>{item.submitted_at?new Date(item.submitted_at).toLocaleString():''}</small></div></article>)}
+                  {!feedbackResults.items.length&&<div className="empty small">No responses yet.</div>}
+                </div>
+              </div>}
+            </>:me?.role==='parent'?<>
+              <div className="panel-head"><div><h3>Feedback surveys</h3><p>Tell the school how it is doing. Anonymous surveys never show your name to staff.</p></div><button className="outline-btn" onClick={()=>loadFeedback()} disabled={feedbackBusy}>Refresh</button></div>
+              <div className="academic-list">
+                {feedbackSurveys.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow"><b>{item.title} <span className={`status-pill ${item.anonymous?'archived':'parent'}`}>{item.anonymous?'anonymous':'identified'}</span></b><small>{item.description||'No description'}</small></div>
+                  {item.has_responded?<div className="feedback-response-note"><small>You responded: {item.my_response?.rating}/5{item.my_response?.comment?` — ${item.my_response.comment}`:''}</small></div>:<form className="academic-form feedback-inline-form" onSubmit={event=>submitFeedbackResponse(event,item)}>
+                    <label>Rating<select value={feedbackRating} onChange={event=>setFeedbackRating(event.target.value)}>{[5,4,3,2,1].map(score=><option key={score} value={score}>{score} star{score>1?'s':''}</option>)}</select></label>
+                    <label>Comment<textarea value={feedbackComment} onChange={event=>setFeedbackComment(event.target.value)} rows={2} maxLength={1000} placeholder="Optional comment" /></label>
+                    <button className="primary" disabled={feedbackBusy}>{feedbackBusy?'Sending…':'Submit feedback'}</button>
+                  </form>}
+                </article>)}
+                {!feedbackSurveys.length&&<div className="empty small">{feedbackBusy?'Loading…':'No open surveys right now.'}</div>}
+              </div>
+            </>:<div className="empty small"><Star size={26}/><b>Feedback surveys are for parents and school managers.</b><p>Ask a school administrator if you need access.</p></div>}
+          </>}
+        </section>}
         {active==='Finance'&&<section className="panel academic-panel">
           {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
             {financeError&&<div className="attendance-alert error" role="alert">{financeError}</div>}
@@ -3401,7 +3585,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

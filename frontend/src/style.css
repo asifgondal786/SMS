@@ -193,3 +193,8 @@
 .enroll-option span{display:flex;flex-direction:column;gap:2px;min-width:0}
 .enroll-option small{font-size:10px;color:#8793a6}
 @media(max-width:650px){.enroll-options{grid-template-columns:1fr}}
+
+.status-pill.open{background:#dcf5e8;color:#18744f}
+.status-pill.closed{background:#eef2fa;color:#5b6a82}
+.feedback-inline-form{margin:0;grid-template-columns:minmax(130px,160px) 1fr auto}.feedback-inline-form textarea{min-height:42px}.feedback-response-note{max-width:280px;color:#18744f;font-size:11px}
+@media(max-width:650px){.feedback-inline-form{grid-template-columns:1fr}}

@@ -160,6 +160,45 @@ class SuggestionVote(Base):
     __table_args__ = (UniqueConstraint("suggestion_id", "user_id", name="uq_suggestion_vote"),)
 
 
+class FeedbackSurvey(Base):
+    __tablename__ = "feedback_surveys"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    title: Mapped[str] = mapped_column(String(180), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    anonymous: Mapped[bool] = mapped_column(Boolean, default=True)
+    status: Mapped[str] = mapped_column(String(20), default="draft", index=True)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+    __table_args__ = (
+        Index("ix_feedback_survey_tenant_status", "tenant_id", "status"),
+    )
+
+
+class FeedbackResponse(Base):
+    __tablename__ = "feedback_responses"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    survey_id: Mapped[str] = mapped_column(
+        ForeignKey("feedback_surveys.id"), index=True
+    )
+    respondent_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True, index=True
+    )
+    respondent_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    rating: Mapped[int] = mapped_column(Integer, nullable=False)
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    __table_args__ = (
+        UniqueConstraint(
+            "survey_id", "respondent_key", name="uq_feedback_response_respondent"
+        ),
+    )
+
+
 class AttendanceRecord(Base):
     __tablename__ = "attendance_records"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
