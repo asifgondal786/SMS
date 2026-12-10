@@ -29,10 +29,11 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Admin audit log: admin-only tenant-scoped audit search with action/resource-type/actor/date filters and free-text search, newest-first pagination, credential/secret field redaction, CSV export capped at 5,000 rows, an `audit.exported` trail event, and an Audit Log screen.
 - Admin delegation center: admin-only permission catalogue, school-scoped grants with mandatory reasons and optional expiry, grantor-limit/self/duplicate/cross-tenant validation, immediate revoke and expiry enforcement, grantee visibility of their own delegated permissions, audit events, and a Delegations screen.
 - School settings: tenant-scoped timezone, default language, future-attendance policy, complaint SLA and complaint-rejection policy, readable by any member and editable through `school.settings.update` (admin or delegated), with audited updates, enforced attendance/complaint rules, overdue badges and a Settings screen.
+- Custom roles and permission matrix: admin-only role listing, custom role creation/rename/delete, per-role permission editing from the catalogue, protected `school_admin` role, user-role assignment/removal with self and admin-role guards, effective permissions that union legacy roles, assigned roles and delegations, audited changes, and a Roles screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
-- Custom roles/permission matrix, plus class/resource-scoped delegation enforcement (school scope is implemented).
+- Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
 - File upload scanning/private storage.
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
@@ -617,6 +618,37 @@ console errors:
 - Authenticated production settings changes were not exercised to avoid altering
   the live school's policy; the flows are covered by backend tests and the local
   live UI QA pass.
+
+## Validation record — 2026-12-09 (Custom Roles & Permission Matrix)
+
+- Backend Python compilation: passed.
+- Backend pytest: **67 tests passed** (66 existing + 1 roles test). The new test
+  covers admin-only role listing, the permission catalogue, custom role creation
+  and validation, matrix updates, protected system roles, assignment/removal,
+  effective access through a custom role, self/admin-role guards, tenant
+  isolation and role audit records.
+- Frontend production build: passed with Vite; Roles screen and permission
+  matrix added.
+- No schema migration is required: the feature uses the existing `roles`,
+  `permissions`, `role_permissions` and `user_roles` tables, so the Alembic head
+  remains `014`.
+
+### Live UI QA — 2026-12-09 (roles, dummy local school)
+
+The Roles screen was exercised through the browser with no unexpected console
+errors:
+
+- Admin: saw six system roles and the 12-code catalogue, created a custom role
+  with `school.settings.update`, assigned it to an accountant, confirmed the
+  assignment list and counts, saved a permission-matrix change, then removed the
+  assignment and deleted the role.
+- Effect: the accountant could PATCH `/api/v1/settings` while the custom role was
+  assigned and received 403 immediately after removal.
+- Teacher: saw the administrator-only empty state with no forms or role data.
+
+### Production smoke — pending (Custom Roles & Permission Matrix)
+
+- Vercel deployment and public smoke checks are recorded after they are run.
 
 ## Honest remaining limitations
 

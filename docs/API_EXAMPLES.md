@@ -741,6 +741,35 @@ optional future expiry and a mandatory reason.
 - Delegated permissions take effect on the next request. Class/resource scope is
   not yet enforced, so only school scope is accepted.
 
+## Roles and permission matrix
+
+Only `school_admin` can manage roles and user-role assignments. Every school is
+seeded with system roles (`school_admin`, `teacher`, `parent`, `student`,
+`accountant`, `receptionist`); custom roles can add focused permission sets.
+
+- GET `/api/v1/roles` returns the tenant's roles with `name`, `is_system`,
+  `permissions`, `user_count` and the full `permission_codes` catalogue.
+- POST `/api/v1/roles` accepts a `name` and a `permissions` list drawn from the
+  catalogue. Names are normalised to lowercase with `_`/`-`; duplicates return
+  409 and unknown permission codes return 422.
+- PATCH `/api/v1/roles/{id}` renames a custom role and/or replaces its
+  permission set. The system `school_admin` role always keeps every permission
+  and cannot be edited.
+- DELETE `/api/v1/roles/{id}` removes a custom role, but only after all user
+  assignments are removed (409 otherwise); system roles cannot be deleted.
+- GET `/api/v1/users/{id}/roles` lists a member's assignments.
+- POST `/api/v1/users/{id}/roles` accepts `role_id` and assigns it to an active
+  member; duplicate assignments return 409, self-assignment and assigning the
+  system `school_admin` role return 422.
+- DELETE `/api/v1/users/{id}/roles/{role_id}` removes an assignment; self
+  changes return 422.
+- Effective permissions are the union of the member's legacy role, assigned
+  roles and active delegated permissions. Legacy role checks on classic screens
+  still apply, so a custom role adds permission-gated actions rather than
+  replacing those checks. Role and assignment changes are audited as
+  `role.created`, `role.updated`, `role.deleted`, `role.assigned` and
+  `role.unassigned`.
+
 ## School settings
 
 School settings are tenant-scoped and readable by any authenticated member.

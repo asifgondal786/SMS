@@ -137,6 +137,12 @@ Core relationships:
   `complaint_rejection_enabled`, `updated_by` and `updated_at`. Defaults are UTC,
   English, future attendance blocked, a 48-hour complaint SLA and rejection
   enabled.
+- `roles` holds the tenant's seeded system roles plus custom roles; `permissions`
+  is the global permission-code catalogue, `role_permissions` maps codes to
+  roles and `user_roles` assigns roles to tenant members (unique per
+  tenant/user/role). Effective permissions union the membership's legacy role,
+  assigned roles and active delegated permissions. The system `school_admin`
+  role is protected from edits/deletion and cannot be assigned.
 - `delegated_permissions` stores grantor, grantee, permission code, scope,
   `reason` (migration `013`), `expires_at` and `revoked_at`. Effective
   permissions include only active, unexpired, unrevoked rows; naive SQLite

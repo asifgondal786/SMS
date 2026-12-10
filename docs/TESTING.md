@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 66 tests:
+The current suite contains 67 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -78,6 +78,11 @@ The current suite contains 66 tests:
   duplicate/unknown/self/past-expiry/cross-tenant rejection, immediate revoke
   effect, expired-row filtering (including naive timestamps), and delegation
   audit records.
+- `test_roles.py` — admin-only role listing/management, the permission
+  catalogue, custom role creation and validation, permission-matrix updates,
+  protected system roles, user-role assignment/removal, delegated effect through
+  a custom role, self/administrator-role restrictions, tenant isolation and
+  role audit records.
 - `test_school_settings.py` — settings defaults and tenant isolation,
   admin/delegated update permissions with teacher denial, timezone and SLA
   validation, the future-attendance guard, complaint SLA/overdue calculation,
