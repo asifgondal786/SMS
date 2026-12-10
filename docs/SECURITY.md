@@ -27,6 +27,11 @@
   parent visibility, immutable approved snapshots, sanitised untrusted text,
   prompt-injection flags, and blocking of medical, punitive, ranking or
   demeaning language before publication.
+- Private complaint attachments: access checked against complaint visibility on
+  every request, content/extension/size validation, database storage, SHA-256
+  metadata, short-lived HMAC-signed download URLs, `private, no-store` responses
+  and `nosniff`. No malware scanner is configured, so `scan_status` is reported
+  as `not_scanned`.
 
 ## Remaining before production hardening is complete
 
@@ -38,7 +43,8 @@
 - Add fine-grained permission checks to every route.
 - Restrict conversation membership changes to authorized users.
 - Add audit logs for all sensitive actions.
-- Validate and malware-scan uploads; use private storage and signed URLs.
+- Add malware scanning to complaint attachments (type/size/extension validation,
+  private storage and signed URLs are implemented).
 - Add dependency scanning, SAST, container scanning, CSP reporting and an
   external penetration test.
 - Implement backup encryption, retention and restore drills.

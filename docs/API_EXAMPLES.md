@@ -670,6 +670,27 @@ see all complaints in the school.
 - POST `/api/v1/complaints/{id}/reopen` with `reason`; only the submitter can
   reopen a complaint in `action_taken`, `resolved` or `rejected`.
 
+### Complaint attachments
+
+Attachments are private and access-checked on every request.
+
+- POST `/api/v1/complaints/{id}/attachments` accepts one multipart `file` from
+  the submitter, the assigned officer or a complaint manager. Allowed types are
+  PDF, PNG, JPEG and WebP, validated by magic bytes and matching file extension;
+  the default maximum is 2,000,000 bytes and at most 10 attachments per
+  complaint.
+- GET `/api/v1/complaints/{id}/attachments` returns metadata, the applicable
+  limits and a short-lived signed `download_url` (default 5 minutes).
+- GET `/api/v1/complaints/{id}/attachments/{attachment_id}/download?expires=…&signature=…`
+  verifies the tenant, complaint visibility, expiry and HMAC signature before
+  returning the bytes with `Content-Disposition: attachment`,
+  `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
+- Files are stored privately in the database and identified by SHA-256. No
+  malware scanner is configured, so `scan_status` remains `not_scanned` and the
+  UI labels it honestly; uploads are content-type, extension and size checked.
+- Successful uploads are audited as `complaint.attachment_added` without logging
+  the file body or name.
+
 ### Submit and moderate suggestions
 - POST `/api/v1/suggestions` with `category`, `title`, `description` and the
   `anonymous` display flag. New suggestions start unpublished and

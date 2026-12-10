@@ -17,6 +17,7 @@ Upgrade/Stage F tables (Alembic `001`–`005`):
 - communication_requests
 - group_policies
 - complaints, complaint_history
+- complaint_attachments
 - suggestions, suggestion_votes
 - attendance_records
 - attendance_corrections
@@ -55,6 +56,9 @@ P1 teacher workspace table (Alembic `011`):
 P1 parent feedback tables (Alembic `015`):
 - feedback_surveys
 - feedback_responses
+
+P1 complaint attachment table (Alembic `016`):
+- complaint_attachments
 
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
@@ -131,6 +135,12 @@ Core relationships:
 - `complaint_history` is the immutable status/assignment/action log. Rows with
   `action = internal_note` are manager-only; `action = reply` is parent-visible.
   The status transition graph is enforced by the API.
+- `complaint_attachments` (migration `016`) stores private file bytes with the
+  tenant, complaint, uploader, sanitised filename, detected content type, size,
+  SHA-256 digest, `scan_status` and timestamp. Access is re-checked against the
+  complaint's visibility on every download; signed URLs expire after the
+  configured TTL. No malware scanner is configured, so `scan_status` is
+  `not_scanned`.
 - `suggestions` stores category, title, body, anonymous display, moderation
   status, `published`, and the official `response`/`responded_at` fields added
   in migration `012`. Unpublished suggestions are manager-only.

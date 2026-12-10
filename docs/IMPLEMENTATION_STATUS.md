@@ -31,12 +31,13 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - School settings: tenant-scoped timezone, default language, future-attendance policy, complaint SLA and complaint-rejection policy, readable by any member and editable through `school.settings.update` (admin or delegated), with audited updates, enforced attendance/complaint rules, overdue badges and a Settings screen.
 - Custom roles and permission matrix: admin-only role listing, custom role creation/rename/delete, per-role permission editing from the catalogue, protected `school_admin` role, user-role assignment/removal with self and admin-role guards, effective permissions that union legacy roles, assigned roles and delegations, audited changes, and a Roles screen.
 - Parent feedback surveys: manager-created draft/open/closed surveys with configurable anonymity, one parent response per survey, keyed anonymous deduplication, manager-only response counts/averages/distribution/comments, anonymity locked after responses, delete guarded by responses, audited survey changes and a Feedback screen for managers and parents.
+- Private complaint attachments: submitter/assignee/manager uploads with magic-byte content detection plus matching extension, configurable size and per-complaint limits, database-private storage with SHA-256 metadata, honest `not_scanned` status, access re-checked on every download, short-lived HMAC-signed URLs, and an Attachments panel on the Complaints screen.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
 - WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
-- File upload scanning/private storage.
+- Malware scanning for uploaded files (complaint attachments already use type/extension/size validation and private storage).
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 
@@ -714,11 +715,53 @@ errors:
 - Authenticated production surveys were not created to avoid adding live school
   data; the flows are covered by backend tests and the local live UI QA pass.
 
+## Validation record — 2026-12-10 (Complaint Attachments)
+
+- Backend Python compilation: passed.
+- Backend pytest: **71 tests passed** (69 existing + 2 attachment tests). The new
+  tests cover the signed upload/download flow, submitter/manager/assignee access,
+  non-visible staff and cross-tenant denial, tampered/expired signatures,
+  content/extension/size validation, attachment limits and audit records.
+- Frontend production build: passed with Vite; an Attachments panel was added to
+  complaint detail with upload, honest scan status, formatted size and download.
+- Migration `016` adds `complaint_attachments`; the local QA database was upgraded
+  from `015` to `016` successfully.
+
+### Live UI QA — 2026-12-10 (complaint attachments, dummy local school)
+
+The Complaints screen was exercised through the browser with no unexpected
+console errors:
+
+- Parent: signed in, submitted a facilities complaint, opened it and saw the
+  empty Attachments panel with the configured limits.
+- Parent: selected a small PDF, clicked "Upload attachment", and saw the success
+  notice plus `qa-note.pdf` listed with `Not Scanned`, `application/pdf` and `77 B`.
+- Parent: clicked Download; the signed request returned 200 and no console errors
+  were recorded.
+- Manager/assignee access, non-visible staff denial, expired/tampered signatures,
+  limits and audit behaviour are covered by the backend tests.
+
+### Production smoke — 2026-12-10 (Complaint Attachments)
+
+- Production migration `016` was applied through the Supabase pooler; the live
+  `alembic_version` is `016`, and `complaint_attachments` exists with the expected
+  columns.
+- Vercel production served the new frontend bundle on the production alias; the
+  bundle contains `/api/v1/complaints`, "Attachments", "Upload attachment" and
+  "Download".
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- The attachment list, upload and download routes return 401 without a token,
+  confirming the new routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production attachments were not created to avoid adding live
+  school data; the flows are covered by backend tests and the local live UI QA
+  pass.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
-- complaint attachment private-storage workflows and overdue/escalation tracking (assignment/status history and internal notes are implemented);
+- complaint attachment malware scanning and overdue/escalation tracking (private attachment storage, signed downloads, assignment/status history and internal notes are implemented);
 - WebSocket messaging and removed-member history enforcement;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
