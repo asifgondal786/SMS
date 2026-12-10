@@ -746,12 +746,13 @@ console errors:
 - Production migration `016` was applied through the Supabase pooler; the live
   `alembic_version` is `016`, and `complaint_attachments` exists with the expected
   columns.
-- Vercel production served the new frontend bundle on the production alias; the
-  bundle contains `/api/v1/complaints`, "Attachments", "Upload attachment" and
-  "Download".
+- Vercel production served the new frontend bundle (`index-B1JkWI2d.js`) on the
+  production alias; the bundle contains `/api/v1/complaints`, "Attachments",
+  "Upload attachment" and "Download".
 - `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
-- The attachment list, upload and download routes return 401 without a token,
-  confirming the new routes are deployed and protected.
+- `GET /api/v1/complaints`, `GET .../attachments`, `POST .../attachments` and
+  `GET .../attachments/{id}/download` return 401 without a token, confirming the
+  new routes are deployed and protected.
 - `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
 - Authenticated production attachments were not created to avoid adding live
   school data; the flows are covered by backend tests and the local live UI QA
