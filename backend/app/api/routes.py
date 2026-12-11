@@ -4,11 +4,22 @@ import hmac
 import io
 import json
 import re
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Response,
+    UploadFile,
+    WebSocket,
+    WebSocketDisconnect,
+)
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy import and_, func, or_
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy import and_, func, or_, select
+from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from app.database import get_db
 from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message, AuthToken
@@ -55,6 +66,7 @@ from app.schemas import (
 from app.core.security import (
     DUMMY_PASSWORD_HASH,
     create_access_token,
+    decode_access_token,
     hash_password,
     verify_password,
 )
@@ -125,6 +137,7 @@ from app.modules.notification_delivery import (
     delivery_status,
     get_delivery_provider,
 )
+from app.modules.chat_realtime import ChatConnection, chat_realtime
 from datetime import date, datetime, time, timedelta, timezone
 import secrets
 from zoneinfo import ZoneInfo
@@ -2118,12 +2131,306 @@ def list_messages(conversation_id: str, ctx=Depends(current_context), db: Sessio
     rows = db.query(Message).filter_by(tenant_id=ctx["tenant_id"], conversation_id=conversation_id).order_by(Message.created_at.asc()).limit(200).all()
     return [{"id": x.id, "sender_id": x.sender_id, "content": x.content, "created_at": x.created_at.isoformat()} for x in rows]
 
+def _chat_message_data(row: Message) -> dict:
+    return {
+        "id": row.id,
+        "conversation_id": row.conversation_id,
+        "sender_id": row.sender_id,
+        "content": row.content,
+        "created_at": row.created_at.isoformat(),
+    }
+
+
+def _chat_can_participate(
+    db: Session,
+    user_id: str,
+    token_version: int,
+    tenant_id: str,
+    conversation_id: str,
+) -> bool:
+    """Re-check user state and active membership against the database.
+
+    Column queries are used deliberately so the Session identity map cannot
+    serve a stale ``active`` membership after a removal or a token revocation.
+    """
+
+    try:
+        user_row = db.execute(
+            select(User.is_active, User.token_version).where(User.id == user_id)
+        ).first()
+        member_status = db.execute(
+            select(ConversationMember.status).where(
+                ConversationMember.tenant_id == tenant_id,
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_id,
+            )
+        ).scalar()
+    finally:
+        db.rollback()
+    if not user_row or not user_row.is_active:
+        return False
+    if int(user_row.token_version or 0) != int(token_version or 0):
+        return False
+    return member_status == "active"
+
+
+def _chat_ws_identity(
+    db: Session,
+    token: str,
+    tenant_id: str,
+    conversation_id: str,
+) -> tuple[dict | None, tuple[int, str] | None]:
+    claims = decode_access_token(token)
+    if not claims:
+        return None, (4401, "Invalid or expired token")
+    try:
+        user_row = db.execute(
+            select(User.id, User.is_active, User.token_version).where(
+                User.id == claims["sub"]
+            )
+        ).first()
+        if not user_row or not user_row.is_active:
+            return None, (4401, "User not found or inactive")
+        if int(claims.get("ver") or 0) != int(user_row.token_version or 0):
+            return None, (4401, "Session has been revoked")
+        school_membership = db.execute(
+            select(Membership.id).where(
+                Membership.user_id == user_row.id,
+                Membership.tenant_id == tenant_id,
+                Membership.status == "active",
+            )
+        ).first()
+        if not school_membership:
+            return None, (4403, "No active school membership")
+        conversation = db.execute(
+            select(Conversation.id).where(
+                Conversation.id == conversation_id,
+                Conversation.tenant_id == tenant_id,
+            )
+        ).first()
+        if not conversation:
+            return None, (4403, "Conversation not available")
+        member = db.execute(
+            select(ConversationMember.id).where(
+                ConversationMember.tenant_id == tenant_id,
+                ConversationMember.conversation_id == conversation_id,
+                ConversationMember.user_id == user_row.id,
+                ConversationMember.status == "active",
+            )
+        ).first()
+        if not member:
+            return None, (4403, "Not a conversation member")
+        return {
+            "user_id": user_row.id,
+            "token_version": int(user_row.token_version or 0),
+        }, None
+    finally:
+        db.rollback()
+
+
+def _chat_store_message(
+    db: Session,
+    user_id: str,
+    token_version: int,
+    tenant_id: str,
+    conversation_id: str,
+    content: str,
+) -> dict | None:
+    if not _chat_can_participate(
+        db, user_id, token_version, tenant_id, conversation_id
+    ):
+        return None
+    row = Message(
+        tenant_id=tenant_id,
+        conversation_id=conversation_id,
+        sender_id=user_id,
+        content=content,
+        message_type="text",
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    data = _chat_message_data(row)
+    db.rollback()
+    return data
+
+
+async def _chat_broadcast(
+    db: Session, conversation_id: str, payload: dict
+) -> None:
+    """Deliver a frame only to connections that are still allowed to read."""
+
+    for connection in await chat_realtime.snapshot(conversation_id):
+        try:
+            allowed = await run_in_threadpool(
+                _chat_can_participate,
+                db,
+                connection.user_id,
+                connection.token_version,
+                connection.tenant_id,
+                conversation_id,
+            )
+        except SQLAlchemyError:
+            allowed = False
+        if not allowed:
+            await chat_realtime.remove(conversation_id, connection)
+            try:
+                await connection.websocket.close(
+                    code=4403, reason="Not a conversation member"
+                )
+            except Exception:
+                pass
+            continue
+        try:
+            await connection.websocket.send_json(payload)
+        except Exception:
+            await chat_realtime.remove(conversation_id, connection)
+
+
 @router.post("/chat/conversations/{conversation_id}/messages")
-def send_message(conversation_id: str, payload: MessageCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
-    _conversation_for_user(conversation_id, ctx, db)
-    row = Message(tenant_id=ctx["tenant_id"], conversation_id=conversation_id, sender_id=ctx["user"].id, **payload.model_dump())
-    db.add(row); db.commit(); db.refresh(row)
-    return {"id": row.id, "content": row.content, "created_at": row.created_at.isoformat()}
+async def send_message(
+    conversation_id: str,
+    payload: MessageCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    def _create() -> dict:
+        _conversation_for_user(conversation_id, ctx, db)
+        row = Message(
+            tenant_id=ctx["tenant_id"],
+            conversation_id=conversation_id,
+            sender_id=ctx["user"].id,
+            **payload.model_dump(),
+        )
+        db.add(row)
+        db.commit()
+        db.refresh(row)
+        data = _chat_message_data(row)
+        db.rollback()
+        return data
+
+    message = await run_in_threadpool(_create)
+    await _chat_broadcast(
+        db, conversation_id, {"type": "message", "message": message}
+    )
+    return message
+
+
+@router.websocket("/chat/conversations/{conversation_id}/ws")
+async def chat_conversation_websocket(
+    websocket: WebSocket,
+    conversation_id: str,
+    token: str | None = Query(default=None),
+    tenant_id: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    """Realtime chat transport.
+
+    Authentication uses the ``token``/``tenant_id`` query parameters (browsers
+    cannot set an Authorization header during the WebSocket handshake) and also
+    accepts the ``Authorization`` and ``X-Tenant-Id`` headers for non-browser
+    clients. Every write re-checks the database, so removed members are closed
+    out even if their socket is still attached.
+    """
+
+    await websocket.accept()
+    origin = websocket.headers.get("origin")
+    allowed_origins = {
+        item.strip() for item in settings.cors_origins.split(",") if item.strip()
+    }
+    if origin and allowed_origins and origin not in allowed_origins:
+        await websocket.close(code=4403, reason="Origin not allowed")
+        return
+
+    authorization = websocket.headers.get("authorization", "")
+    header_token = (
+        authorization[7:].strip()
+        if authorization.lower().startswith("bearer ")
+        else None
+    )
+    effective_token = token or header_token
+    effective_tenant = tenant_id or websocket.headers.get("x-tenant-id")
+    if not effective_token or not effective_tenant:
+        await websocket.close(code=4401, reason="Missing token or tenant")
+        return
+
+    identity, rejection = await run_in_threadpool(
+        _chat_ws_identity,
+        db,
+        effective_token,
+        effective_tenant,
+        conversation_id,
+    )
+    if rejection:
+        await websocket.close(code=rejection[0], reason=rejection[1])
+        return
+
+    connection = ChatConnection(
+        websocket=websocket,
+        user_id=identity["user_id"],
+        tenant_id=effective_tenant,
+        token_version=identity["token_version"],
+    )
+    await chat_realtime.add(conversation_id, connection)
+    await websocket.send_json(
+        {
+            "type": "ready",
+            "conversation_id": conversation_id,
+            "user_id": connection.user_id,
+        }
+    )
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            if len(raw.encode("utf-8")) > 65536:
+                await websocket.send_json(
+                    {"type": "error", "detail": "Message frame is too large"}
+                )
+                continue
+            try:
+                data = json.loads(raw)
+            except (TypeError, ValueError):
+                await websocket.send_json(
+                    {"type": "error", "detail": "Message must be valid JSON"}
+                )
+                continue
+            content = data.get("content") if isinstance(data, dict) else None
+            if not isinstance(content, str) or not 1 <= len(content) <= 10000:
+                await websocket.send_json(
+                    {
+                        "type": "error",
+                        "detail": "content must be between 1 and 10000 characters",
+                    }
+                )
+                continue
+            try:
+                message = await run_in_threadpool(
+                    _chat_store_message,
+                    db,
+                    connection.user_id,
+                    connection.token_version,
+                    effective_tenant,
+                    conversation_id,
+                    content,
+                )
+            except SQLAlchemyError:
+                await websocket.send_json(
+                    {"type": "error", "detail": "Message could not be stored"}
+                )
+                continue
+            if message is None:
+                await chat_realtime.remove(conversation_id, connection)
+                await websocket.close(
+                    code=4403, reason="Not a conversation member"
+                )
+                break
+            await _chat_broadcast(
+                db, conversation_id, {"type": "message", "message": message}
+            )
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await chat_realtime.remove(conversation_id, connection)
 
 
 @router.get("/auth/memberships")

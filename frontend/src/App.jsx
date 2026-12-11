@@ -2,6 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star } from 'lucide-react';
 
 const API = import.meta.env.VITE_API_URL ?? '';
+// Realtime chat is opt-in: Vercel's serverless functions cannot host a
+// long-lived WebSocket, so deployments without a dedicated realtime origin keep
+// using REST polling. Set VITE_WS_URL to the self-hosted API origin to enable it.
+const WS = import.meta.env.VITE_WS_URL ?? '';
 const attendanceStatuses = ['present', 'absent', 'late', 'excused'];
 const staffRoles = ['school_admin', 'principal', 'teacher'];
 const reviewerRoles = ['school_admin', 'principal'];
@@ -48,6 +52,8 @@ export default function App() {
   const [chatMemberBusy, setChatMemberBusy] = useState(false);
   const [chatMemberError, setChatMemberError] = useState('');
   const [chatMemberChoice, setChatMemberChoice] = useState('');
+  const [chatLive, setChatLive] = useState(false);
+  const chatSocketRef = useRef(null);
   const [messages, setMessages] = useState([]);
   const [schoolClasses, setSchoolClasses] = useState([]);
   const [attendanceClassesToken, setAttendanceClassesToken] = useState('');
@@ -492,6 +498,61 @@ export default function App() {
     if (!token || active !== 'Chatboard' || me?.role !== 'school_admin') return;
     loadUsers();
   }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!WS || !token || !selectedChat || !me?.tenant_id) { setChatLive(false); return undefined; }
+    let disposed = false;
+    let retryTimer = null;
+    let socket = null;
+    const base = WS.replace(/\/+$/, '');
+    const url = `${base}/api/v1/chat/conversations/${encodeURIComponent(selectedChat.id)}/ws?token=${encodeURIComponent(token)}&tenant_id=${encodeURIComponent(me.tenant_id)}`;
+    function connect() {
+      socket = new WebSocket(url);
+      chatSocketRef.current = socket;
+      socket.onopen = () => { if (!disposed) setChatLive(true); };
+      socket.onmessage = event => {
+        if (disposed) return;
+        try {
+          const payload = JSON.parse(event.data);
+          if (payload.type === 'message' && payload.message) {
+            setMessages(prev => prev.some(m => m.id === payload.message.id) ? prev : [...prev, payload.message]);
+          } else if (payload.type === 'error') {
+            setChatMemberError(payload.detail || 'Realtime message failed.');
+          }
+        } catch { /* ignore malformed frames */ }
+      };
+      socket.onclose = event => {
+        chatSocketRef.current = null;
+        if (disposed) return;
+        setChatLive(false);
+        if (event.code === 4403) setChatMemberError('You no longer have access to this conversation.');
+        if (![4401, 4403, 4404, 1000].includes(event.code)) retryTimer = setTimeout(connect, 3000);
+      };
+      socket.onerror = () => {};
+    }
+    connect();
+    return () => {
+      disposed = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      try { socket?.close(); } catch { /* ignore */ }
+      chatSocketRef.current = null;
+      setChatLive(false);
+    };
+  }, [selectedChat?.id, token, me?.tenant_id]);
+
+  useEffect(() => {
+    if (!token || active !== 'Chatboard' || !selectedChat) return undefined;
+    if (WS && chatLive) return undefined;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const rows = await request(`/api/v1/chat/conversations/${selectedChat.id}/messages`);
+        if (!cancelled) setMessages(rows);
+      } catch { /* polling errors stay silent; the next tick retries */ }
+    };
+    const timer = setInterval(tick, 5000);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [token, active, selectedChat?.id, chatLive]);
 
   useEffect(() => {
     if (!token || active !== 'Audit Log' || !me?.role) return;
@@ -2843,6 +2904,14 @@ export default function App() {
   async function sendMessage(e) {
     e.preventDefault();
     if (!draft.trim() || !selectedChat) return;
+    const socket = chatSocketRef.current;
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      try {
+        socket.send(JSON.stringify({content:draft}));
+        setDraft('');
+        return;
+      } catch { /* fall back to REST below */ }
+    }
     try {
       await request(`/api/v1/chat/conversations/${selectedChat.id}/messages`, {method:'POST',body:JSON.stringify({content:draft})});
       setDraft(''); await loadMessages(selectedChat);
@@ -3767,7 +3836,7 @@ export default function App() {
             </div>}
           </>}
         </section>}
-        {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="chat-members"><div className="chat-members-head"><b>Members</b><small>{chatMembers.length} active</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?' · creator':''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>Remove</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">Add a school member…</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>Add</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
+        {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation · {chatLive?'Live':'Polling'}</small></div></div><div className="chat-members"><div className="chat-members-head"><b>Members</b><small>{chatMembers.length} active</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?' · creator':''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>Remove</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">Add a school member…</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>Add</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
         {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
