@@ -33,6 +33,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Parent feedback surveys: manager-created draft/open/closed surveys with configurable anonymity, one parent response per survey, keyed anonymous deduplication, manager-only response counts/averages/distribution/comments, anonymity locked after responses, delete guarded by responses, audited survey changes and a Feedback screen for managers and parents.
 - Private complaint attachments: submitter/assignee/manager uploads with magic-byte content detection plus matching extension, configurable size and per-complaint limits, database-private storage with SHA-256 metadata, honest `not_scanned` status, access re-checked on every download, short-lived HMAC-signed URLs, and an Attachments panel on the Complaints screen.
 - Email verification and password reset: single-use hashed codes with expiry, rate-limited generic request endpoints, provider-backed email delivery with an honest `unavailable` status when delivery is disabled, development-only code exposure, a login dialog for reset/verification flows, an unverified-email banner, and token-version session revocation after password reset.
+- Conversation membership lifecycle: active/removed membership status enforced on every conversation list, read and write; creator-only member additions; creator/admin removals with creator protection; immediate access revocation for removed members; re-add reactivation; audit events; and a Chatboard members panel with add/remove controls.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -805,12 +806,51 @@ errors:
   touching live accounts and because email delivery is not configured; the flows
   are covered by backend tests and the local live UI QA pass.
 
+## Validation record — 2026-12-11 (Conversation Membership Lifecycle)
+
+- Backend Python compilation: passed.
+- Backend pytest: **76 tests passed** (74 existing + 2 chat-membership tests). The
+  new tests cover creator-only additions, creator/admin removals, creator
+  protection, removed-member access loss across lists/reads/writes, re-add
+  reactivation, audit events and tenant isolation.
+- Frontend production build: passed with Vite; the Chatboard now shows active
+  members, add/remove controls for the creator/admin, and member names/roles.
+- Migration `018` adds the conversation-membership lifecycle columns; the local
+  QA database was upgraded from `017` to `018` successfully.
+
+### Live UI QA — 2026-12-11 (chat membership, dummy local school)
+
+The Chatboard was exercised through the browser with no unexpected console
+errors:
+
+- Admin: created "QA Membership Room", saw the creator listed with the owner
+  role and an add-member picker.
+- Admin: added QA Teacher, saw "2 active", sent a message, then removed QA
+  Teacher and saw "1 active".
+- Removed member: a direct API check with the teacher token returned 403 for both
+  reading and sending messages after removal.
+- Backend tests cover re-add reactivation, creator protection, audit records and
+  tenant isolation.
+
+### Production smoke — 2026-12-11 (Conversation Membership Lifecycle)
+
+- Production migration `018` was applied through the Supabase pooler; the live
+  `alembic_version` is `018`, and `conversation_members` has `role_in_group`,
+  `added_by`, `joined_at`, `status`, `removed_at` and `removed_by`.
+- Vercel production served the new frontend bundle (`index-MvE3bN6h.js`); the
+  bundle contains `/chat/conversations`, `/members`, "Members",
+  "Add a school member" and "Remove".
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- Conversation list, member-list and message routes return 401 without a token,
+  confirming the updated routes are deployed and protected.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
 - complaint attachment malware scanning and overdue/escalation tracking (private attachment storage, signed downloads, assignment/status history and internal notes are implemented);
-- WebSocket messaging and removed-member history enforcement;
+- WebSocket messaging (REST removed-member enforcement and audited conversation membership lifecycle are implemented);
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);

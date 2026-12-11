@@ -5,6 +5,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 
 ## Components
 - React/Vite PWA frontend
+- Tenant-scoped chatboard with active/removed membership lifecycle, creator-only member additions, creator/admin removals, immediate access revocation for removed members and audited membership changes
 - FastAPI REST backend
 - PostgreSQL primary datastore
 - Redis for future caching, queues and fanout

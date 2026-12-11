@@ -37,6 +37,10 @@
   provider-backed email delivery with an honest `unavailable` status when
   delivery is disabled, development-only code exposure, and access-token
   revocation through `users.token_version` after a password reset.
+- Conversation membership lifecycle: active/removed status checked on every
+  conversation read/write, creator-only member additions, creator/admin
+  removals, creator protection, immediate access revocation for removed members,
+  audit events and tenant-scoped lookups.
 
 ## Remaining before production hardening is complete
 
@@ -47,7 +51,7 @@
   revocation are implemented.
 - Add PostgreSQL RLS and tenant-aware composite foreign keys.
 - Add fine-grained permission checks to every route.
-- Restrict conversation membership changes to authorized users.
+- Add WebSocket messaging; REST removed-member enforcement is implemented.
 - Add audit logs for all sensitive actions.
 - Add malware scanning to complaint attachments (type/size/extension validation,
   private storage and signed URLs are implemented).

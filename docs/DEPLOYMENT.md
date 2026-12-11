@@ -86,7 +86,7 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `017`. Migration `004` adds `attendance_corrections` and
+The current head is `018`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -111,7 +111,9 @@ school settings; migration `015` adds `feedback_surveys` and
 indexes; migration `016` adds private `complaint_attachments` with tenant,
 complaint and uploader indexes; migration `017` adds `users.email_verified`,
 `users.token_version` and single-use `auth_tokens` for email verification and
-password reset.
+password reset; migration `018` adds the active/removed conversation-membership
+lifecycle (`role_in_group`, `added_by`, `joined_at`, `status`, `removed_at`,
+`removed_by`).
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 

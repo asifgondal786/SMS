@@ -60,6 +60,21 @@ POST `/api/v1/chat/conversations/{id}/messages`
 {"content": "Welcome to the class board."}
 ```
 
+Conversation membership is active-only and lifecycle-tracked:
+
+- GET `/api/v1/chat/conversations` lists only conversations with an active
+  membership; removed members disappear immediately.
+- GET `/api/v1/chat/conversations/{id}/members` lists active members with
+  `role_in_group`, `joined_at` and `is_creator`; only active members can read it.
+- POST `/api/v1/chat/conversations/{id}/members` body `{"user_id": "..."}` is
+  creator-only; re-adding a removed member reactivates the same row and is
+  audited as `chat.member_added`.
+- DELETE `/api/v1/chat/conversations/{id}/members/{user_id}` is allowed for the
+  creator or a `school_admin`, cannot remove the creator, soft-removes the
+  membership, and is audited as `chat.member_removed`.
+- Removed members receive 403 for message reads/writes and member listings, and
+  no longer see the conversation in their list. Re-adding restores access.
+
 ## Stage F — attendance corrections
 
 All requests use `Authorization: Bearer <access_token>` and, when a user
