@@ -34,11 +34,12 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Private complaint attachments: submitter/assignee/manager uploads with magic-byte content detection plus matching extension, configurable size and per-complaint limits, database-private storage with SHA-256 metadata, honest `not_scanned` status, access re-checked on every download, short-lived HMAC-signed URLs, and an Attachments panel on the Complaints screen.
 - Email verification and password reset: single-use hashed codes with expiry, rate-limited generic request endpoints, provider-backed email delivery with an honest `unavailable` status when delivery is disabled, development-only code exposure, a login dialog for reset/verification flows, an unverified-email banner, and token-version session revocation after password reset.
 - Conversation membership lifecycle: active/removed membership status enforced on every conversation list, read and write; creator-only member additions; creator/admin removals with creator protection; immediate access revocation for removed members; re-add reactivation; audit events; and a Chatboard members panel with add/remove controls.
+- Realtime chat transport: optional WebSocket endpoint with token/tenant handshake, origin allow-listing, revocation checks, database re-checks before every write and delivery, REST-post broadcast, immediate close of removed members before the next delivery, and a 5-second REST polling fallback when `VITE_WS_URL` is unset (the production Vercel deployment uses polling).
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
-- WebSocket messaging; a background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory.
+- A background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory. Realtime WebSockets are implemented for self-hosted deployments but need a shared backplane (for example Redis pub/sub) before running multiple API instances, and Vercel serverless keeps using REST polling.
 - Malware scanning for uploaded files (complaint attachments already use type/extension/size validation and private storage).
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
@@ -845,12 +846,52 @@ errors:
   confirming the updated routes are deployed and protected.
 - `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
 
+## Validation record — 2026-12-11 (Realtime Chat Transport)
+
+- Backend pytest: **80 tests passed** (76 existing + 4 WebSocket tests). The new
+  tests cover member connect/send/broadcast, REST-post broadcast, invalid and
+  revoked tokens, non-member and tenant-mismatch rejection, origin allow-listing,
+  and removal mid-connection closing the socket before delivery.
+- Frontend production build: passed with Vite.
+- No schema change; the local QA database remains at Alembic `018 (head)`.
+
+### Live UI QA — 2026-12-11 (WebSocket, dummy local school)
+
+Local Vite was started with `VITE_WS_URL=ws://127.0.0.1:8000` and the backend at
+`127.0.0.1:8000`:
+
+- Admin and QA Teacher both showed **Live** in the open "QA Membership Room".
+- Admin sent a message over the socket and the teacher tab received it while
+  polling was disabled; the teacher replied and the admin tab received it.
+- Admin removed QA Teacher while both sockets were connected: the teacher socket
+  closed with `4403`, the UI showed "You no longer have access to this
+  conversation.", switched to Polling, and the next admin message was **not**
+  delivered to the removed member.
+- Re-adding QA Teacher restored the active membership.
+
+### Production smoke — 2026-12-11 (Realtime Chat Transport)
+
+- The Git push to `main` produced a new Vercel production deployment; the served
+  bundle is `index-f0FGI1mJ.js`.
+- `VITE_WS_URL` is unset in production, so Vite constant-folds the WebSocket
+  branch out and the shipped bundle uses the honest 5-second REST polling
+  fallback. The bundle contains `/chat/conversations`, the composer fallback
+  (`readyState===WebSocket.OPEN`) and the "Polling" label.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- Conversation list and message routes return 401 without a token; a plain HTTP
+  GET to the WebSocket path returns 404 (Vercel serverless does not accept
+  long-lived WebSocket upgrades).
+- `/api/docs`: 404; `/` is served with the frontend CSP and HSTS.
+- No claim is made that production currently delivers realtime messages: the
+  WebSocket transport is available for a self-hosted API origin, while Vercel
+  production stays on polling.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and English/Urdu workflow screens;
 - complaint attachment malware scanning and overdue/escalation tracking (private attachment storage, signed downloads, assignment/status history and internal notes are implemented);
-- WebSocket messaging (REST removed-member enforcement and audited conversation membership lifecycle are implemented);
+- Multi-instance realtime fan-out (the in-process WebSocket hub works for a single API instance; Vercel uses REST polling) and shared pub/sub (for example Redis) for horizontal scaling;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);

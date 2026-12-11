@@ -41,6 +41,15 @@
   conversation read/write, creator-only member additions, creator/admin
   removals, creator protection, immediate access revocation for removed members,
   audit events and tenant-scoped lookups.
+- Realtime chat WebSocket: token/tenant-authenticated handshake with origin
+  allow-listing, token-version (revocation) checks on connect, and a fresh
+  database re-check before every message write and every delivery. Removed
+  members are closed with `4403` before broadcast, so a stale socket cannot keep
+  receiving messages. Frames are size-limited, JSON-validated and capped at
+  10,000 characters. Query-string tokens can appear in reverse-proxy access logs;
+  self-hosted operators must redact query strings or terminate TLS/access logging
+  accordingly, and browsers cannot send an Authorization header on a WebSocket
+  handshake.
 
 ## Remaining before production hardening is complete
 
@@ -51,7 +60,9 @@
   revocation are implemented.
 - Add PostgreSQL RLS and tenant-aware composite foreign keys.
 - Add fine-grained permission checks to every route.
-- Add WebSocket messaging; REST removed-member enforcement is implemented.
+- Run multiple API instances with a shared realtime backplane (Redis/pub-sub) if
+  WebSockets are enabled; the current hub is in-process, and Vercel serverless
+  deployments use REST polling because they cannot host long-lived sockets.
 - Add audit logs for all sensitive actions.
 - Add malware scanning to complaint attachments (type/size/extension validation,
   private storage and signed URLs are implemented).

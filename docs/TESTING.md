@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 76 tests:
+The current suite contains 80 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -89,6 +89,10 @@ The current suite contains 76 tests:
 - `test_chat_membership.py` - creator-only additions, creator/admin removals,
   creator protection, removed-member access loss across lists/reads/writes,
   re-add reactivation, audit events and tenant isolation.
+- `test_chat_websocket.py` - member connect/send/broadcast over WebSocket,
+  REST-post broadcast to connected sockets, invalid/revoked tokens, non-member
+  and tenant-mismatch rejection, origin allow-listing, and removal mid-connection
+  closing the socket before delivery.
 - `test_feedback.py` - manager-only survey creation and results, parent-only
   responses, one response per parent, open/closed visibility, anonymity locking
   after responses, anonymous respondent hiding, duplicate rejection, audit

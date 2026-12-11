@@ -27,6 +27,14 @@ production hostname that may call the API from a browser, separated by commas
 localhost origins in local development configuration only. `VITE_API_URL` is
 intentionally unset in production so the browser uses the same-origin API.
 
+`VITE_WS_URL` is optional and only for a self-hosted API process that can keep a
+long-lived WebSocket open (for example `wss://api.example.com`). Leave it unset
+on Vercel: serverless functions cannot host long-lived sockets, so the frontend
+falls back to REST polling. When enabling it, add the same `ws://`/`wss://`
+origin to the frontend `connect-src` CSP and allow the frontend origin in
+`CORS_ORIGINS`; the hub is in-process, so run a single API instance or add a
+shared pub/sub backplane.
+
 Do not commit `.env` or paste secret values into source files. Keep
 `DATABASE_URL` and `JWT_SECRET` sensitive in Vercel, and never expose a Supabase
 secret/service-role key to Vite.

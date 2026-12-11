@@ -75,6 +75,36 @@ Conversation membership is active-only and lifecycle-tracked:
 - Removed members receive 403 for message reads/writes and member listings, and
   no longer see the conversation in their list. Re-adding restores access.
 
+## Realtime chat (WebSocket)
+
+WS `/api/v1/chat/conversations/{id}/ws?token=<access_token>&tenant_id=<tenant_id>`
+
+The browser handshake cannot send an `Authorization` header, so the access token
+and tenant travel as query parameters. Non-browser clients may instead send
+`Authorization: Bearer <token>` and `X-Tenant-Id`.
+
+Server frames:
+
+```json
+{"type": "ready", "conversation_id": "…", "user_id": "…"}
+{"type": "message", "message": {"id": "…", "conversation_id": "…", "sender_id": "…", "content": "…", "created_at": "…"}}
+{"type": "error", "detail": "content must be between 1 and 10000 characters"}
+```
+
+Client frames:
+
+```json
+{"content": "Hello from the realtime channel"}
+```
+
+Close codes: `4401` invalid/expired/revoked token or missing credentials; `4403`
+not a member, removed mid-connection, disallowed origin, or an unavailable
+conversation (membership is not disclosed).
+
+REST `POST /api/v1/chat/conversations/{id}/messages` also broadcasts to connected
+sockets. Every write and every delivery re-checks the database, so a removed
+member's socket is closed with `4403` before the next message reaches it.
+
 ## Stage F — attendance corrections
 
 All requests use `Authorization: Bearer <access_token>` and, when a user
