@@ -26,6 +26,12 @@ class Settings(BaseSettings):
     notification_webhook_url: str = ""
     notification_webhook_token: str = ""
     notification_max_attempts: int = 3
+    notification_retry_base_seconds: int = 30
+    notification_retry_max_seconds: int = 3600
+    notification_lock_seconds: int = 300
+    notification_worker_token: str = ""
+    notification_worker_interval_seconds: int = 30
+    notification_dispatch_limit: int = 50
     attachment_max_bytes: int = 2_000_000
     attachment_max_per_complaint: int = 10
     attachment_url_ttl_seconds: int = 300

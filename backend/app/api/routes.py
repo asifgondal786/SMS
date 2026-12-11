@@ -8,6 +8,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Header,
     HTTPException,
     Query,
     Response,
@@ -138,6 +139,7 @@ from app.modules.notification_delivery import (
     get_delivery_provider,
 )
 from app.modules.chat_realtime import ChatConnection, chat_realtime
+from app.modules.notification_worker import dispatch_due_deliveries
 from datetime import date, datetime, time, timedelta, timezone
 import secrets
 from zoneinfo import ZoneInfo
@@ -6177,6 +6179,9 @@ def _delivery_data(row: NotificationDelivery) -> dict:
         "status": row.status,
         "attempts": row.attempts,
         "last_error": row.last_error[:200],
+        "next_attempt_at": (
+            row.next_attempt_at.isoformat() if row.next_attempt_at else None
+        ),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "sent_at": row.sent_at.isoformat() if row.sent_at else None,
     }
@@ -6200,7 +6205,13 @@ def list_notification_deliveries(
         NotificationDelivery.tenant_id == ctx["tenant_id"]
     )
     if status:
-        if status not in ("pending", "sent", "failed", "skipped"):
+        if status not in (
+            "pending",
+            "processing",
+            "sent",
+            "failed",
+            "skipped",
+        ):
             raise HTTPException(422, "Unknown delivery status")
         query = query.filter(NotificationDelivery.status == status)
     rows = query.order_by(NotificationDelivery.created_at.desc()).limit(limit).all()
@@ -6217,39 +6228,35 @@ def dispatch_notification_deliveries(
     provider = get_delivery_provider()
     if isinstance(provider, DisabledDeliveryProvider):
         raise HTTPException(409, "Notification delivery provider is not configured")
-    limit = max(1, min(limit, 50))
-    max_attempts = max(1, settings.notification_max_attempts)
-    rows = db.query(NotificationDelivery).filter(
-        NotificationDelivery.tenant_id == ctx["tenant_id"],
-        NotificationDelivery.status.in_(("pending", "failed")),
-        NotificationDelivery.attempts < max_attempts,
-    ).order_by(NotificationDelivery.created_at.asc()).limit(limit).all()
-    sent = 0
-    failed = 0
-    for row in rows:
-        row.attempts += 1
-        try:
-            provider.send(
-                channel=row.channel,
-                recipient=row.recipient,
-                subject=row.subject,
-                body=row.body,
-            )
-            row.status = "sent"
-            row.sent_at = datetime.now(timezone.utc)
-            row.last_error = ""
-            sent += 1
-        except DeliveryError as exc:
-            row.status = "failed"
-            row.last_error = str(exc)[:500]
-            failed += 1
-    db.commit()
-    return {
-        "processed": len(rows),
-        "sent": sent,
-        "failed": failed,
-        "max_attempts": max_attempts,
-    }
+    return dispatch_due_deliveries(
+        db, provider, limit=limit, tenant_id=ctx["tenant_id"]
+    )
+
+
+def _require_worker_token(
+    x_internal_token: str | None = Header(default=None, alias="X-Internal-Token"),
+) -> None:
+    expected = (settings.notification_worker_token or "").strip()
+    if not expected:
+        raise HTTPException(404, "Not found")
+    if not x_internal_token or not hmac.compare_digest(
+        x_internal_token, expected
+    ):
+        raise HTTPException(401, "Invalid worker token")
+
+
+@router.post("/internal/notifications/dispatch")
+def dispatch_all_notification_deliveries(
+    limit: int = 50,
+    _: None = Depends(_require_worker_token),
+    db: Session = Depends(get_db),
+):
+    provider = get_delivery_provider()
+    if isinstance(provider, DisabledDeliveryProvider):
+        raise HTTPException(409, "Notification delivery provider is not configured")
+    result = dispatch_due_deliveries(db, provider, limit=limit)
+    result["provider"] = provider.name
+    return result
 
 
 # ---------------------------------------------------------------------------
