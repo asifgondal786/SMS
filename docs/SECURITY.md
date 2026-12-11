@@ -50,6 +50,14 @@
   self-hosted operators must redact query strings or terminate TLS/access logging
   accordingly, and browsers cannot send an Authorization header on a WebSocket
   handshake.
+- Notification delivery retry worker: rows are claimed with a conditional
+  `UPDATE` (`pending`/`failed` → `processing`) before the provider call, so a
+  duplicate worker run cannot send the same row twice. Failures back off
+  exponentially and stop at `NOTIFICATION_MAX_ATTEMPTS`; a crashed worker's
+  `processing` row is recovered after `NOTIFICATION_LOCK_SECONDS`. The internal
+  dispatch endpoint is token-guarded (`X-Internal-Token`), returns `404` when no
+  worker token is configured and `401` for a missing or wrong token. No recipient
+  is ever written to logs.
 
 ## Remaining before production hardening is complete
 

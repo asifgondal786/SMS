@@ -35,11 +35,12 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Email verification and password reset: single-use hashed codes with expiry, rate-limited generic request endpoints, provider-backed email delivery with an honest `unavailable` status when delivery is disabled, development-only code exposure, a login dialog for reset/verification flows, an unverified-email banner, and token-version session revocation after password reset.
 - Conversation membership lifecycle: active/removed membership status enforced on every conversation list, read and write; creator-only member additions; creator/admin removals with creator protection; immediate access revocation for removed members; re-add reactivation; audit events; and a Chatboard members panel with add/remove controls.
 - Realtime chat transport: optional WebSocket endpoint with token/tenant handshake, origin allow-listing, revocation checks, database re-checks before every write and delivery, REST-post broadcast, immediate close of removed members before the next delivery, and a 5-second REST polling fallback when `VITE_WS_URL` is unset (the production Vercel deployment uses polling).
+- Notification delivery retry worker: provider-independent retry scheduler with a conditional `pending`/`failed` → `processing` claim that prevents duplicate sends, exponential backoff with a configurable cap, attempt limits, stale-lock recovery for crashed workers, an admin/principal in-tenant dispatch route, and a token-guarded internal endpoint plus self-hosted CLI for scheduled drains. Retry timing is exposed as `next_attempt_at` on delivery rows.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
-- A background notification worker/retry scheduler; configured email/SMS/WhatsApp/push providers and a phone/device recipient directory. Realtime WebSockets are implemented for self-hosted deployments but need a shared backplane (for example Redis pub/sub) before running multiple API instances, and Vercel serverless keeps using REST polling.
+- Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments but need a shared backplane (for example Redis pub/sub) before running multiple API instances, and Vercel serverless keeps using REST polling.
 - Malware scanning for uploaded files (complaint attachments already use type/extension/size validation and private storage).
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
@@ -893,10 +894,26 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - complaint attachment malware scanning and overdue/escalation tracking (private attachment storage, signed downloads, assignment/status history and internal notes are implemented);
 - Multi-instance realtime fan-out (the in-process WebSocket hub works for a single API instance; Vercel uses REST polling) and shared pub/sub (for example Redis) for horizontal scaling;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
-- complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
+- complete attendance corrections and notification idempotency (in-app delivery, provider adapters, retry worker and backoff are implemented; configured provider credentials and non-email recipient directories remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;
 - upload malware scanning (private storage and signed URLs are implemented);
 - MFA and cookie-based session hardening (email verification, password reset, rate limits and reset-triggered session revocation are implemented);
 - comprehensive 16-case backend/frontend test suite;
 - Docker live health checks and restore rehearsal.
+
+## Validation record — 2026-12-11 (Notification Delivery Retry Worker)
+
+- Backend pytest: **85 tests passed** (80 existing + 5 retry tests). The new
+  tests cover single-send claiming, duplicate-run rejection, exponential backoff
+  with a cap, `next_attempt_at` gating, attempt limits, stale `processing` lock
+  recovery, and the token-guarded internal dispatch endpoint (`404` unset token,
+  `401` missing/wrong token, cross-tenant drain).
+- Migration `019` adds `notification_deliveries.next_attempt_at` plus its index;
+  the local QA database was upgraded from `018` to `019` successfully.
+- Local internal endpoint QA: no token → 401, wrong token → 401, correct
+  `X-Internal-Token` → 200 with provider/result JSON; the
+  `python -m app.modules.notification_worker --once` CLI printed the same result
+  shape.
+- No default behaviour change: with `NOTIFICATION_PROVIDER=disabled` no delivery
+  rows are created and the in-app notification centre is unaffected.

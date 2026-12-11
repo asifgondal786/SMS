@@ -67,6 +67,10 @@ Conversation membership lifecycle (Alembic `018`):
 - `conversation_members.role_in_group`, `added_by`, `joined_at`, `status`
   (`active`/`removed`), `removed_at`, `removed_by`
 
+Notification delivery retry scheduling (Alembic `019`):
+- `notification_deliveries.next_attempt_at` (indexed) — next eligible retry
+  time; null means immediately eligible.
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -117,9 +121,11 @@ Core relationships:
   draft/published/archived status, optional expiry and the creating staff user.
   Publishing fans out idempotent in-app notifications to the target members.
 - `notification_deliveries` queues external-channel delivery for a notification
-  per channel, with provider, masked recipient, attempts, status and last error.
-  `(notification_id, channel)` is unique, so retries cannot duplicate a channel.
-  Rows are created only when an external provider is configured.
+  per channel, with provider, masked recipient, attempts, status, last error and
+  a `next_attempt_at` retry timestamp. `(notification_id, channel)` is unique, so
+  retries cannot duplicate a channel, and a conditional `pending`/`failed` →
+  `processing` claim prevents two workers from sending the same row. Rows are
+  created only when an external provider is configured.
 - `fee_structures` defines a reusable fee template, optionally scoped to one
   class, with amount, currency, frequency and active/archived status.
 - `invoices` records one student charge with a title, period label, amount,

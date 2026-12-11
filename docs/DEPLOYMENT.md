@@ -19,6 +19,13 @@ if desired):
 - `AI_PROVIDER` (optional; default `disabled`)
 - `AI_API_KEY` (optional; only for a real provider)
 - `AI_MODEL`, `AI_BASE_URL`, `AI_TIMEOUT_SECONDS`, `AI_MAX_INPUT_CHARS`, `AI_PROMPT_VERSION` (optional)
+- `NOTIFICATION_PROVIDER` (optional; default `disabled`; one of `mock`, `smtp`, `webhook`)
+- `NOTIFICATION_CHANNELS` (optional; comma-separated, default `email`)
+- `NOTIFICATION_FROM_EMAIL`, `NOTIFICATION_SMTP_HOST`, `NOTIFICATION_SMTP_PORT`, `NOTIFICATION_SMTP_USERNAME`, `NOTIFICATION_SMTP_PASSWORD`, `NOTIFICATION_SMTP_STARTTLS` (optional; SMTP only)
+- `NOTIFICATION_WEBHOOK_URL`, `NOTIFICATION_WEBHOOK_TOKEN` (optional; webhook only)
+- `NOTIFICATION_MAX_ATTEMPTS`, `NOTIFICATION_RETRY_BASE_SECONDS`, `NOTIFICATION_RETRY_MAX_SECONDS`, `NOTIFICATION_LOCK_SECONDS` (optional; retry tuning)
+- `NOTIFICATION_WORKER_TOKEN` (optional; enables the internal dispatch endpoint only when set)
+- `NOTIFICATION_WORKER_INTERVAL_SECONDS`, `NOTIFICATION_DISPATCH_LIMIT` (optional; worker CLI tuning)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -94,7 +101,7 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `018`. Migration `004` adds `attendance_corrections` and
+The current head is `019`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -121,7 +128,8 @@ complaint and uploader indexes; migration `017` adds `users.email_verified`,
 `users.token_version` and single-use `auth_tokens` for email verification and
 password reset; migration `018` adds the active/removed conversation-membership
 lifecycle (`role_in_group`, `added_by`, `joined_at`, `status`, `removed_at`,
-`removed_by`).
+`removed_by`); migration `019` adds `notification_deliveries.next_attempt_at`
+and its index for the retry scheduler.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 
@@ -129,6 +137,33 @@ If the direct `db.<project-ref>.supabase.co` host is not resolvable (some
 projects have direct IPv4 disabled), use the Supabase **session-mode** pooler
 on port `5432` for migrations. Do not use the transaction pooler on port `6543`
 for schema changes.
+
+## Notification delivery worker
+
+External delivery is opt-in. When `NOTIFICATION_PROVIDER` is left at the default
+`disabled`, no delivery rows are created and the in-app notification centre is
+unaffected. Once a provider is configured, queued `notification_deliveries`
+rows are sent by a retry scheduler:
+
+- **Self-hosted (recommended for SMTP/webhook):** run
+  `python -m app.modules.notification_worker` as a long-lived process next to
+  the API. It polls every `NOTIFICATION_WORKER_INTERVAL_SECONDS` (default 30),
+  sends up to `NOTIFICATION_DISPATCH_LIMIT` due rows per pass, and can be
+  smoke-tested with `python -m app.modules.notification_worker --once`.
+- **Vercel (serverless):** there is no long-lived loop, so schedule
+  `POST /api/v1/internal/notifications/dispatch` (for example from Vercel Cron
+  or any external scheduler). The endpoint only exists when
+  `NOTIFICATION_WORKER_TOKEN` is set; requests must send it in the
+  `X-Internal-Token` header. With the variable unset the route returns `404`; a
+  missing or wrong token returns `401`; a disabled provider returns `409`.
+
+The scheduler is idempotent. Each row is claimed with a conditional
+`UPDATE` (`pending`/`failed` → `processing`) before the provider call, so two
+workers cannot send the same row twice. Failures retry with exponential backoff
+(`NOTIFICATION_RETRY_BASE_SECONDS` doubled per attempt, capped by
+`NOTIFICATION_RETRY_MAX_SECONDS`) until `NOTIFICATION_MAX_ATTEMPTS`; a
+`processing` row left by a crashed worker is recovered to `failed` after
+`NOTIFICATION_LOCK_SECONDS` (minimum 30) and becomes eligible again.
 
 ## Deployment and automatic CI/CD
 

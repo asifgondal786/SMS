@@ -500,8 +500,33 @@ GET `/api/v1/notifications/delivery/status`
 
 GET `/api/v1/notifications/deliveries?status=pending` lists queued external
 deliveries with masked recipients. POST
-`/api/v1/notifications/deliveries/dispatch` processes up to 50 queued rows and
-returns `processed`/`sent`/`failed` counts.
+`/api/v1/notifications/deliveries/dispatch` processes up to 50 due rows for the
+current school and returns `processed`/`sent`/`failed`/`deferred`/`recovered`
+counts plus `max_attempts`.
+
+Each row is claimed with a conditional update before any provider call, so a
+row is never sent twice. A failed send stays `failed` with `next_attempt_at` set
+to an exponentially backed-off time (`NOTIFICATION_RETRY_BASE_SECONDS` doubling
+up to `NOTIFICATION_RETRY_MAX_SECONDS`) and is skipped until that time. Rows
+stop being retried at `NOTIFICATION_MAX_ATTEMPTS`. A `processing` row left
+behind by a crashed worker is reset to `failed` after
+`NOTIFICATION_LOCK_SECONDS` and retried. `GET
+/api/v1/notifications/deliveries` exposes `next_attempt_at` per row.
+
+### Internal retry worker endpoint
+
+`POST /api/v1/internal/notifications/dispatch` (header `X-Internal-Token:
+<NOTIFICATION_WORKER_TOKEN>`) drains due deliveries across every tenant. It is
+for a scheduled cron job on serverless deployments and has no user session:
+
+- `404` when `NOTIFICATION_WORKER_TOKEN` is unset (the route is not exposed).
+- `401` for a missing or wrong token.
+- `409` when the delivery provider is `disabled`.
+- `200` with `provider` and the same result counts when it runs.
+
+```json
+{"processed": 2, "sent": 2, "failed": 0, "deferred": 0, "recovered": 0, "max_attempts": 3, "provider": "smtp"}
+```
 
 External delivery is disabled by default and creates no delivery rows, so the
 in-app notification centre keeps working with no provider configured. Set
