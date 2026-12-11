@@ -60,9 +60,18 @@ P1 parent feedback tables (Alembic `015`):
 P1 complaint attachment table (Alembic `016`):
 - complaint_attachments
 
+Auth token table (Alembic `017`):
+- auth_tokens
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
+- `users.email_verified` records whether the email was confirmed. `users.token_version`
+  is incremented on password reset, and access tokens carrying an older version
+  are rejected.
+- `auth_tokens` stores single-use email-verification and password-reset codes as
+  SHA-256 hashes with a purpose, expiry and `used_at`; raw codes are only sent by
+  email and are never stored.
 - Conversation has many members and messages.
 - Message belongs to a sender and conversation.
 - `attendance_records` is unique per tenant/student/date.

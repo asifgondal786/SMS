@@ -19,6 +19,25 @@ POST `/api/v1/auth/login` as form data:
 Use `access_token` in the Authorization header:
 `Bearer <access_token>`
 
+## Email verification and password reset
+
+Both hooks are available without an access token and always return a generic
+`accepted` response so account existence is not disclosed. Codes are single-use,
+stored as SHA-256 hashes, expire, and are emailed through the configured
+notification provider. When delivery is disabled, `delivery` is `unavailable`;
+in non-production the response may include a `dev_token` for local QA.
+
+- POST `/api/v1/auth/email-verification/request` body `{"email": "..."}`.
+  A new request invalidates older unused verification codes.
+- POST `/api/v1/auth/email-verification/confirm` body `{"token": "..."}`.
+- POST `/api/v1/auth/password-reset/request` body `{"email": "..."}`.
+  A new request invalidates older unused reset codes.
+- POST `/api/v1/auth/password-reset/confirm` body
+  `{"token": "...", "new_password": "..."}`. The password must meet the normal
+  strength rules; success increments the user's token version so existing access
+  tokens are revoked.
+- GET `/api/v1/auth/me` now also returns `email_verified`.
+
 ## Create student
 POST `/api/v1/students`
 ```json

@@ -32,13 +32,19 @@
   metadata, short-lived HMAC-signed download URLs, `private, no-store` responses
   and `nosniff`. No malware scanner is configured, so `scan_status` is reported
   as `not_scanned`.
+- Email verification and password reset: single-use SHA-256-hashed codes with
+  expiry, generic responses that do not disclose account existence, rate limits,
+  provider-backed email delivery with an honest `unavailable` status when
+  delivery is disabled, development-only code exposure, and access-token
+  revocation through `users.token_version` after a password reset.
 
 ## Remaining before production hardening is complete
 
 - Replace example secrets and store them in a managed secrets service.
 - Enforce secure cookie authentication or refresh-token rotation; add CSRF
   protection if cookies are introduced.
-- Add email verification, password reset, MFA and session revocation.
+- Add MFA; email verification, password reset and reset-triggered session
+  revocation are implemented.
 - Add PostgreSQL RLS and tenant-aware composite foreign keys.
 - Add fine-grained permission checks to every route.
 - Restrict conversation membership changes to authorized users.

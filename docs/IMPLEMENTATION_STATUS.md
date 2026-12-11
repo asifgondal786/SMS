@@ -32,6 +32,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Custom roles and permission matrix: admin-only role listing, custom role creation/rename/delete, per-role permission editing from the catalogue, protected `school_admin` role, user-role assignment/removal with self and admin-role guards, effective permissions that union legacy roles, assigned roles and delegations, audited changes, and a Roles screen.
 - Parent feedback surveys: manager-created draft/open/closed surveys with configurable anonymity, one parent response per survey, keyed anonymous deduplication, manager-only response counts/averages/distribution/comments, anonymity locked after responses, delete guarded by responses, audited survey changes and a Feedback screen for managers and parents.
 - Private complaint attachments: submitter/assignee/manager uploads with magic-byte content detection plus matching extension, configurable size and per-complaint limits, database-private storage with SHA-256 metadata, honest `not_scanned` status, access re-checked on every download, short-lived HMAC-signed URLs, and an Attachments panel on the Complaints screen.
+- Email verification and password reset: single-use hashed codes with expiry, rate-limited generic request endpoints, provider-backed email delivery with an honest `unavailable` status when delivery is disabled, development-only code exposure, a login dialog for reset/verification flows, an unverified-email banner, and token-version session revocation after password reset.
 
 ## Still requires implementation/integration
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -758,6 +759,52 @@ console errors:
   school data; the flows are covered by backend tests and the local live UI QA
   pass.
 
+## Validation record — 2026-12-11 (Email Verification & Password Reset)
+
+- Backend Python compilation: passed.
+- Backend pytest: **74 tests passed** (71 existing + 3 auth-token tests). The new
+  tests cover email verification request/confirm, generic unknown-account
+  responses, mock email delivery, one-time code use, expiry, password strength,
+  reset-triggered access-token revocation, reuse rejection and audit records.
+- Frontend production build: passed with Vite; the login dialog now includes
+  forgot-password and verify-email flows, and an unverified-email banner appears
+  in the workspace.
+- Migration `017` adds `users.email_verified`, `users.token_version` and
+  `auth_tokens`; the local QA database was upgraded from `016` to `017`
+  successfully.
+
+### Live UI QA — 2026-12-11 (auth flows, dummy local school)
+
+The auth flows were exercised through the browser with no unexpected console
+errors:
+
+- Admin: saw the "Your email is not verified yet" banner, opened Verify email,
+  requested a development code, confirmed it, and the banner disappeared.
+- Signed out state: opened Forgot password, requested a reset code for the QA
+  parent account, set a new password, and signed in successfully with it.
+- Session revocation: the parent's previous token was replaced by the new login;
+  the admin token was restored afterwards for monitoring.
+- Backend tests cover one-time use, expiry, unknown-account responses and
+  reset-triggered token revocation.
+
+### Production smoke — 2026-12-11 (Email Verification & Password Reset)
+
+- Production migration `017` was applied through the Supabase pooler; the live
+  `alembic_version` is `017`, `auth_tokens` exists, and `users` has
+  `email_verified` and `token_version`.
+- Vercel production served the new frontend bundle (`index-CJDDQnBh.js`); the
+  bundle contains the password-reset and email-verification API paths plus
+  "Forgot password?", "Send reset code", "Verify your email" and
+  "Send verification code".
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200.
+- `GET /api/v1/auth/me` returns 401 without a token; a reset request for an
+  unknown email returns `200 {"status":"accepted","delivery":"unavailable"}`
+  without a development code, and bogus reset/verification confirms return 400.
+- `/api/docs`: 404; `/` served with the frontend CSP and HSTS.
+- Authenticated production reset/verification emails were not triggered to avoid
+  touching live accounts and because email delivery is not configured; the flows
+  are covered by backend tests and the local live UI QA pass.
+
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
@@ -768,7 +815,7 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - complete attendance corrections and notification idempotency (in-app delivery and provider adapters are implemented; a background retry worker and configured provider credentials remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
 - secure HttpOnly cookie authentication or refresh-token rotation;
-- upload malware scanning and signed URLs;
-- password reset, email verification, rate limits and session revocation;
+- upload malware scanning (private storage and signed URLs are implemented);
+- MFA and cookie-based session hardening (email verification, password reset, rate limits and reset-triggered session revocation are implemented);
 - comprehensive 16-case backend/frontend test suite;
 - Docker live health checks and restore rehearsal.
