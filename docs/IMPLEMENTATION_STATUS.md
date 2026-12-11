@@ -36,8 +36,11 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Conversation membership lifecycle: active/removed membership status enforced on every conversation list, read and write; creator-only member additions; creator/admin removals with creator protection; immediate access revocation for removed members; re-add reactivation; audit events; and a Chatboard members panel with add/remove controls.
 - Realtime chat transport: optional WebSocket endpoint with token/tenant handshake, origin allow-listing, revocation checks, database re-checks before every write and delivery, REST-post broadcast, immediate close of removed members before the next delivery, and a 5-second REST polling fallback when `VITE_WS_URL` is unset (the production Vercel deployment uses polling).
 - Notification delivery retry worker: provider-independent retry scheduler with a conditional `pending`/`failed` → `processing` claim that prevents duplicate sends, exponential backoff with a configurable cap, attempt limits, stale-lock recovery for crashed workers, an admin/principal in-tenant dispatch route, and a token-guarded internal endpoint plus self-hosted CLI for scheduled drains. Retry timing is exposed as `next_attempt_at` on delivery rows.
+- English/Urdu localization with RTL: a source-keyed i18n dictionary with English fallback, document `lang`/`dir` switching, Urdu typography and RTL layout rules, a persisted per-user language preference (the school default applies only until the user chooses), and bilingual navigation, dashboard, authentication, settings, students, announcements, attendance and chatboard surfaces. A `check:i18n` script fails CI when a static UI string has no Urdu entry.
 
 ## Still requires implementation/integration
+- Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
+- Complete role dashboards (localization foundation is in place).
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
 - Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments but need a shared backplane (for example Redis pub/sub) before running multiple API instances, and Vercel serverless keeps using REST polling.
@@ -890,7 +893,7 @@ Local Vite was started with `VITE_WS_URL=ws://127.0.0.1:8000` and the backend at
 ## Honest remaining limitations
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
-- complete role dashboards and English/Urdu workflow screens;
+- complete role dashboards and Urdu translation of the remaining module bodies (navigation, dashboard, auth, settings, students, announcements, attendance and chatboard are bilingual);
 - complaint attachment malware scanning and overdue/escalation tracking (private attachment storage, signed downloads, assignment/status history and internal notes are implemented);
 - Multi-instance realtime fan-out (the in-process WebSocket hub works for a single API instance; Vercel uses REST polling) and shared pub/sub (for example Redis) for horizontal scaling;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
@@ -931,3 +934,21 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - `/api/v1/health`: 200; `/api/v1/health/ready`: 200; `/api/docs`: 404.
 - External delivery remains disabled in production; enabling it requires a
   provider, a worker token and either the self-hosted CLI or a cron job.
+
+## Validation record — 2026-12-11 (Urdu/RTL localization)
+
+- `npm run check:i18n`: **140 static `t()` literals, 0 missing Urdu entries**.
+  The check fails CI when a static UI string has no Urdu translation; dynamic
+  calls such as `t(active)`, `t(name)` or `t(me?.role)` intentionally fall back
+  to English.
+- `npm run build`: production build passes.
+- Local browser QA against the Vite dev server:
+  - the language toggle switches the navigation, dashboard, settings,
+    announcements, chatboard and sign-in dialog between English and Urdu;
+  - `document.documentElement.lang`/`dir` switch between `en`/`ltr` and
+    `ur`/`rtl`, and the `.app` root receives the `rtl` class;
+  - the chosen language persists in `localStorage` (`us_lang`) across reloads,
+    and the school `default_language` applies only when the user has not chosen;
+  - zero console errors during the EN↔UR toggle and screen traversal.
+- Known limitation: the module bodies listed above still render English labels;
+  only the covered screens are fully bilingual.

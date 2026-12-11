@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star } from 'lucide-react';
+import { STORAGE_KEY, localeOf, translate } from './i18n';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 // Realtime chat is opt-in: Vercel's serverless functions cannot host a
@@ -42,7 +43,15 @@ const isoToday = () => {
 
 export default function App() {
   const [active, setActive] = useState('Overview');
-  const [lang, setLang] = useState('EN');
+  const [lang, setLang] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_KEY) === 'UR' ? 'UR' : 'EN';
+    } catch {
+      return 'EN';
+    }
+  });
+  const t = (text, vars) => translate(lang, text, vars);
+  const locale = localeOf(lang);
   const [token, setToken] = useState(sessionStorage.getItem('us_token') || '');
   const [me, setMe] = useState(null);
   const [students, setStudents] = useState([]);
@@ -338,6 +347,11 @@ export default function App() {
     const isRtl = lang === 'UR';
     document.documentElement.lang = isRtl ? 'ur' : 'en';
     document.documentElement.dir = isRtl ? 'rtl' : 'ltr';
+    try {
+      localStorage.setItem(STORAGE_KEY, lang);
+    } catch {
+      // Private-mode storage failures must not break rendering.
+    }
   }, [lang]);
 
   useEffect(() => {
@@ -585,7 +599,13 @@ export default function App() {
     request('/api/v1/settings').then(data => {
       if (!alive) return;
       setSchoolSettings(data);
-      setLang(data.default_language === 'ur' ? 'UR' : 'EN');
+      try {
+        if (!localStorage.getItem(STORAGE_KEY)) {
+          setLang(data.default_language === 'ur' ? 'UR' : 'EN');
+        }
+      } catch {
+        setLang(data.default_language === 'ur' ? 'UR' : 'EN');
+      }
     }).catch(() => {});
     return () => { alive = false; };
   }, [token, me?.id]);
@@ -1427,7 +1447,7 @@ export default function App() {
     }
   }
   function formatMoney(value, currency='PKR') {
-    return `${currency} ${Number(value || 0).toLocaleString()}`;
+    return `${currency} ${Number(value || 0).toLocaleString(locale)}`;
   }
   async function loadFinance(classOverride) {
     if (!token || !me?.role) return;
@@ -2743,7 +2763,7 @@ export default function App() {
         complaint_rejection_enabled: settingsDraft.complaint_rejection_enabled,
       })});
       setSchoolSettings(data);
-      setSettingsNotice('School settings saved.');
+      setSettingsNotice(t('School settings saved.'));
       setLang(data.default_language === 'ur' ? 'UR' : 'EN');
     } catch (error) {
       setSettingsError(error.message);
@@ -2939,27 +2959,27 @@ export default function App() {
   const activeSession = academicSessions.find(item => item.status === 'active');
 
   return <div className={rtl ? 'app rtl' : 'app'}>
-    <a className="skip-link" href="#main-content">Skip to main content</a>
-    <aside className="sidebar" aria-label="Primary navigation">
-      <div className="brand"><div className="brand-icon"><School size={21}/></div><div><b>Unified School</b><small>Management platform</small></div></div>
-      <div className="school-switch"><span className="school-avatar">DS</span><span><b>Demo School</b><small>School workspace</small></span><span className="chevron">⌄</span></div>
-      <div className="nav-label">WORKSPACE</div>
-      {nav.map(([name,Icon])=><button key={name} type="button" aria-current={active===name?'page':undefined} aria-label={name} title={name} className={`nav-item ${active===name?'active':''}`} onClick={()=>setActive(name)}><Icon size={18} aria-hidden="true"/><span>{name==='Attendance'&&rtl?'حاضری':name}</span>{name==='Chatboard'&&<i className="dot"/>}</button>)}
-      <div className="nav-label lower">PREFERENCES</div>
-      <button type="button" className="nav-item" aria-label="Settings" title="Settings" aria-current={active==='Settings'?'page':undefined} onClick={()=>setActive('Settings')}><Settings size={18} aria-hidden="true"/><span>Settings</span></button>
-      <div className="sidebar-bottom"><div className="help-card"><Sparkles size={17}/><b>School assistant</b><p>Get insights and help with daily school operations.</p><button onClick={()=>setActive('Chatboard')}>Open assistant</button></div><div className="user-mini"><div className="avatar">{(me?.full_name||'School Admin').split(' ').filter(Boolean).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</div><div><b>{me?.full_name || 'School Admin'}</b><small>{me?.role || 'Preview mode'}</small></div></div></div>
+    <a className="skip-link" href="#main-content">{t('Skip to main content')}</a>
+    <aside className="sidebar" aria-label={t('Primary navigation')}>
+      <div className="brand"><div className="brand-icon"><School size={21}/></div><div><b>{t('Unified School')}</b><small>{t('Management platform')}</small></div></div>
+      <div className="school-switch"><span className="school-avatar">DS</span><span><b>Demo School</b><small>{t('School workspace')}</small></span><span className="chevron">⌄</span></div>
+      <div className="nav-label">{t('WORKSPACE')}</div>
+      {nav.map(([name,Icon])=><button key={name} type="button" aria-current={active===name?'page':undefined} aria-label={t(name)} title={t(name)} className={`nav-item ${active===name?'active':''}`} onClick={()=>setActive(name)}><Icon size={18} aria-hidden="true"/><span>{t(name)}</span>{name==='Chatboard'&&<i className="dot"/>}</button>)}
+      <div className="nav-label lower">{t('PREFERENCES')}</div>
+      <button type="button" className="nav-item" aria-label={t('Settings')} title={t('Settings')} aria-current={active==='Settings'?'page':undefined} onClick={()=>setActive('Settings')}><Settings size={18} aria-hidden="true"/><span>{t('Settings')}</span></button>
+      <div className="sidebar-bottom"><div className="help-card"><Sparkles size={17}/><b>{t('School assistant')}</b><p>{t('Get insights and help with daily school operations.')}</p><button onClick={()=>setActive('Chatboard')}>{t('Open assistant')}</button></div><div className="user-mini"><div className="avatar">{(me?.full_name||'School Admin').split(' ').filter(Boolean).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</div><div><b>{me?.full_name || t('School Admin')}</b><small>{t(me?.role || 'Preview mode')}</small></div></div></div>
     </aside>
     <main className="main" id="main-content" tabIndex={-1}>
-      <header className="topbar" aria-label="Workspace header"><div className="crumb"><Menu size={18} aria-hidden="true"/><span>Workspace</span><b>/</b><strong>{active}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?'Switch language to Urdu':'Switch language to English'} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn" aria-label="Search"><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={`Notifications${notifications.unread?`, ${notifications.unread} unread`:''}`} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label="Notifications"><div className="notification-head"><b>Notifications</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>Mark all read</button></div>{notificationsBusy?<div className="empty small">Loading…</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString()}</time></button>):<div className="empty small">No notifications.</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{sessionStorage.removeItem('us_token');setToken('');setMe(null)}}>Sign out</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>Sign in</button>}</div></header>
+      <header className="topbar" aria-label={t('Workspace header')}><div className="crumb"><Menu size={18} aria-hidden="true"/><span>{t('Workspace')}</span><b>/</b><strong>{t(active)}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?t('Switch language to Urdu'):t('Switch language to English')} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn" aria-label={t('Search')}><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={notifications.unread?t('Notifications ({count} unread)',{count:notifications.unread}):t('Notifications')} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label={t('Notifications')}><div className="notification-head"><b>{t('Notifications')}</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>{t('Mark all read')}</button></div>{notificationsBusy?<div className="empty small">{t('Loading…')}</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString(locale)}</time></button>):<div className="empty small">{t('No notifications.')}</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{sessionStorage.removeItem('us_token');setToken('');setMe(null)}}>{t('Sign out')}</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>{t('Sign in')}</button>}</div></header>
       <div className="content">
-        <div className="welcome-row"><div><div className="eyebrow">THURSDAY, SCHOOL WORKSPACE</div><h1>{active==='Overview'?`Good day, ${me?.full_name || 'there'}`:active==='Attendance'?attendanceText.title:active}</h1><p>{active==='Attendance'?attendanceText.description:'Here’s what’s happening across your school today.'}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive('Students')}><Plus size={17}/>{active==='Chatboard'?'New conversation':'Quick action'}</button>}</div>
-        {token&&me&&me.email_verified===false&&<div className="attendance-alert" role="status"><span>Your email is not verified yet. Verify it to secure password recovery.</span><button type="button" className="outline-btn" onClick={()=>openAuth('verify')}>Verify email</button></div>}
+        <div className="welcome-row"><div><div className="eyebrow">{t('THURSDAY, SCHOOL WORKSPACE')}</div><h1>{active==='Overview'?t('Good day, {name}',{name:me?.full_name || t('there')}):active==='Attendance'?attendanceText.title:t(active)}</h1><p>{active==='Attendance'?attendanceText.description:t('Here’s what’s happening across your school today.')}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive('Students')}><Plus size={17}/>{active==='Chatboard'?t('New conversation'):t('Quick action')}</button>}</div>
+        {token&&me&&me.email_verified===false&&<div className="attendance-alert" role="status"><span>{t('Your email is not verified yet. Verify it to secure password recovery.')}</span><button type="button" className="outline-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div>}
         {active==='Overview'&&<><div className="stats">
-          {[['Total students',students.length,'Registered learners',GraduationCap],['Teachers','—','Staff directory',Users],['Attendance today','—','Daily attendance',CalendarCheck],['Fee collection','—','Finance overview',Wallet]].map(([label,value,sub,Icon])=><div className="stat-card" key={label}><div className="stat-top"><span>{label}</span><span className="stat-icon"><Icon size={18}/></span></div><strong>{value}</strong><small>{sub}</small></div>)}
-        </div><div className="grid-main"><section className="panel"><div className="panel-head"><div><h3>Recent students</h3><p>Latest student records in your workspace</p></div><button className="text-btn" onClick={()=>setActive('Students')}>View all</button></div>{students.length?students.slice(0,5).map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name||'Unassigned'}</small></div><span className="status">Active</span></div>):<div className="empty"><GraduationCap size={30}/><b>No student records yet</b><span>Connect your account and add students through the API.</span></div>}</section><section className="panel assistant-panel"><div className="assistant-icon"><Sparkles size={20}/></div><h3>School Assistant</h3><p>Your AI-powered school workspace is ready for future automation.</p><div className="suggestion">“Show me today's attendance summary”</div><div className="suggestion">“Draft an announcement for parents”</div><button className="outline-btn" onClick={()=>setActive('Chatboard')}>Explore chatboard <MessageSquare size={15}/></button></section></div></>}
-        {active==='Students'&&<section className="panel"><div className="panel-head"><div><h3>Students</h3><p>Student records for your school</p></div><span className="count">{students.length} records</span></div>{students.map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name}</small></div><span className="status">Active</span></div>)}{!students.length&&<div className="empty">No students loaded. Sign in with an initialized school account.</div>}</section>}
+          {[['Total students',students.length,'Registered learners',GraduationCap],['Teachers','—','Staff directory',Users],['Attendance today','—','Daily attendance',CalendarCheck],['Fee collection','—','Finance overview',Wallet]].map(([label,value,sub,Icon])=><div className="stat-card" key={label}><div className="stat-top"><span>{t(label)}</span><span className="stat-icon"><Icon size={18}/></span></div><strong>{value}</strong><small>{t(sub)}</small></div>)}
+        </div><div className="grid-main"><section className="panel"><div className="panel-head"><div><h3>{t('Recent students')}</h3><p>{t('Latest student records in your workspace')}</p></div><button className="text-btn" onClick={()=>setActive('Students')}>{t('View all')}</button></div>{students.length?students.slice(0,5).map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name||t('Unassigned')}</small></div><span className="status">{t('Active')}</span></div>):<div className="empty"><GraduationCap size={30}/><b>{t('No student records yet')}</b><span>{t('Connect your account and add students through the API.')}</span></div>}</section><section className="panel assistant-panel"><div className="assistant-icon"><Sparkles size={20}/></div><h3>{t('School Assistant')}</h3><p>{t('Your AI-powered school workspace is ready for future automation.')}</p><div className="suggestion">“Show me today's attendance summary”</div><div className="suggestion">“Draft an announcement for parents”</div><button className="outline-btn" onClick={()=>setActive('Chatboard')}>{t('Explore chatboard')} <MessageSquare size={15}/></button></section></div></>}
+        {active==='Students'&&<section className="panel"><div className="panel-head"><div><h3>{t('Students')}</h3><p>{t('Student records for your school')}</p></div><span className="count">{t('{count} records',{count:students.length})}</span></div>{students.map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name}</small></div><span className="status">{t('Active')}</span></div>)}{!students.length&&<div className="empty">{t('No students loaded. Sign in with an initialized school account.')}</div>}</section>}
         {active==='Attendance'&&<section className="panel attendance-panel">
-          {!token?<div className="empty"><CalendarCheck size={30}/><b>{attendanceText.signIn}</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:
+          {!token?<div className="empty"><CalendarCheck size={30}/><b>{attendanceText.signIn}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:
             attendanceStaff?<><div className="attendance-controls">
               <label>{attendanceText.classLabel}<select value={selectedClassId} onChange={event=>setSelectedClassId(event.target.value)} disabled={!schoolClasses.length}><option value="">{attendanceText.classLabel}</option>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
               <label>{attendanceText.dateLabel}<input type="date" value={attendanceDate} onChange={event=>setAttendanceDate(event.target.value)}/></label>
@@ -2974,34 +2994,34 @@ export default function App() {
             </>:['parent','student'].includes(me?.role)?<><div className="attendance-controls personal-controls"><label>{attendanceText.dateLabel}<input type="month" value={attendanceDate.slice(0,7)} onChange={event=>setAttendanceDate(`${event.target.value}-01`)}/></label></div>
               {attendanceError&&<div className="attendance-alert error" role="alert">{attendanceError}</div>}
               {myAttendance.length===0&&!attendanceBusy?<div className="empty">{attendanceText.noRecords}</div>:<div className="family-attendance">{myAttendance.map(item=><article className="family-attendance-card" key={item.student_id}><div className="panel-head"><div><h3>{item.full_name}</h3><p>{attendanceText.personal} · {item.summary.month}</p></div><span className="attendance-rate">{item.summary.attendance_rate}%</span></div><div className="attendance-summary"><span>{attendanceText.days}: <b>{item.summary.total_days}</b></span><span>{attendanceText.rate}: <b>{item.summary.attendance_rate}%</b></span></div>{item.records.length?<div className="history-list">{item.records.map(record=><div className="history-row" key={record.id}><time>{record.attendance_date}</time><b className={`status-pill ${record.status}`}>{attendanceText[record.status]||record.status}</b>{record.note&&<span>{record.note}</span>}<button className="text-btn" onClick={()=>{setCorrectionTarget(record);setCorrectionStatus(record.status==='present'?'absent':'present');setCorrectionReason('');setCorrectionsError('');}}>Request correction</button></div>)}</div>:<div className="empty small">{attendanceText.noRecords}</div>}</article>)}</div>}
-              {correctionTarget&&<div className="correction-form"><div className="panel-head"><div><h3>Request attendance correction</h3><p>{correctionTarget.attendance_date} · {attendanceText[correctionTarget.status]||correctionTarget.status}</p></div><button className="text-btn" onClick={()=>setCorrectionTarget(null)}>Close</button></div>{correctionsError&&<div className="attendance-alert error" role="alert">{correctionsError}</div>}<div className="correction-fields"><label>{attendanceText.status}<select value={correctionStatus} onChange={event=>setCorrectionStatus(event.target.value)}>{attendanceStatuses.map(status=><option key={status} value={status}>{attendanceText[status]}</option>)}</select></label><label>{attendanceText.note}<input maxLength="500" value={correctionReason} onChange={event=>setCorrectionReason(event.target.value)} placeholder="Reason for correction"/></label><button className="primary" onClick={submitCorrection} disabled={correctionBusy}>{correctionBusy?'Submitting...':'Submit request'}</button></div></div>}
+              {correctionTarget&&<div className="correction-form"><div className="panel-head"><div><h3>Request attendance correction</h3><p>{correctionTarget.attendance_date} · {attendanceText[correctionTarget.status]||correctionTarget.status}</p></div><button className="text-btn" onClick={()=>setCorrectionTarget(null)}>{t('Close')}</button></div>{correctionsError&&<div className="attendance-alert error" role="alert">{correctionsError}</div>}<div className="correction-fields"><label>{attendanceText.status}<select value={correctionStatus} onChange={event=>setCorrectionStatus(event.target.value)}>{attendanceStatuses.map(status=><option key={status} value={status}>{attendanceText[status]}</option>)}</select></label><label>{attendanceText.note}<input maxLength="500" value={correctionReason} onChange={event=>setCorrectionReason(event.target.value)} placeholder="Reason for correction"/></label><button className="primary" onClick={submitCorrection} disabled={correctionBusy}>{correctionBusy?'Submitting...':'Submit request'}</button></div></div>}
             </>:<div className="empty">{attendanceText.noPermission}</div>}
           {token&&<div className="corrections-panel"><div className="panel-head"><div><h3>{reviewerRoles.includes(me?.role)?'Attendance correction requests':'My correction requests'}</h3><p>{reviewerRoles.includes(me?.role)?'Approve or reject pending corrections':'Track the status of your correction requests'}</p></div><span className="count">{corrections.length}</span></div>{correctionsError&&!correctionTarget&&<div className="attendance-alert error" role="alert">{correctionsError}</div>}{corrections.length?<div className="correction-list">{corrections.map(row=><article className="correction-row" key={row.id}><div className="grow"><b>{row.student_name} · {row.attendance_date}</b><small>{row.current_status} → {row.requested_status} · {row.status}{row.reason?` · ${row.reason}`:''}{row.review_note?` · ${row.review_note}`:''}</small></div>{reviewerRoles.includes(me?.role)&&row.status==='pending'&&<div className="correction-actions"><button className="text-btn" onClick={()=>reviewCorrection(row.id,'approved')}>Approve</button><button className="text-btn danger" onClick={()=>reviewCorrection(row.id,'rejected')}>Reject</button></div>}</article>)}</div>:<div className="empty small">No correction requests yet.</div>}</div>}
         </section>}
         {active==='Meetings'&&<section className="panel meetings-panel">
-          {!token?<div className="empty"><CalendarClock size={30}/><b>Sign in to manage parent-teacher meetings.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><CalendarClock size={30}/><b>Sign in to manage parent-teacher meetings.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {meetingsError&&<div className="attendance-alert error" role="alert">{meetingsError}</div>}
             {meetingsNotice&&<div className="attendance-alert success" role="status">{meetingsNotice}</div>}
             {staffRoles.includes(me?.role)&&<form className="meeting-form" onSubmit={createSlot}><label>Start<input type="datetime-local" value={slotStart} onChange={event=>setSlotStart(event.target.value)} required/></label><label>End<input type="datetime-local" value={slotEnd} onChange={event=>setSlotEnd(event.target.value)} required/></label><button className="primary" disabled={meetingsBusy}>Create slot</button></form>}
             <div className="panel-head"><div><h3>Available slots</h3><p>Upcoming parent-teacher meeting slots</p></div><span className="count">{meetingSlots.length} slots</span></div>
-            <div className="meeting-grid">{meetingSlots.map(slot=><article className="meeting-card" key={slot.id}><div><b>{new Date(slot.starts_at).toLocaleString()}</b><small>{slot.teacher_name} · {slot.status}</small></div>{me?.role==='parent'?<button className="primary" onClick={()=>bookSlot(slot)} disabled={meetingsBusy||slot.status!=='available'}>Book</button>:<button className="outline-btn" onClick={()=>cancelSlot(slot)} disabled={meetingsBusy||slot.status!=='available'}>Cancel slot</button>}</article>)}{!meetingSlots.length&&<div className="empty small">No meeting slots available.</div>}</div>
+            <div className="meeting-grid">{meetingSlots.map(slot=><article className="meeting-card" key={slot.id}><div><b>{new Date(slot.starts_at).toLocaleString(locale)}</b><small>{slot.teacher_name} · {slot.status}</small></div>{me?.role==='parent'?<button className="primary" onClick={()=>bookSlot(slot)} disabled={meetingsBusy||slot.status!=='available'}>Book</button>:<button className="outline-btn" onClick={()=>cancelSlot(slot)} disabled={meetingsBusy||slot.status!=='available'}>Cancel slot</button>}</article>)}{!meetingSlots.length&&<div className="empty small">No meeting slots available.</div>}</div>
             {me?.role==='parent'&&<div className="meeting-booking-form"><label>Student<select value={meetingStudentId} onChange={event=>setMeetingStudentId(event.target.value)}>{linkedStudents.map(link=><option key={link.student_id} value={link.student_id}>{link.student_name}</option>)}</select></label><label>Note<input value={meetingNote} onChange={event=>setMeetingNote(event.target.value)} placeholder="Optional note for the teacher"/></label></div>}
-            {['school_admin','principal','teacher','parent'].includes(me?.role)&&<><div className="panel-head"><div><h3>Meeting bookings</h3><p>Requested, confirmed and completed meetings</p></div><span className="count">{meetingBookings.length}</span></div><div className="booking-list">{meetingBookings.map(booking=><article className="booking-row" key={booking.id}><div className="grow"><b>{booking.student_name} · {booking.teacher_name}</b><small>{new Date(booking.starts_at).toLocaleString()} · {booking.status}{booking.parent_note?` · ${booking.parent_note}`:''}</small></div><div className="booking-actions">{staffRoles.includes(me?.role)&&booking.status==='requested'&&<button className="text-btn" onClick={()=>updateBooking(booking,'confirmed')}>Confirm</button>}{staffRoles.includes(me?.role)&&booking.status==='confirmed'&&<button className="text-btn" onClick={()=>updateBooking(booking,'completed')}>Complete</button>}{staffRoles.includes(me?.role)&&booking.status==='confirmed'&&<button className="text-btn" onClick={()=>updateBooking(booking,'no_show')}>No show</button>}{staffRoles.includes(me?.role)&&['requested','confirmed'].includes(booking.status)&&<button className="text-btn" onClick={()=>updateBooking(booking,'rescheduled')}>Reschedule</button>}{['requested','confirmed'].includes(booking.status)&&<button className="text-btn danger" onClick={()=>updateBooking(booking,'cancelled')}>Cancel</button>}</div></article>)}{!meetingBookings.length&&<div className="empty small">No meeting bookings yet.</div>}</div></>}
+            {['school_admin','principal','teacher','parent'].includes(me?.role)&&<><div className="panel-head"><div><h3>Meeting bookings</h3><p>Requested, confirmed and completed meetings</p></div><span className="count">{meetingBookings.length}</span></div><div className="booking-list">{meetingBookings.map(booking=><article className="booking-row" key={booking.id}><div className="grow"><b>{booking.student_name} · {booking.teacher_name}</b><small>{new Date(booking.starts_at).toLocaleString(locale)} · {booking.status}{booking.parent_note?` · ${booking.parent_note}`:''}</small></div><div className="booking-actions">{staffRoles.includes(me?.role)&&booking.status==='requested'&&<button className="text-btn" onClick={()=>updateBooking(booking,'confirmed')}>Confirm</button>}{staffRoles.includes(me?.role)&&booking.status==='confirmed'&&<button className="text-btn" onClick={()=>updateBooking(booking,'completed')}>Complete</button>}{staffRoles.includes(me?.role)&&booking.status==='confirmed'&&<button className="text-btn" onClick={()=>updateBooking(booking,'no_show')}>No show</button>}{staffRoles.includes(me?.role)&&['requested','confirmed'].includes(booking.status)&&<button className="text-btn" onClick={()=>updateBooking(booking,'rescheduled')}>Reschedule</button>}{['requested','confirmed'].includes(booking.status)&&<button className="text-btn danger" onClick={()=>updateBooking(booking,'cancelled')}>{t('Cancel')}</button>}</div></article>)}{!meetingBookings.length&&<div className="empty small">No meeting bookings yet.</div>}</div></>}
           </>}
         </section>}
         {active==='Timeline'&&<section className="panel timeline-panel">
-          {!token?<div className="empty"><History size={30}/><b>Sign in to view student timelines.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><History size={30}/><b>Sign in to view student timelines.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {timelineError&&<div className="attendance-alert error" role="alert">{timelineError}</div>}
             <div className="timeline-controls">
               {staffRoles.includes(me?.role)?<label>Student<select value={timelineStudentId} onChange={event=>{setTimelineStudentId(event.target.value);loadTimeline(event.target.value);}}>{students.map(student=><option key={student.id} value={student.id}>{student.full_name}</option>)}</select></label>:<label>Student<select value={timelineStudentId} onChange={event=>{setTimelineStudentId(event.target.value);loadTimeline(event.target.value);}}>{linkedStudents.map(link=><option key={link.student_id} value={link.student_id}>{link.student_name}</option>)}{!linkedStudents.length&&<option value="">No linked students</option>}</select></label>}
               <button className="outline-btn" onClick={()=>loadTimeline(timelineStudentId)} disabled={timelineBusy||!timelineStudentId}>Refresh</button>
             </div>
-            {staffRoles.includes(me?.role)&&<form className="timeline-form" onSubmit={addTimelineEvent}><label>Title<input value={timelineTitle} onChange={event=>setTimelineTitle(event.target.value)} required/></label><label>Description<input value={timelineDescription} onChange={event=>setTimelineDescription(event.target.value)}/></label><label>Visibility<select value={timelineVisibility} onChange={event=>setTimelineVisibility(event.target.value)}><option value="parent_visible">Parent visible</option><option value="staff_only">Staff only</option></select></label><button className="primary" disabled={timelineBusy||!timelineStudentId}>Add event</button></form>}
-            {timelineBusy?<div className="empty small">Loading timeline…</div>:<div className="timeline-list">{timelineEvents.map(event=><article className={`timeline-item ${event.visibility}`} key={event.id}><span className="timeline-dot"/><div><b>{event.title}</b><small>{new Date(event.created_at).toLocaleString()} · {event.event_type} · {event.visibility}</small>{event.description&&<p>{event.description}</p>}</div></article>)}{!timelineEvents.length&&<div className="empty small">No timeline events yet.</div>}</div>}
+            {staffRoles.includes(me?.role)&&<form className="timeline-form" onSubmit={addTimelineEvent}><label>{t('Title')}<input value={timelineTitle} onChange={event=>setTimelineTitle(event.target.value)} required/></label><label>Description<input value={timelineDescription} onChange={event=>setTimelineDescription(event.target.value)}/></label><label>Visibility<select value={timelineVisibility} onChange={event=>setTimelineVisibility(event.target.value)}><option value="parent_visible">Parent visible</option><option value="staff_only">Staff only</option></select></label><button className="primary" disabled={timelineBusy||!timelineStudentId}>Add event</button></form>}
+            {timelineBusy?<div className="empty small">Loading timeline…</div>:<div className="timeline-list">{timelineEvents.map(event=><article className={`timeline-item ${event.visibility}`} key={event.id}><span className="timeline-dot"/><div><b>{event.title}</b><small>{new Date(event.created_at).toLocaleString(locale)} · {event.event_type} · {event.visibility}</small>{event.description&&<p>{event.description}</p>}</div></article>)}{!timelineEvents.length&&<div className="empty small">No timeline events yet.</div>}</div>}
           </>}
         </section>}
         {active==='Academics'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Building2 size={30}/><b>Sign in to view academics.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Building2 size={30}/><b>Sign in to view academics.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {structureError&&<div className="attendance-alert error" role="alert">{structureError}</div>}
             {structureNotice&&<div className="attendance-alert success" role="status">{structureNotice}</div>}
             {!me?<div className="empty small">Loading academic structure…</div>:structureViewRoles.includes(me.role)?<>
@@ -3037,7 +3057,7 @@ export default function App() {
                 <div className="academic-list">
                   {campuses.map(item=><article className="academic-card" key={item.id}>
                     <div className="grow"><b>{item.name} {item.code&&<span className="status-pill active">{item.code}</span>}</b><small>{item.address || 'No address recorded'}</small></div>
-                    {structureAdminRoles.includes(me?.role)&&<button className="text-btn danger" onClick={()=>archiveCampus(item)} disabled={structureBusy}>Archive</button>}
+                    {structureAdminRoles.includes(me?.role)&&<button className="text-btn danger" onClick={()=>archiveCampus(item)} disabled={structureBusy}>{t('Archive')}</button>}
                   </article>)}
                   {!campuses.length&&!structureBusy&&<div className="empty small">No campuses yet. Classes can still exist without a campus.</div>}
                 </div>
@@ -3047,7 +3067,7 @@ export default function App() {
                 <div className="academic-list">
                   {academicSessions.map(item=><article className="academic-card" key={item.id}>
                     <div className="grow"><b>{item.name} <span className={`status-pill ${item.status}`}>{item.status}</span></b><small>{item.start_date} → {item.end_date}</small></div>
-                    {structureAdminRoles.includes(me?.role)&&<button className="text-btn danger" onClick={()=>archiveAcademicSession(item)} disabled={structureBusy}>Archive</button>}
+                    {structureAdminRoles.includes(me?.role)&&<button className="text-btn danger" onClick={()=>archiveAcademicSession(item)} disabled={structureBusy}>{t('Archive')}</button>}
                   </article>)}
                   {!academicSessions.length&&!structureBusy&&<div className="empty small">No active academic session yet.</div>}
                 </div>
@@ -3065,7 +3085,7 @@ export default function App() {
                 <div className="panel-head"><div><h3>Enroll students</h3><p>Enrollment sets the student's current class.</p></div></div>
                 <form className="academic-form" onSubmit={submitEnrollments}>
                   <label>Session<select value={enrollmentSessionId} onChange={event=>setEnrollmentSessionId(event.target.value)} required>{academicSessions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}{!academicSessions.length&&<option value="">No active session</option>}</select></label>
-                  <label>Class<select value={enrollmentClassId} onChange={event=>setEnrollmentClassId(event.target.value)} required>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>
+                  <label>{t('Class')}<select value={enrollmentClassId} onChange={event=>setEnrollmentClassId(event.target.value)} required>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">{t('No classes')}</option>}</select></label>
                   <div className="wide enroll-picker">
                     <span className="field-label">Students ({enrollmentStudentIds.length} selected)</span>
                     <div className="enroll-options">
@@ -3080,7 +3100,7 @@ export default function App() {
                 <div className="panel-head"><div><h3>Enrollments</h3><p>Current and historical student placements.</p></div><button className="outline-btn" onClick={()=>loadAcademics()} disabled={structureBusy}>Refresh</button></div>
                 <div className="academic-controls">
                   <label>Session<select value={enrollmentFilterSession} onChange={event=>setEnrollmentFilterSession(event.target.value)}><option value="">All sessions</option>{academicSessions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                  <label>Class<select value={enrollmentFilterClass} onChange={event=>setEnrollmentFilterClass(event.target.value)}><option value="">All classes</option>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
+                  <label>{t('Class')}<select value={enrollmentFilterClass} onChange={event=>setEnrollmentFilterClass(event.target.value)}><option value="">All classes</option>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
                 </div>
                 <div className="academic-list">
                   {structureEnrollmentRows.map(item=><article className="academic-card" key={item.id}>
@@ -3105,7 +3125,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Guardians'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><UserCheck size={30}/><b>Sign in to view guardian links.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><UserCheck size={30}/><b>Sign in to view guardian links.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {guardianError&&<div className="attendance-alert error" role="alert">{guardianError}</div>}
             {guardianNotice&&<div className="attendance-alert success" role="status">{guardianNotice}</div>}
             <div className="finance-summary">
@@ -3123,7 +3143,7 @@ export default function App() {
             <div className="academic-subpanel">
               <div className="panel-head"><div><h3>Guardian links</h3><p>{me?.role==='parent'?'Students linked to your account.':'Parent verification for student records.'}</p></div><button className="outline-btn" onClick={()=>loadGuardians()} disabled={guardianBusy}>Refresh</button></div>
               <div className="academic-controls">
-                <label>Status<select value={guardianStatusFilter} onChange={event=>setGuardianStatusFilter(event.target.value)}><option value="">All links</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="rejected">Rejected</option><option value="revoked">Revoked</option></select></label>
+                <label>{t('Status')}<select value={guardianStatusFilter} onChange={event=>setGuardianStatusFilter(event.target.value)}><option value="">All links</option><option value="pending">Pending</option><option value="verified">Verified</option><option value="rejected">Rejected</option><option value="revoked">Revoked</option></select></label>
               </div>
               <div className="academic-list">
                 {guardianRows.map(item=><article className="academic-card" key={item.id}>
@@ -3139,7 +3159,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Teachers'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Users size={30}/><b>Sign in to view the teacher workspace.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:!structureViewRoles.includes(me?.role)?<div className="empty"><Users size={30}/><b>Teacher workspace is for school staff.</b><span>Parents and students can follow classes from Academics and Homework.</span></div>:<>
+          {!token?<div className="empty"><Users size={30}/><b>Sign in to view the teacher workspace.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:!structureViewRoles.includes(me?.role)?<div className="empty"><Users size={30}/><b>Teacher workspace is for school staff.</b><span>Parents and students can follow classes from Academics and Homework.</span></div>:<>
             {teacherError&&<div className="attendance-alert error" role="alert">{teacherError}</div>}
             {teacherNotice&&<div className="attendance-alert success" role="status">{teacherNotice}</div>}
             <div className="finance-summary">
@@ -3150,7 +3170,7 @@ export default function App() {
             </div>
             {me?.role==='school_admin'&&<form className="academic-form" onSubmit={createTeacherAssignment}>
               <label>Teacher<select value={teacherUserId} onChange={event=>setTeacherUserId(event.target.value)} required>{teacherUsers.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.email}</option>)}{!teacherUsers.length&&<option value="">No teacher accounts</option>}</select></label>
-              <label>Class<select value={teacherClassId} onChange={event=>changeTeacherClass(event.target.value)} required>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>
+              <label>{t('Class')}<select value={teacherClassId} onChange={event=>changeTeacherClass(event.target.value)} required>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">{t('No classes')}</option>}</select></label>
               <label>Subject<select value={teacherSubjectId} onChange={event=>setTeacherSubjectId(event.target.value)}><option value="">All subjects</option>{teacherSubjectOptions.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
               <button className="primary" disabled={teacherBusy||!teacherUserId||!teacherClassId}>{teacherBusy?'Saving…':'Assign teacher'}</button>
             </form>}
@@ -3159,7 +3179,7 @@ export default function App() {
               <div className="academic-list">
                 {teacherAssignments.map(item=><article className="academic-card" key={item.id}>
                   <div className="grow"><b>{item.teacher_name} <span className={`status-pill ${item.status}`}>{item.status}</span></b><small>{item.teacher_email||'—'}</small><small>{item.class_label}{item.subject_name?` · ${item.subject_name}`:' · all subjects'}</small></div>
-                  {me?.role==='school_admin'&&item.status==='active'&&<button className="text-btn danger" onClick={()=>archiveTeacherAssignment(item)} disabled={teacherBusy}>Archive</button>}
+                  {me?.role==='school_admin'&&item.status==='active'&&<button className="text-btn danger" onClick={()=>archiveTeacherAssignment(item)} disabled={teacherBusy}>{t('Archive')}</button>}
                 </article>)}
                 {!teacherAssignments.length&&<div className="empty small">{teacherBusy?'Loading…':'No teacher assignments yet.'}</div>}
               </div>
@@ -3184,7 +3204,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Users'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><UserCog size={30}/><b>Sign in to manage users.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><UserCog size={30}/><b>User management is for school administrators.</b><span>Teachers, parents and students can use their own workspace screens.</span></div>:<>
+          {!token?<div className="empty"><UserCog size={30}/><b>Sign in to manage users.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:me?.role!=='school_admin'?<div className="empty"><UserCog size={30}/><b>User management is for school administrators.</b><span>Teachers, parents and students can use their own workspace screens.</span></div>:<>
             {userError&&<div className="attendance-alert error" role="alert">{userError}</div>}
             {userNotice&&<div className="attendance-alert success" role="status">{userNotice}</div>}
             <div className="finance-summary">
@@ -3194,9 +3214,9 @@ export default function App() {
               <div className="finance-stat"><small>Archived</small><b>{userList.filter(item=>item.status==='archived').length}</b></div>
             </div>
             <form className="academic-form" onSubmit={createUserForm}>
-              <label>Email<input type="email" value={userEmail} onChange={event=>setUserEmail(event.target.value)} required placeholder="name@example.com" /></label>
+              <label>{t('Email')}<input type="email" value={userEmail} onChange={event=>setUserEmail(event.target.value)} required placeholder="name@example.com" /></label>
               <label>Full name<input value={userFullName} onChange={event=>setUserFullName(event.target.value)} required placeholder="Display name" /></label>
-              <label>Role<select value={userRole} onChange={event=>setUserRole(event.target.value)}>{manageableRoles.map(role=><option key={role} value={role}>{role}</option>)}</select></label>
+              <label>{t('Role')}<select value={userRole} onChange={event=>setUserRole(event.target.value)}>{manageableRoles.map(role=><option key={role} value={role}>{role}</option>)}</select></label>
               <label>Temporary password<input type="password" value={userPassword} onChange={event=>setUserPassword(event.target.value)} required minLength={10} placeholder="At least 10 characters" /></label>
               <button className="primary" disabled={userBusy||!userEmail.trim()||!userFullName.trim()||userPassword.length<10}>{userBusy?'Saving…':'Create user'}</button>
             </form>
@@ -3206,9 +3226,9 @@ export default function App() {
                 {userList.map(item=><article className="academic-card" key={item.id}>
                   <div className="grow"><b>{item.full_name} <span className={`status-pill ${item.role==='school_admin'||item.role==='principal'?'verified':item.role}`}>{item.role}</span> <span className={`status-pill ${item.status}`}>{item.status}</span>{item.id===me?.id?' · you':''}</b><small>{item.email}{item.created_at?` · joined ${new Date(item.created_at).toLocaleDateString()}`:''}</small></div>
                   <div className="guardian-actions">
-                    <button className="text-btn" onClick={()=>startUserEdit(item)} disabled={userBusy}>Edit</button>
-                    {item.id!==me?.id&&item.status==='active'&&<><button className="text-btn danger" onClick={()=>changeUserStatus(item,'suspended')} disabled={userBusy}>Suspend</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>Archive</button></>}
-                    {item.id!==me?.id&&item.status==='suspended'&&<><button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>Archive</button></>}
+                    <button className="text-btn" onClick={()=>startUserEdit(item)} disabled={userBusy}>{t('Edit')}</button>
+                    {item.id!==me?.id&&item.status==='active'&&<><button className="text-btn danger" onClick={()=>changeUserStatus(item,'suspended')} disabled={userBusy}>Suspend</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>{t('Archive')}</button></>}
+                    {item.id!==me?.id&&item.status==='suspended'&&<><button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>{t('Archive')}</button></>}
                     {item.id!==me?.id&&item.status==='archived'&&<button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button>}
                   </div>
                 </article>)}
@@ -3216,11 +3236,11 @@ export default function App() {
               </div>
             </div>
             {userEdit&&<div className="academic-subpanel">
-              <div className="panel-head"><div><h3>Edit account</h3><p>Role or status changes are audited and take effect on the next request.</p></div><button className="text-btn" onClick={()=>setUserEdit(null)}>Close</button></div>
+              <div className="panel-head"><div><h3>Edit account</h3><p>Role or status changes are audited and take effect on the next request.</p></div><button className="text-btn" onClick={()=>setUserEdit(null)}>{t('Close')}</button></div>
               <form className="academic-form" onSubmit={saveUserEdit}>
                 <label>Full name<input value={userEdit.full_name} onChange={event=>setUserEdit({...userEdit, full_name:event.target.value})} required /></label>
-                <label>Role<select value={userEdit.role} onChange={event=>setUserEdit({...userEdit, role:event.target.value})} disabled={!userEdit.editableRole}>{userEdit.editableRole?manageableRoles.map(role=><option key={role} value={role}>{role}</option>):<option value={userEdit.role}>{userEdit.role}</option>}</select></label>
-                <label>Status<select value={userEdit.status} onChange={event=>setUserEdit({...userEdit, status:event.target.value})} disabled={userEdit.self}>{['active','suspended','archived'].map(status=><option key={status} value={status}>{status}</option>)}</select></label>
+                <label>{t('Role')}<select value={userEdit.role} onChange={event=>setUserEdit({...userEdit, role:event.target.value})} disabled={!userEdit.editableRole}>{userEdit.editableRole?manageableRoles.map(role=><option key={role} value={role}>{role}</option>):<option value={userEdit.role}>{userEdit.role}</option>}</select></label>
+                <label>{t('Status')}<select value={userEdit.status} onChange={event=>setUserEdit({...userEdit, status:event.target.value})} disabled={userEdit.self}>{['active','suspended','archived'].map(status=><option key={status} value={status}>{status}</option>)}</select></label>
                 <button className="primary" disabled={userBusy||!userEdit.full_name.trim()}>{userBusy?'Saving…':'Save changes'}</button>
               </form>
             </div>}
@@ -3243,7 +3263,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Audit Log'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><ScrollText size={30}/><b>Sign in to view audit logs.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ScrollText size={30}/><b>Audit logs are for school administrators.</b><span>Account and lifecycle changes are recorded for school administrators.</span></div>:<>
+          {!token?<div className="empty"><ScrollText size={30}/><b>Sign in to view audit logs.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:me?.role!=='school_admin'?<div className="empty"><ScrollText size={30}/><b>Audit logs are for school administrators.</b><span>Account and lifecycle changes are recorded for school administrators.</span></div>:<>
             {auditError&&<div className="attendance-alert error" role="alert">{auditError}</div>}
             {auditNotice&&<div className="attendance-alert success" role="status">{auditNotice}</div>}
             <div className="finance-summary">
@@ -3254,7 +3274,7 @@ export default function App() {
             <form className="academic-form" onSubmit={applyAuditFilters}>
               <label>Action<input value={auditFilterAction} onChange={event=>setAuditFilterAction(event.target.value)} placeholder="user.updated" /></label>
               <label>Resource type<input value={auditFilterResource} onChange={event=>setAuditFilterResource(event.target.value)} placeholder="user" /></label>
-              <label>Search<input value={auditFilterQuery} onChange={event=>setAuditFilterQuery(event.target.value)} placeholder="Actor, action or resource id" /></label>
+              <label>{t('Search')}<input value={auditFilterQuery} onChange={event=>setAuditFilterQuery(event.target.value)} placeholder="Actor, action or resource id" /></label>
               <label>From<input type="date" value={auditFilterFrom} onChange={event=>setAuditFilterFrom(event.target.value)} /></label>
               <label>To<input type="date" value={auditFilterTo} onChange={event=>setAuditFilterTo(event.target.value)} /></label>
               <div className="guardian-actions">
@@ -3268,7 +3288,7 @@ export default function App() {
                 {auditItems.map(item=><article className="academic-card" key={item.id}>
                   <div className="grow">
                     <b>{item.action} <span className={`status-pill ${item.resource_type==='user'?'verified':'teacher'}`}>{item.resource_type}</span></b>
-                    <small>{item.created_at?new Date(item.created_at).toLocaleString():'Unknown time'} · {item.actor?`${item.actor.full_name} (${item.actor.email})`:'System'} · {item.resource_id||'no resource id'}{item.ip_address?` · ${item.ip_address}`:''}</small>
+                    <small>{item.created_at?new Date(item.created_at).toLocaleString(locale):'Unknown time'} · {item.actor?`${item.actor.full_name} (${item.actor.email})`:'System'} · {item.resource_id||'no resource id'}{item.ip_address?` · ${item.ip_address}`:''}</small>
                     {Object.keys(item.metadata||{}).length>0&&<pre className="audit-meta">{JSON.stringify(item.metadata, null, 2)}</pre>}
                   </div>
                 </article>)}
@@ -3282,7 +3302,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Delegations'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><KeyRound size={30}/><b>Sign in to view delegations.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<>
+          {!token?<div className="empty"><KeyRound size={30}/><b>Sign in to view delegations.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:me?.role!=='school_admin'?<>
             <div className="empty small"><KeyRound size={26}/><b>Your delegated permissions</b><span>School administrators can grant temporary, scoped permissions. Ask an administrator if you need one.</span></div>
             <div className="finance-summary">
               <div className="finance-stat"><small>Active permissions</small><b>{delegationMine.permissions.length}</b></div>
@@ -3290,7 +3310,7 @@ export default function App() {
             </div>
             <div className="academic-list">
               {delegationMine.items.map(item=><article className="academic-card" key={item.id}>
-                <div className="grow"><b>{item.permission_code} <span className={`status-pill ${item.status==='active'?'active':item.status}`}>{item.status}</span></b><small>{item.reason||'No reason recorded'}{item.expires_at?` · expires ${new Date(item.expires_at).toLocaleString()}`:''} · granted by {item.grantor?.full_name||'administrator'}</small></div>
+                <div className="grow"><b>{item.permission_code} <span className={`status-pill ${item.status==='active'?'active':item.status}`}>{item.status}</span></b><small>{item.reason||'No reason recorded'}{item.expires_at?` · expires ${new Date(item.expires_at).toLocaleString(locale)}`:''} · granted by {item.grantor?.full_name||'administrator'}</small></div>
               </article>)}
               {!delegationMine.items.length&&<div className="empty small">{delegationBusy?'Loading…':'No delegated permissions yet.'}</div>}
             </div>
@@ -3316,8 +3336,8 @@ export default function App() {
                 {delegations.map(item=><article className="academic-card" key={item.id}>
                   <div className="grow">
                     <b>{item.permission_code} <span className={`status-pill ${item.status==='active'?'active':item.status}`}>{item.status}</span></b>
-                    <small>For {item.grantee?`${item.grantee.full_name} (${item.grantee.email})`:'removed user'} · granted by {item.grantor?.full_name||'administrator'} · scope {item.scope_type}{item.expires_at?` · expires ${new Date(item.expires_at).toLocaleString()}`:' · no expiry'}</small>
-                    <small>Reason: {item.reason||'not recorded'}{item.revoked_at?` · revoked ${new Date(item.revoked_at).toLocaleString()}`:''}</small>
+                    <small>For {item.grantee?`${item.grantee.full_name} (${item.grantee.email})`:'removed user'} · granted by {item.grantor?.full_name||'administrator'} · scope {item.scope_type}{item.expires_at?` · expires ${new Date(item.expires_at).toLocaleString(locale)}`:' · no expiry'}</small>
+                    <small>Reason: {item.reason||'not recorded'}{item.revoked_at?` · revoked ${new Date(item.revoked_at).toLocaleString(locale)}`:''}</small>
                   </div>
                   {item.status!=='revoked'&&<button className="text-btn danger" onClick={()=>revokeDelegation(item)} disabled={delegationBusy}>Revoke</button>}
                 </article>)}
@@ -3327,7 +3347,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Roles'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><ShieldCheck size={30}/><b>Sign in to view roles.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ShieldCheck size={30}/><b>Role management is for school administrators.</b><span>Custom roles grant permission-gated actions; ask an administrator if you need additional access.</span></div>:<>
+          {!token?<div className="empty"><ShieldCheck size={30}/><b>Sign in to view roles.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:me?.role!=='school_admin'?<div className="empty"><ShieldCheck size={30}/><b>Role management is for school administrators.</b><span>Custom roles grant permission-gated actions; ask an administrator if you need additional access.</span></div>:<>
             {roleError&&<div className="attendance-alert error" role="alert">{roleError}</div>}
             {roleNotice&&<div className="attendance-alert success" role="status">{roleNotice}</div>}
             <div className="finance-summary">
@@ -3355,8 +3375,8 @@ export default function App() {
                     </div>
                   </div>
                   <div className="guardian-actions">
-                    {(role.is_system&&role.name==='school_admin')?<small>All permissions</small>:<button className="outline-btn" onClick={()=>saveRolePermissions(role)} disabled={roleBusy}>Save</button>}
-                    {!role.is_system&&<button className="text-btn danger" onClick={()=>deleteRole(role)} disabled={roleBusy}>Delete</button>}
+                    {(role.is_system&&role.name==='school_admin')?<small>All permissions</small>:<button className="outline-btn" onClick={()=>saveRolePermissions(role)} disabled={roleBusy}>{t('Save')}</button>}
+                    {!role.is_system&&<button className="text-btn danger" onClick={()=>deleteRole(role)} disabled={roleBusy}>{t('Delete')}</button>}
                   </div>
                 </article>)}
                 {!roles.length&&<div className="empty small">{roleBusy?'Loading…':'No roles found.'}</div>}
@@ -3366,13 +3386,13 @@ export default function App() {
               <div className="panel-head"><div><h3>Assign roles</h3><p>Assign a custom or system role to an active member. You cannot change your own assignments or assign the school administrator role.</p></div></div>
               <form className="academic-form" onSubmit={assignRole}>
                 <label>Member<select value={roleAssignmentUser} onChange={event=>{setRoleAssignmentUser(event.target.value);loadRoleAssignments(event.target.value);}} required>{roleUserOptions.map(item=><option key={item.id} value={item.id}>{item.full_name} · {item.role} · {item.email}</option>)}</select></label>
-                <label>Role<select value={roleAssignRole} onChange={event=>setRoleAssignRole(event.target.value)} required>{roles.filter(item=>!(item.is_system&&item.name==='school_admin')).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+                <label>{t('Role')}<select value={roleAssignRole} onChange={event=>setRoleAssignRole(event.target.value)} required>{roles.filter(item=>!(item.is_system&&item.name==='school_admin')).map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
                 <button className="primary" disabled={roleBusy||!roleAssignmentUser||!roleAssignRole}>{roleBusy?'Saving…':'Assign role'}</button>
               </form>
               <div className="academic-list">
                 {roleAssignments.map(item=><article className="academic-card" key={item.id}>
                   <div className="grow"><b>{item.name} <span className={`status-pill ${item.is_system?'active':'teacher'}`}>{item.is_system?'system':'custom'}</span></b><small>{item.permissions.length} permissions</small></div>
-                  <button className="text-btn danger" onClick={()=>removeUserRole(item)} disabled={roleBusy}>Remove</button>
+                  <button className="text-btn danger" onClick={()=>removeUserRole(item)} disabled={roleBusy}>{t('Remove')}</button>
                 </article>)}
                 {!roleAssignments.length&&<div className="empty small">Select a member to see their role assignments.</div>}
               </div>
@@ -3380,38 +3400,38 @@ export default function App() {
           </>}
         </section>}
         {active==='Settings'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Settings size={30}/><b>Sign in to view school settings.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Settings size={30}/><b>{t('Sign in to view school settings.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {settingsError&&<div className="attendance-alert error" role="alert">{settingsError}</div>}
             {settingsNotice&&<div className="attendance-alert success" role="status">{settingsNotice}</div>}
             {schoolSettings&&<div className="finance-summary">
-              <div className="finance-stat"><small>Timezone</small><b>{schoolSettings.timezone}</b></div>
-              <div className="finance-stat"><small>Default language</small><b>{schoolSettings.default_language.toUpperCase()}</b></div>
-              <div className="finance-stat"><small>Complaint SLA</small><b>{schoolSettings.complaint_sla_hours}h</b></div>
-              <div className="finance-stat"><small>Future attendance</small><b>{schoolSettings.attendance_allow_future?'Allowed':'Blocked'}</b></div>
+              <div className="finance-stat"><small>{t('Timezone')}</small><b>{schoolSettings.timezone}</b></div>
+              <div className="finance-stat"><small>{t('Default language')}</small><b>{schoolSettings.default_language.toUpperCase()}</b></div>
+              <div className="finance-stat"><small>{t('Complaint SLA')}</small><b>{schoolSettings.complaint_sla_hours}h</b></div>
+              <div className="finance-stat"><small>{t('Future attendance')}</small><b>{schoolSettings.attendance_allow_future?t('Allowed'):t('Blocked')}</b></div>
             </div>}
-            {me?.role!=='school_admin'&&<div className="empty small"><Settings size={26}/><b>These rules are managed by school administrators.</b><span>You can see the policy but not change it.</span></div>}
+            {me?.role!=='school_admin'&&<div className="empty small"><Settings size={26}/><b>{t('These rules are managed by school administrators.')}</b><span>{t('You can see the policy but not change it.')}</span></div>}
             <form className="academic-form" onSubmit={saveSettings}>
-              <label>Timezone<input value={settingsDraft.timezone} onChange={event=>setSettingsDraft({...settingsDraft, timezone:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy} placeholder="Asia/Karachi" required /></label>
-              <label>Default language<select value={settingsDraft.default_language} onChange={event=>setSettingsDraft({...settingsDraft, default_language:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy}><option value="en">English</option><option value="ur">Urdu</option></select></label>
-              <label>Complaint SLA (hours)<input type="number" min="1" max="720" value={settingsDraft.complaint_sla_hours} onChange={event=>setSettingsDraft({...settingsDraft, complaint_sla_hours:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy} required /></label>
-              <label className="inline-check"><input type="checkbox" checked={settingsDraft.attendance_allow_future} onChange={event=>setSettingsDraft({...settingsDraft, attendance_allow_future:event.target.checked})} disabled={me?.role!=='school_admin'||settingsBusy}/> Allow future-dated attendance</label>
-              <label className="inline-check"><input type="checkbox" checked={settingsDraft.complaint_rejection_enabled} onChange={event=>setSettingsDraft({...settingsDraft, complaint_rejection_enabled:event.target.checked})} disabled={me?.role!=='school_admin'||settingsBusy}/> Allow complaint rejection</label>
-              {me?.role==='school_admin'&&<button className="primary" disabled={settingsBusy||!settingsDraft.timezone.trim()||Number(settingsDraft.complaint_sla_hours)<1}>{settingsBusy?'Saving…':'Save settings'}</button>}
+              <label>{t('Timezone')}<input value={settingsDraft.timezone} onChange={event=>setSettingsDraft({...settingsDraft, timezone:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy} placeholder="Asia/Karachi" required /></label>
+              <label>{t('Default language')}<select value={settingsDraft.default_language} onChange={event=>setSettingsDraft({...settingsDraft, default_language:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy}><option value="en">{t('English')}</option><option value="ur">{t('Urdu')}</option></select></label>
+              <label>{t('Complaint SLA (hours)')}<input type="number" min="1" max="720" value={settingsDraft.complaint_sla_hours} onChange={event=>setSettingsDraft({...settingsDraft, complaint_sla_hours:event.target.value})} disabled={me?.role!=='school_admin'||settingsBusy} required /></label>
+              <label className="inline-check"><input type="checkbox" checked={settingsDraft.attendance_allow_future} onChange={event=>setSettingsDraft({...settingsDraft, attendance_allow_future:event.target.checked})} disabled={me?.role!=='school_admin'||settingsBusy}/> {t('Allow future-dated attendance')}</label>
+              <label className="inline-check"><input type="checkbox" checked={settingsDraft.complaint_rejection_enabled} onChange={event=>setSettingsDraft({...settingsDraft, complaint_rejection_enabled:event.target.checked})} disabled={me?.role!=='school_admin'||settingsBusy}/> {t('Allow complaint rejection')}</label>
+              {me?.role==='school_admin'&&<button className="primary" disabled={settingsBusy||!settingsDraft.timezone.trim()||Number(settingsDraft.complaint_sla_hours)<1}>{settingsBusy?t('Saving…'):t('Save settings')}</button>}
             </form>
             <div className="academic-subpanel">
-              <div className="panel-head"><div><h3>How these rules are enforced</h3><p>The API blocks future attendance unless allowed, marks complaints overdue after the SLA window, and removes the rejected complaint option when rejection is disabled. The default language is applied on sign-in; timezone is used for attendance-day calculations.</p></div></div>
+              <div className="panel-head"><div><h3>{t('How these rules are enforced')}</h3><p>{t('The API blocks future attendance unless allowed, marks complaints overdue after the SLA window, and removes the rejected complaint option when rejection is disabled. The default language is applied on sign-in; timezone is used for attendance-day calculations.')}</p></div></div>
             </div>
           </>}
         </section>}
         {active==='Homework'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
             {homeworkNotice&&<div className="attendance-alert success" role="status">{homeworkNotice}</div>}
             {staffRoles.includes(me?.role)?<>
               <form className="academic-form" onSubmit={assignHomework}>
-                <label>Class<select value={homeworkClassId} onChange={event=>changeHomeworkClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
+                <label>{t('Class')}<select value={homeworkClassId} onChange={event=>changeHomeworkClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
                 <label>Subject<select value={homeworkSubjectId} onChange={event=>setHomeworkSubjectId(event.target.value)}><option value="">No subject</option>{homeworkSubjects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                <label>Title<input value={homeworkTitle} onChange={event=>setHomeworkTitle(event.target.value)} required maxLength={180}/></label>
+                <label>{t('Title')}<input value={homeworkTitle} onChange={event=>setHomeworkTitle(event.target.value)} required maxLength={180}/></label>
                 <label>Due date<input type="date" value={homeworkDueDate} onChange={event=>setHomeworkDueDate(event.target.value)} required/></label>
                 <label className="wide">Description<textarea value={homeworkDescription} onChange={event=>setHomeworkDescription(event.target.value)} rows={2} maxLength={5000}/></label>
                 <button className="primary" disabled={homeworkBusy||!homeworkClassId}>{homeworkBusy?'Saving…':'Assign homework'}</button>
@@ -3425,9 +3445,9 @@ export default function App() {
                 {!homeworkList.length&&!homeworkBusy&&<div className="empty small">No homework assigned for this class yet.</div>}
               </div>
               {homeworkSelectedId&&<div className="academic-subpanel">
-                <div className="panel-head"><div><h3>Submissions</h3><p>Review and grade submitted work</p></div><button className="text-btn" onClick={()=>{setHomeworkSelectedId('');setHomeworkSubmissions([]);setHomeworkGradeTarget(null);}}>Close</button></div>
+                <div className="panel-head"><div><h3>Submissions</h3><p>Review and grade submitted work</p></div><button className="text-btn" onClick={()=>{setHomeworkSelectedId('');setHomeworkSubmissions([]);setHomeworkGradeTarget(null);}}>{t('Close')}</button></div>
                 {homeworkSubmissions.map(submission=><article className="academic-card" key={submission.id}>
-                  <div className="grow"><b>{submission.student_name}</b><small>{submission.status} · {submission.submitted_at?new Date(submission.submitted_at).toLocaleString():''}</small>{submission.content&&<p>{submission.content}</p>}{submission.grade&&<small className="grade-ok">Grade: {submission.grade}{submission.feedback?` · ${submission.feedback}`:''}</small>}</div>
+                  <div className="grow"><b>{submission.student_name}</b><small>{submission.status} · {submission.submitted_at?new Date(submission.submitted_at).toLocaleString(locale):''}</small>{submission.content&&<p>{submission.content}</p>}{submission.grade&&<small className="grade-ok">Grade: {submission.grade}{submission.feedback?` · ${submission.feedback}`:''}</small>}</div>
                   <button className="text-btn" onClick={()=>{setHomeworkGradeTarget(submission);setHomeworkGradeValue(submission.grade||'');setHomeworkGradeFeedback(submission.feedback||'');}}>Grade</button>
                 </article>)}
                 {!homeworkSubmissions.length&&<div className="empty small">No submissions yet.</div>}
@@ -3435,7 +3455,7 @@ export default function App() {
                   <label>Grade<input value={homeworkGradeValue} onChange={event=>setHomeworkGradeValue(event.target.value)} maxLength={20}/></label>
                   <label>Feedback<input value={homeworkGradeFeedback} onChange={event=>setHomeworkGradeFeedback(event.target.value)} maxLength={2000}/></label>
                   <button className="primary" onClick={()=>gradeHomeworkSubmission(homeworkGradeTarget)} disabled={homeworkBusy}>Save grade</button>
-                  <button className="text-btn" onClick={()=>setHomeworkGradeTarget(null)}>Cancel</button>
+                  <button className="text-btn" onClick={()=>setHomeworkGradeTarget(null)}>{t('Cancel')}</button>
                 </div>}
               </div>}
             </>:<>
@@ -3453,7 +3473,7 @@ export default function App() {
                 {!homeworkList.length&&!homeworkBusy&&<div className="empty small">No homework for this student yet.</div>}
               </div>
               {homeworkSubmitTarget&&<form className="academic-subpanel" onSubmit={submitHomework}>
-                <div className="panel-head"><div><h3>Submit homework</h3><p>{homeworkSubmitTarget.title}</p></div><button type="button" className="text-btn" onClick={()=>setHomeworkSubmitTarget(null)}>Close</button></div>
+                <div className="panel-head"><div><h3>Submit homework</h3><p>{homeworkSubmitTarget.title}</p></div><button type="button" className="text-btn" onClick={()=>setHomeworkSubmitTarget(null)}>{t('Close')}</button></div>
                 <label>Your answer<textarea value={homeworkSubmitContent} onChange={event=>setHomeworkSubmitContent(event.target.value)} rows={4} maxLength={10000}/></label>
                 <button className="primary" disabled={homeworkBusy}>{homeworkBusy?'Submitting…':'Submit homework'}</button>
               </form>}
@@ -3461,15 +3481,15 @@ export default function App() {
           </>}
         </section>}
         {active==='Exams'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><ClipboardList size={30}/><b>Sign in to view exams.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><ClipboardList size={30}/><b>Sign in to view exams.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {examError&&<div className="attendance-alert error" role="alert">{examError}</div>}
             {examNotice&&<div className="attendance-alert success" role="status">{examNotice}</div>}
             {staffRoles.includes(me?.role)?<>
               <form className="academic-form" onSubmit={createExam}>
-                <label>Class<select value={examClassId} onChange={event=>changeExamClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
+                <label>{t('Class')}<select value={examClassId} onChange={event=>changeExamClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
                 <label>Subject<select value={examSubjectId} onChange={event=>setExamSubjectId(event.target.value)}><option value="">No subject</option>{examSubjects.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-                <label>Title<input value={examTitle} onChange={event=>setExamTitle(event.target.value)} required maxLength={180}/></label>
-                <label>Date<input type="date" value={examDate} onChange={event=>setExamDate(event.target.value)} required/></label>
+                <label>{t('Title')}<input value={examTitle} onChange={event=>setExamTitle(event.target.value)} required maxLength={180}/></label>
+                <label>{t('Date')}<input type="date" value={examDate} onChange={event=>setExamDate(event.target.value)} required/></label>
                 <label>Total marks<input type="number" min="1" max="10000" value={examTotalMarks} onChange={event=>setExamTotalMarks(event.target.value)} required/></label>
                 <button className="primary" disabled={examBusy||!examClassId}>{examBusy?'Saving…':'Create exam'}</button>
               </form>
@@ -3482,7 +3502,7 @@ export default function App() {
                 {!examList.length&&!examBusy&&<div className="empty small">No exams created for this class yet.</div>}
               </div>
               {examSelectedId&&<div className="academic-subpanel">
-                <div className="panel-head"><div><h3>{selectedExam?.title||'Exam'} results</h3><p>Enter marks and publish when ready</p></div><button className="text-btn" onClick={()=>{setExamSelectedId('');setExamRoster([]);}}>Close</button></div>
+                <div className="panel-head"><div><h3>{selectedExam?.title||'Exam'} results</h3><p>Enter marks and publish when ready</p></div><button className="text-btn" onClick={()=>{setExamSelectedId('');setExamRoster([]);}}>{t('Close')}</button></div>
                 {examRoster.length?<div className="attendance-table-wrap"><table className="attendance-table" aria-label="Exam results"><thead><tr><th>Student</th><th>Marks</th><th>Grade</th><th>Remarks</th></tr></thead><tbody>
                   {examRoster.map(row=><tr key={row.student_id}><td>{row.name}</td><td><input type="number" min="0" max={selectedExam?.total_marks||10000} value={row.marks_obtained} onChange={event=>setExamRoster(current=>current.map(item=>item.student_id===row.student_id?{...item,marks_obtained:event.target.value}:item))}/></td><td><input maxLength="20" value={row.grade} onChange={event=>setExamRoster(current=>current.map(item=>item.student_id===row.student_id?{...item,grade:event.target.value}:item))}/></td><td><input maxLength="2000" value={row.remarks} onChange={event=>setExamRoster(current=>current.map(item=>item.student_id===row.student_id?{...item,remarks:event.target.value}:item))}/></td></tr>)}
                 </tbody></table></div>:<div className="empty small">No students in this class.</div>}
@@ -3505,38 +3525,38 @@ export default function App() {
           </>}
         </section>}
         {active==='Announcements'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Megaphone size={30}/><b>Sign in to view announcements.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Megaphone size={30}/><b>{t('Sign in to view announcements.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {announcementError&&<div className="attendance-alert error" role="alert">{announcementError}</div>}
             {announcementNotice&&<div className="attendance-alert success" role="status">{announcementNotice}</div>}
             {staffRoles.includes(me?.role)&&<form className="academic-form" onSubmit={createAnnouncement}>
-              <label>Title<input value={announcementTitle} onChange={event=>setAnnouncementTitle(event.target.value)} required maxLength={180}/></label>
-              <label>Audience<select value={effectiveAudience} onChange={event=>setAnnouncementAudience(event.target.value)} disabled={!announcementCanSchool}><option value="school">School-wide</option><option value="class">Class</option></select></label>
-              {effectiveAudience==='class'&&<label>Class<select value={announcementClassId} onChange={event=>setAnnouncementClassId(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>}
-              <label>Priority<select value={announcementPriority} onChange={event=>setAnnouncementPriority(event.target.value)}><option value="normal">Normal</option><option value="urgent">Urgent</option></select></label>
-              <label>Expires on<input type="date" value={announcementExpires} onChange={event=>setAnnouncementExpires(event.target.value)}/></label>
-              <label className="wide">Message<textarea value={announcementBody} onChange={event=>setAnnouncementBody(event.target.value)} rows={3} maxLength={5000} required/></label>
-              <label className="checkbox-field"><input type="checkbox" checked={announcementPublishNow} onChange={event=>setAnnouncementPublishNow(event.target.checked)}/> Publish immediately</label>
-              <button className="primary" disabled={announcementBusy||!schoolClasses.length}>{announcementBusy?'Saving…':(announcementPublishNow?'Publish announcement':'Save draft')}</button>
+              <label>{t('Title')}<input value={announcementTitle} onChange={event=>setAnnouncementTitle(event.target.value)} required maxLength={180}/></label>
+              <label>{t('Audience')}<select value={effectiveAudience} onChange={event=>setAnnouncementAudience(event.target.value)} disabled={!announcementCanSchool}><option value="school">{t('School-wide')}</option><option value="class">{t('Class')}</option></select></label>
+              {effectiveAudience==='class'&&<label>{t('Class')}<select value={announcementClassId} onChange={event=>setAnnouncementClassId(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">{t('No classes')}</option>}</select></label>}
+              <label>{t('Priority')}<select value={announcementPriority} onChange={event=>setAnnouncementPriority(event.target.value)}><option value="normal">{t('Normal')}</option><option value="urgent">{t('Urgent')}</option></select></label>
+              <label>{t('Expires on')}<input type="date" value={announcementExpires} onChange={event=>setAnnouncementExpires(event.target.value)}/></label>
+              <label className="wide">{t('Message')}<textarea value={announcementBody} onChange={event=>setAnnouncementBody(event.target.value)} rows={3} maxLength={5000} required/></label>
+              <label className="checkbox-field"><input type="checkbox" checked={announcementPublishNow} onChange={event=>setAnnouncementPublishNow(event.target.checked)}/> {t('Publish immediately')}</label>
+              <button className="primary" disabled={announcementBusy||!schoolClasses.length}>{announcementBusy?t('Saving…'):(announcementPublishNow?t('Publish announcement'):t('Save draft'))}</button>
             </form>}
             {announcementCanSchool&&deliveryStatus&&<div className="delivery-bar">
-              <div><b>External delivery</b><small>{deliveryStatus.available?`${deliveryStatus.provider} · ${(deliveryStatus.channels||[]).join(', ')||'no channels'}`:'Disabled (in-app only). Configure a provider to enable email, SMS, WhatsApp or push delivery.'}</small></div>
-              {deliveryStatus.available&&<button className="outline-btn" onClick={dispatchDeliveries} disabled={deliveryBusy}>{deliveryBusy?'Sending…':'Send pending deliveries'}</button>}
+              <div><b>{t('External delivery')}</b><small>{deliveryStatus.available?`${deliveryStatus.provider} · ${(deliveryStatus.channels||[]).join(', ')||'no channels'}`:t('Disabled (in-app only). Configure a provider to enable email, SMS, WhatsApp or push delivery.')}</small></div>
+              {deliveryStatus.available&&<button className="outline-btn" onClick={dispatchDeliveries} disabled={deliveryBusy}>{deliveryBusy?t('Sending…'):t('Send pending deliveries')}</button>}
             </div>}
             <div className="academic-list">
               {announcements.map(item=><article className={`academic-card announcement-card ${item.priority==='urgent'?'urgent':''}`} key={item.id}>
-                <div className="grow"><b>{item.title}{item.priority==='urgent'&&<span className="status-pill rejected">Urgent</span>}{!staffRoles.includes(me?.role)&&!item.read&&<span className="status-pill pending">New</span>}</b><small>{item.audience==='school'?'School-wide':(item.class_label||'Class')} · {item.status}{item.expires_on?` · until ${item.expires_on}`:''} · {new Date(item.created_at).toLocaleString()}</small><p>{item.body}</p></div>
+                <div className="grow"><b>{item.title}{item.priority==='urgent'&&<span className="status-pill rejected">{t('Urgent')}</span>}{!staffRoles.includes(me?.role)&&!item.read&&<span className="status-pill pending">{t('New')}</span>}</b><small>{item.audience==='school'?t('School-wide'):(item.class_label||t('Class'))} · {item.status}{item.expires_on?` · ${t('until {date}',{date:item.expires_on})}`:''} · {new Date(item.created_at).toLocaleString(locale)}</small><p>{item.body}</p></div>
                 <div className="announcement-actions">
-                  {!staffRoles.includes(me?.role)&&!item.read&&<button className="text-btn" onClick={()=>readAnnouncement(item)}>Mark read</button>}
-                  {staffRoles.includes(me?.role)&&item.status==='draft'&&<button className="text-btn" onClick={()=>publishAnnouncement(item)}>Publish</button>}
-                  {staffRoles.includes(me?.role)&&item.status!=='archived'&&<button className="text-btn danger" onClick={()=>archiveAnnouncement(item)}>Archive</button>}
+                  {!staffRoles.includes(me?.role)&&!item.read&&<button className="text-btn" onClick={()=>readAnnouncement(item)}>{t('Mark read')}</button>}
+                  {staffRoles.includes(me?.role)&&item.status==='draft'&&<button className="text-btn" onClick={()=>publishAnnouncement(item)}>{t('Publish')}</button>}
+                  {staffRoles.includes(me?.role)&&item.status!=='archived'&&<button className="text-btn danger" onClick={()=>archiveAnnouncement(item)}>{t('Archive')}</button>}
                 </div>
               </article>)}
-              {!announcements.length&&!announcementBusy&&<div className="empty small">No announcements yet.</div>}
+              {!announcements.length&&!announcementBusy&&<div className="empty small">t('No announcements yet.')</div>}
             </div>
           </>}
         </section>}
         {active==='Complaints'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><AlertTriangle size={30}/><b>Sign in to use complaints.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><AlertTriangle size={30}/><b>Sign in to use complaints.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {complaintError&&<div className="attendance-alert error" role="alert">{complaintError}</div>}
             {complaintNotice&&<div className="attendance-alert success" role="status">{complaintNotice}</div>}
             <div className="finance-summary">
@@ -3547,9 +3567,9 @@ export default function App() {
             </div>
             <form className="academic-form" onSubmit={submitComplaintForm}>
               <label>Category<select value={complaintCategory} onChange={event=>setComplaintCategory(event.target.value)}><option value="transport">Transport</option><option value="academics">Academics</option><option value="facilities">Facilities</option><option value="safety">Safety</option><option value="staff">Staff</option><option value="other">Other</option></select></label>
-              <label>Title<input value={complaintTitle} onChange={event=>setComplaintTitle(event.target.value)} maxLength={180} required placeholder="Short summary" /></label>
+              <label>{t('Title')}<input value={complaintTitle} onChange={event=>setComplaintTitle(event.target.value)} maxLength={180} required placeholder="Short summary" /></label>
               <label>Description<textarea value={complaintDescription} onChange={event=>setComplaintDescription(event.target.value)} rows={3} required placeholder="What happened?" /></label>
-              <label>Priority<select value={complaintPriority} onChange={event=>setComplaintPriority(event.target.value)}><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option></select></label>
+              <label>{t('Priority')}<select value={complaintPriority} onChange={event=>setComplaintPriority(event.target.value)}><option value="low">Low</option><option value="normal">{t('Normal')}</option><option value="high">High</option></select></label>
               <label className="inline-check"><input type="checkbox" checked={complaintConfidential} onChange={event=>setComplaintConfidential(event.target.checked)}/> Confidential</label>
               <button className="primary" disabled={complaintBusy||!complaintTitle.trim()||!complaintDescription.trim()}>{complaintBusy?'Submitting…':'Submit complaint'}</button>
             </form>
@@ -3563,14 +3583,14 @@ export default function App() {
               </div>
             </div>
             {complaintSelected&&<div className="academic-subpanel">
-              <div className="panel-head"><div><h3>{complaintSelected.title} <span className={`status-pill ${complaintSelected.status}`}>{complaintSelected.status.replace('_',' ')}</span>{complaintSelected.overdue&&<span className="status-pill overdue">overdue</span>}</h3><p>{complaintSelected.tracking_code} · {complaintSelected.category} · {complaintSelected.priority}{complaintSelected.sla_hours?` · ${complaintSelected.sla_hours}h SLA`:''}</p></div><button className="text-btn" onClick={()=>setComplaintSelected(null)}>Close</button></div>
+              <div className="panel-head"><div><h3>{complaintSelected.title} <span className={`status-pill ${complaintSelected.status}`}>{complaintSelected.status.replace('_',' ')}</span>{complaintSelected.overdue&&<span className="status-pill overdue">overdue</span>}</h3><p>{complaintSelected.tracking_code} · {complaintSelected.category} · {complaintSelected.priority}{complaintSelected.sla_hours?` · ${complaintSelected.sla_hours}h SLA`:''}</p></div><button className="text-btn" onClick={()=>setComplaintSelected(null)}>{t('Close')}</button></div>
               <p>{complaintSelected.description}</p>
               <div className="academic-subpanel">
                 <div className="panel-head"><div><h3>Attachments</h3><p>Private files with short-lived download links.</p></div><button className="outline-btn" onClick={()=>loadComplaintAttachments(complaintSelected.id)} disabled={complaintAttachmentBusy}>Refresh</button></div>
                 {complaintAttachmentError&&<div className="attendance-alert error" role="alert">{complaintAttachmentError}</div>}
                 <div className="academic-list">
                   {complaintAttachments.map(item=><article className="academic-card" key={item.id}>
-                    <div className="grow"><b>{item.filename} <span className={`status-pill ${item.scan_status==='not_scanned'?'archived':'active'}`}>{item.scan_status.replace('_',' ')}</span></b><small>{item.content_type} · {formatBytes(item.size_bytes)} · uploaded {item.created_at?new Date(item.created_at).toLocaleString():''}</small></div>
+                    <div className="grow"><b>{item.filename} <span className={`status-pill ${item.scan_status==='not_scanned'?'archived':'active'}`}>{item.scan_status.replace('_',' ')}</span></b><small>{item.content_type} · {formatBytes(item.size_bytes)} · uploaded {item.created_at?new Date(item.created_at).toLocaleString(locale):''}</small></div>
                     <button className="outline-btn" onClick={()=>downloadComplaintAttachment(item)}>Download</button>
                   </article>)}
                   {!complaintAttachments.length&&<div className="empty small">No attachments yet.</div>}
@@ -3599,7 +3619,7 @@ export default function App() {
               </form>}
               <div className="academic-list">
                 {(complaintSelected.history||[]).map(entry=><article className="academic-card" key={entry.id}>
-                  <div className="grow"><b>{entry.action.replace('_',' ')} <span className={`status-pill ${entry.visibility==='internal'?'archived':'active'}`}>{entry.visibility}</span></b><small>{entry.actor_name||'—'} · {entry.created_at?new Date(entry.created_at).toLocaleString():''}</small>{entry.note&&<small>{entry.note}</small>}</div>
+                  <div className="grow"><b>{entry.action.replace('_',' ')} <span className={`status-pill ${entry.visibility==='internal'?'archived':'active'}`}>{entry.visibility}</span></b><small>{entry.actor_name||'—'} · {entry.created_at?new Date(entry.created_at).toLocaleString(locale):''}</small>{entry.note&&<small>{entry.note}</small>}</div>
                 </article>)}
                 {!(complaintSelected.history||[]).length&&<div className="empty small">No history yet.</div>}
               </div>
@@ -3607,7 +3627,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Suggestions'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Lightbulb size={30}/><b>Sign in to use suggestions.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Lightbulb size={30}/><b>Sign in to use suggestions.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {suggestionError&&<div className="attendance-alert error" role="alert">{suggestionError}</div>}
             {suggestionNotice&&<div className="attendance-alert success" role="status">{suggestionNotice}</div>}
             <div className="finance-summary">
@@ -3618,7 +3638,7 @@ export default function App() {
             </div>
             <form className="academic-form" onSubmit={submitSuggestion}>
               <label>Category<select value={suggestionCategory} onChange={event=>setSuggestionCategory(event.target.value)}><option value="facilities">Facilities</option><option value="academics">Academics</option><option value="safety">Safety</option><option value="transport">Transport</option><option value="activities">Activities</option><option value="other">Other</option></select></label>
-              <label>Title<input value={suggestionTitle} onChange={event=>setSuggestionTitle(event.target.value)} maxLength={180} required placeholder="Your idea" /></label>
+              <label>{t('Title')}<input value={suggestionTitle} onChange={event=>setSuggestionTitle(event.target.value)} maxLength={180} required placeholder="Your idea" /></label>
               <label>Description<textarea value={suggestionDescription} onChange={event=>setSuggestionDescription(event.target.value)} rows={3} required placeholder="Describe the suggestion" /></label>
               <label className="inline-check"><input type="checkbox" checked={suggestionAnonymous} onChange={event=>setSuggestionAnonymous(event.target.checked)}/> Display anonymously</label>
               <button className="primary" disabled={suggestionBusy||!suggestionTitle.trim()||!suggestionDescription.trim()}>{suggestionBusy?'Submitting…':'Submit suggestion'}</button>
@@ -3637,9 +3657,9 @@ export default function App() {
               </div>
             </div>
             {suggestionModeration&&<div className="academic-subpanel">
-              <div className="panel-head"><div><h3>Moderate · {suggestionModeration.title}</h3><p>Set the roadmap status, publish state and official response.</p></div><button className="text-btn" onClick={()=>setSuggestionModeration(null)}>Close</button></div>
+              <div className="panel-head"><div><h3>Moderate · {suggestionModeration.title}</h3><p>Set the roadmap status, publish state and official response.</p></div><button className="text-btn" onClick={()=>setSuggestionModeration(null)}>{t('Close')}</button></div>
               <form className="academic-form" onSubmit={moderateSuggestion}>
-                <label>Status<select value={suggestionStatus} onChange={event=>setSuggestionStatus(event.target.value)}>{suggestionStatuses.map(status=><option key={status} value={status}>{status.replace('_',' ')}</option>)}</select></label>
+                <label>{t('Status')}<select value={suggestionStatus} onChange={event=>setSuggestionStatus(event.target.value)}>{suggestionStatuses.map(status=><option key={status} value={status}>{status.replace('_',' ')}</option>)}</select></label>
                 <label>Response<textarea value={suggestionResponse} onChange={event=>setSuggestionResponse(event.target.value)} rows={2} placeholder="Official response" /></label>
                 <label className="inline-check"><input type="checkbox" checked={suggestionPublished} onChange={event=>setSuggestionPublished(event.target.checked)}/> Published</label>
                 <button className="primary" disabled={suggestionBusy}>{suggestionBusy?'Saving…':'Save'}</button>
@@ -3648,7 +3668,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Feedback'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Star size={30}/><b>Sign in to use feedback surveys.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Star size={30}/><b>Sign in to use feedback surveys.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {feedbackError&&<div className="attendance-alert error" role="alert">{feedbackError}</div>}
             {feedbackNotice&&<div className="attendance-alert success" role="status">{feedbackNotice}</div>}
             {reviewerRoles.includes(me?.role)?<>
@@ -3659,9 +3679,9 @@ export default function App() {
                 <div className="finance-stat"><small>Closed</small><b>{feedbackSurveys.filter(item=>item.status==='closed').length}</b></div>
               </div>
               <form className="academic-form" onSubmit={createFeedbackSurvey}>
-                <label>Title<input value={feedbackTitle} onChange={event=>setFeedbackTitle(event.target.value)} maxLength={180} required placeholder="e.g. Term 1 parent satisfaction" /></label>
+                <label>{t('Title')}<input value={feedbackTitle} onChange={event=>setFeedbackTitle(event.target.value)} maxLength={180} required placeholder="e.g. Term 1 parent satisfaction" /></label>
                 <label>Description<textarea value={feedbackDescription} onChange={event=>setFeedbackDescription(event.target.value)} rows={2} maxLength={2000} placeholder="What should parents know about this survey?" /></label>
-                <label>Status<select value={feedbackStatus} onChange={event=>setFeedbackStatus(event.target.value)}><option value="draft">Draft</option><option value="open">Open</option></select></label>
+                <label>{t('Status')}<select value={feedbackStatus} onChange={event=>setFeedbackStatus(event.target.value)}><option value="draft">Draft</option><option value="open">Open</option></select></label>
                 <label className="inline-check"><input type="checkbox" checked={feedbackAnonymous} onChange={event=>setFeedbackAnonymous(event.target.checked)}/> Anonymous responses</label>
                 <button className="primary" disabled={feedbackBusy||!feedbackTitle.trim()}>{feedbackBusy?'Creating…':'Create survey'}</button>
               </form>
@@ -3673,20 +3693,20 @@ export default function App() {
                     <div className="guardian-actions">
                       <button className="outline-btn" onClick={()=>loadFeedbackResults(item)} disabled={feedbackBusy}>Results</button>
                       {item.status!=='open'&&<button className="text-btn" onClick={()=>updateFeedbackSurvey(item,{status:'open'})} disabled={feedbackBusy}>Open</button>}
-                      {item.status==='open'&&<button className="text-btn" onClick={()=>updateFeedbackSurvey(item,{status:'closed'})} disabled={feedbackBusy}>Close</button>}
-                      {!item.response_count&&<button className="text-btn danger" onClick={()=>deleteFeedbackSurvey(item)} disabled={feedbackBusy}>Delete</button>}
+                      {item.status==='open'&&<button className="text-btn" onClick={()=>updateFeedbackSurvey(item,{status:'closed'})} disabled={feedbackBusy}>{t('Close')}</button>}
+                      {!item.response_count&&<button className="text-btn danger" onClick={()=>deleteFeedbackSurvey(item)} disabled={feedbackBusy}>{t('Delete')}</button>}
                     </div>
                   </article>)}
                   {!feedbackSurveys.length&&<div className="empty small">{feedbackBusy?'Loading…':'No feedback surveys yet.'}</div>}
                 </div>
               </div>
               {feedbackResults&&feedbackSelected&&<div className="academic-subpanel">
-                <div className="panel-head"><div><h3>Results · {feedbackResults.survey.title}</h3><p>{feedbackResults.response_count} response(s){feedbackResults.average_rating!=null?` · average ${feedbackResults.average_rating}/5`:''} · {feedbackResults.survey.anonymous?'anonymous':'identified'}</p></div><button className="text-btn" onClick={()=>{setFeedbackSelected(null);setFeedbackResults(null);}}>Close</button></div>
+                <div className="panel-head"><div><h3>Results · {feedbackResults.survey.title}</h3><p>{feedbackResults.response_count} response(s){feedbackResults.average_rating!=null?` · average ${feedbackResults.average_rating}/5`:''} · {feedbackResults.survey.anonymous?'anonymous':'identified'}</p></div><button className="text-btn" onClick={()=>{setFeedbackSelected(null);setFeedbackResults(null);}}>{t('Close')}</button></div>
                 <div className="finance-summary">
                   {[1,2,3,4,5].map(score=><div className="finance-stat" key={score}><small>{score} star{score>1?'s':''}</small><b>{feedbackResults.distribution?.[String(score)]||0}</b></div>)}
                 </div>
                 <div className="academic-list">
-                  {feedbackResults.items.map(item=><article className="academic-card" key={item.id}><div className="grow"><b>{item.rating}/5 · {item.respondent?`${item.respondent.full_name} (${item.respondent.email})`:'Anonymous'}</b><small>{item.comment||'No comment'}</small><small>{item.submitted_at?new Date(item.submitted_at).toLocaleString():''}</small></div></article>)}
+                  {feedbackResults.items.map(item=><article className="academic-card" key={item.id}><div className="grow"><b>{item.rating}/5 · {item.respondent?`${item.respondent.full_name} (${item.respondent.email})`:'Anonymous'}</b><small>{item.comment||'No comment'}</small><small>{item.submitted_at?new Date(item.submitted_at).toLocaleString(locale):''}</small></div></article>)}
                   {!feedbackResults.items.length&&<div className="empty small">No responses yet.</div>}
                 </div>
               </div>}
@@ -3707,13 +3727,13 @@ export default function App() {
           </>}
         </section>}
         {active==='Finance'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {financeError&&<div className="attendance-alert error" role="alert">{financeError}</div>}
             {financeNotice&&<div className="attendance-alert success" role="status">{financeNotice}</div>}
             {financeRoles.includes(me?.role)?<>
               <div className="academic-controls">
-                <label>Class<select value={financeClassId} onChange={event=>changeFinanceClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">No classes</option>}</select></label>
-                <label>Status<select value={financeStatusFilter} onChange={event=>setFinanceStatusFilter(event.target.value)}><option value="">All invoices</option><option value="unpaid">Unpaid</option><option value="partial">Partial</option><option value="paid">Paid</option><option value="overdue">Overdue</option></select></label>
+                <label>{t('Class')}<select value={financeClassId} onChange={event=>changeFinanceClass(event.target.value)}>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}{!schoolClasses.length&&<option value="">{t('No classes')}</option>}</select></label>
+                <label>{t('Status')}<select value={financeStatusFilter} onChange={event=>setFinanceStatusFilter(event.target.value)}><option value="">All invoices</option><option value="unpaid">Unpaid</option><option value="partial">Partial</option><option value="paid">Paid</option><option value="overdue">Overdue</option></select></label>
                 <button className="outline-btn" onClick={()=>loadFinance()} disabled={financeBusy||!financeClassId}>Refresh</button>
               </div>
               {financeSummary&&<div className="finance-summary">
@@ -3724,7 +3744,7 @@ export default function App() {
               </div>}
               <form className="academic-form" onSubmit={createFeeStructure}>
                 <label>Fee title<input value={financeStructureTitle} onChange={event=>setFinanceStructureTitle(event.target.value)} required maxLength={180} placeholder="Monthly tuition"/></label>
-                <label>Amount<input type="number" min="1" max="10000000" value={financeStructureAmount} onChange={event=>setFinanceStructureAmount(event.target.value)} required/></label>
+                <label>{t('Amount')}<input type="number" min="1" max="10000000" value={financeStructureAmount} onChange={event=>setFinanceStructureAmount(event.target.value)} required/></label>
                 <label>Frequency<select value={financeStructureFrequency} onChange={event=>setFinanceStructureFrequency(event.target.value)}><option value="one_time">One time</option><option value="monthly">Monthly</option><option value="termly">Termly</option><option value="annual">Annual</option></select></label>
                 <button className="primary" disabled={financeBusy||!financeClassId}>{financeBusy?'Saving…':'Add fee structure'}</button>
               </form>
@@ -3735,9 +3755,9 @@ export default function App() {
                 <button className="primary" disabled={financeBusy||!financeStructureId}>{financeBusy?'Working…':'Generate invoices'}</button>
               </form>
               {financePayTarget&&<div className="academic-subpanel">
-                <div className="panel-head"><div><h3>Record payment</h3><p>{financePayTarget.student_name} · {financePayTarget.title} · balance {formatMoney(financePayTarget.balance, financePayTarget.currency)}</p></div><button className="text-btn" onClick={()=>setFinancePayTarget(null)}>Close</button></div>
+                <div className="panel-head"><div><h3>Record payment</h3><p>{financePayTarget.student_name} · {financePayTarget.title} · balance {formatMoney(financePayTarget.balance, financePayTarget.currency)}</p></div><button className="text-btn" onClick={()=>setFinancePayTarget(null)}>{t('Close')}</button></div>
                 <form className="academic-form" onSubmit={recordFinancePayment}>
-                  <label>Amount<input type="number" min="1" max={financePayTarget.balance} value={financePayAmount} onChange={event=>setFinancePayAmount(event.target.value)} required/></label>
+                  <label>{t('Amount')}<input type="number" min="1" max={financePayTarget.balance} value={financePayAmount} onChange={event=>setFinancePayAmount(event.target.value)} required/></label>
                   <label>Method<select value={financePayMethod} onChange={event=>setFinancePayMethod(event.target.value)}><option value="cash">Cash</option><option value="bank">Bank</option><option value="card">Card</option><option value="online">Online</option><option value="other">Other</option></select></label>
                   <label>Reference<input value={financePayReference} onChange={event=>setFinancePayReference(event.target.value)} maxLength={120} placeholder="Receipt / transaction no."/></label>
                   <button className="primary" disabled={financeBusy}>{financeBusy?'Saving…':'Record payment'}</button>
@@ -3785,7 +3805,7 @@ export default function App() {
           </>}
         </section>}
         {active==='AI Reports'&&<section className="panel ai-panel">
-          {!token?<div className="empty"><Sparkles size={30}/><b>Sign in to use the progress assistant.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Sparkles size={30}/><b>Sign in to use the progress assistant.</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
             {aiError&&<div className="attendance-alert error" role="alert">{aiError}</div>}
             {aiNotice&&<div className="attendance-alert success" role="status">{aiNotice}</div>}
             <div className={`ai-status-bar ${aiStatus.available?'ready':'off'}`}>
@@ -3803,7 +3823,7 @@ export default function App() {
             {aiBusy&&!aiReports.length?<div className="empty small">Loading reports…</div>:<div className="ai-report-list">
               {aiReports.map(report=><article className={`ai-report-card ${report.status}`} key={report.id}>
                 <div className="panel-head">
-                  <div><h3>{report.status==='approved'?'Published progress report':`${report.status} progress report`}</h3><p>{report.status==='approved'&&report.published_at?`Published ${new Date(report.published_at).toLocaleString()}`:report.generated_at?`Generated ${new Date(report.generated_at).toLocaleString()}`:''}{report.provider?` · ${report.provider}`:''}</p></div>
+                  <div><h3>{report.status==='approved'?'Published progress report':`${report.status} progress report`}</h3><p>{report.status==='approved'&&report.published_at?`Published ${new Date(report.published_at).toLocaleString(locale)}`:report.generated_at?`Generated ${new Date(report.generated_at).toLocaleString(locale)}`:''}{report.provider?` · ${report.provider}`:''}</p></div>
                   <span className={`status-pill ${report.status}`}>{report.status}</span>
                 </div>
                 {report.summary&&<p className="ai-summary">{report.summary}</p>}
@@ -3821,7 +3841,7 @@ export default function App() {
               {!aiReports.length&&!aiBusy&&<div className="empty small">{staffRoles.includes(me?.role)?'No progress reports yet. Generate one for this student.':'No published progress reports yet.'}</div>}
             </div>}
             {aiEditing&&<div className="ai-editor">
-              <div className="panel-head"><div><h3>Review draft report</h3><p>Edit the advisory content, then approve to publish. Parents only ever see the approved snapshot.</p></div><button className="text-btn" onClick={()=>setAiEditing(null)}>Close</button></div>
+              <div className="panel-head"><div><h3>Review draft report</h3><p>Edit the advisory content, then approve to publish. Parents only ever see the approved snapshot.</p></div><button className="text-btn" onClick={()=>setAiEditing(null)}>{t('Close')}</button></div>
               <label>Summary<textarea value={aiDraft.summary} onChange={event=>setAiDraft(current=>({...current,summary:event.target.value}))} rows={4} maxLength={2000}/></label>
               <label>Attendance trend<textarea value={aiDraft.attendance_trend} onChange={event=>setAiDraft(current=>({...current,attendance_trend:event.target.value}))} rows={2} maxLength={1000}/></label>
               <div className="ai-editor-grid">
@@ -3836,16 +3856,16 @@ export default function App() {
             </div>}
           </>}
         </section>}
-        {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation · {chatLive?'Live':'Polling'}</small></div></div><div className="chat-members"><div className="chat-members-head"><b>Members</b><small>{chatMembers.length} active</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?' · creator':''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>Remove</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">Add a school member…</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>Add</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
+        {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>{t('Chatboard')}</h3><p>{t('School conversations')}</p></div><button type="button" className="round-add" aria-label={t('New conversation')} onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} {t('conversation')}</small></div></button>)}{!chats.length&&<div className="empty small">{token?t('No conversations yet. Start one with New conversation.'):t('Sign in to create a conversation.')}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>{t('School workspace conversation')} · {chatLive?t('Live'):t('Polling')}</small></div></div><div className="chat-members"><div className="chat-members-head"><b>{t('Members')}</b><small>{t('{count} active',{count:chatMembers.length})}</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?` · ${t('creator')}`:''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>{t('Remove')}</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">{t('Add a school member…')}</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>{t('Add')}</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString(locale)}</small></div>)}{!messages.length&&<div className="empty">{t('Start the conversation.')}</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={t('Write a message...')} aria-label={t('Message')}/><button className="primary" type="submit" aria-label={t('Send message')}><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>{t('Select a conversation')}</b><span>{t('Or create a new school conversation.')}</span></div>}</section></div>}
         {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
-    {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={authMode==='login'?login:authMode==='reset'?confirmPasswordReset:authMode==='verify'?confirmEmailVerification:event=>event.preventDefault()}><button type="button" className="modal-close" aria-label="Close sign in dialog" onClick={()=>setShowLogin(false)}>×</button><div className="brand-icon" aria-hidden="true"><School/></div>
-      {authMode==='login'&&<><h2 id="login-title">Welcome back</h2><p>Sign in to your school workspace.</p><label htmlFor="login-email">Email</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">Sign in</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('forgot')}>Forgot password?</button><button type="button" className="text-btn" onClick={()=>openAuth('verify')}>Verify email</button></div><small>First-time setup: register an administrator using the backend API documentation.</small></>}
-      {authMode==='forgot'&&<><h2 id="login-title">Reset password</h2><p>Enter your account email and we will send a reset code.</p><label htmlFor="reset-email">Email</label><input id="reset-email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestPasswordReset} disabled={authBusy}>{authBusy?'Sending…':'Send reset code'}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>Back to sign in</button></div></>}
-      {authMode==='reset'&&<><h2 id="login-title">Choose a new password</h2><p>Paste the reset code and set a new password.</p><label htmlFor="reset-code">Reset code</label><input id="reset-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><label htmlFor="reset-password">New password</label><input id="reset-password" type="password" autoComplete="new-password" required minLength={10} value={authNewPassword} onChange={e=>setAuthNewPassword(e.target.value)}/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?'Updating…':'Update password'}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>Back to sign in</button><button type="button" className="text-btn" onClick={requestPasswordReset} disabled={authBusy}>Resend code</button></div></>}
-      {authMode==='verify'&&<><h2 id="login-title">Verify your email</h2><p>Send a verification code, then paste it below.</p><label htmlFor="verify-email">Email</label><input id="verify-email" type="email" autoComplete="email" required value={me?.email||email} readOnly={!!me?.email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestEmailVerification} disabled={authBusy}>{authBusy?'Sending…':'Send verification code'}</button><label htmlFor="verify-code">Verification code</label><input id="verify-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?'Verifying…':'Verify email'}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>Back to sign in</button></div></>}
+    {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={authMode==='login'?login:authMode==='reset'?confirmPasswordReset:authMode==='verify'?confirmEmailVerification:event=>event.preventDefault()}><button type="button" className="modal-close" aria-label={t('Close sign in dialog')} onClick={()=>setShowLogin(false)}>×</button><div className="brand-icon" aria-hidden="true"><School/></div>
+      {authMode==='login'&&<><h2 id="login-title">{t('Welcome back')}</h2><p>{t('Sign in to your school workspace.')}</p><label htmlFor="login-email">{t('Email')}</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">{t('Password')}</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">{t('Sign in')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('forgot')}>{t('Forgot password?')}</button><button type="button" className="text-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div><small>{t('First-time setup: register an administrator using the backend API documentation.')}</small></>}
+      {authMode==='forgot'&&<><h2 id="login-title">{t('Reset password')}</h2><p>{t('Enter your account email and we will send a reset code.')}</p><label htmlFor="reset-email">{t('Email')}</label><input id="reset-email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestPasswordReset} disabled={authBusy}>{authBusy?t('Sending…'):t('Send reset code')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
+      {authMode==='reset'&&<><h2 id="login-title">{t('Choose a new password')}</h2><p>{t('Paste the reset code and set a new password.')}</p><label htmlFor="reset-code">{t('Reset code')}</label><input id="reset-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><label htmlFor="reset-password">{t('New password')}</label><input id="reset-password" type="password" autoComplete="new-password" required minLength={10} value={authNewPassword} onChange={e=>setAuthNewPassword(e.target.value)}/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Updating…'):t('Update password')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button><button type="button" className="text-btn" onClick={requestPasswordReset} disabled={authBusy}>{t('Resend code')}</button></div></>}
+      {authMode==='verify'&&<><h2 id="login-title">{t('Verify your email')}</h2><p>{t('Send a verification code, then paste it below.')}</p><label htmlFor="verify-email">{t('Email')}</label><input id="verify-email" type="email" autoComplete="email" required value={me?.email||email} readOnly={!!me?.email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestEmailVerification} disabled={authBusy}>{authBusy?t('Sending…'):t('Send verification code')}</button><label htmlFor="verify-code">{t('Verification code')}</label><input id="verify-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Verifying…'):t('Verify email')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
       {authError&&<div className="attendance-alert error" role="alert">{authError}</div>}
       {authMessage&&<div className="attendance-alert success" role="status">{authMessage}</div>}
       {authDevToken&&<small>Development code: <code>{authDevToken}</code></small>}

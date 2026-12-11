@@ -116,10 +116,19 @@ The current suite contains 85 tests:
 ```powershell
 cd frontend
 npm install
+npm run check:i18n
 npm run build
 ```
 
-The production build must pass before deployment. Browser-level accessibility
-and end-to-end automation (keyboard navigation, dialog focus, English/Urdu RTL)
-is still outstanding and should be added with Playwright or an equivalent
-browser runner.
+`npm run check:i18n` reads every static `t('...')` literal from `src/App.jsx`
+and fails when an English string has no Urdu entry in `src/i18n.js`; dynamic
+calls (`t(active)`, `t(name)`, `t(me?.role)`) are expected to fall back to
+English. The production build must pass before deployment.
+
+Manual English/Urdu verification: toggle the top-bar language button, confirm
+navigation, dashboard, settings, announcements, chatboard and the sign-in dialog
+switch language, that `document.documentElement.dir` becomes `rtl`, that the
+choice survives a reload (`localStorage` key `us_lang`) and that the browser
+console stays clean. Browser-level accessibility and end-to-end automation
+(keyboard navigation, dialog focus) is still outstanding and should be added
+with Playwright or an equivalent browser runner.
