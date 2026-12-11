@@ -917,3 +917,17 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   shape.
 - No default behaviour change: with `NOTIFICATION_PROVIDER=disabled` no delivery
   rows are created and the in-app notification centre is unaffected.
+
+### Production smoke — 2026-12-11 (Notification Delivery Retry Worker)
+
+- Production migration `019` was applied through the Supabase pooler; the live
+  `alembic_version` is `019`, and `notification_deliveries` has
+  `next_attempt_at` plus `ix_notification_deliveries_next_attempt_at`.
+- The Git push to `main` auto-deployed the new backend.
+- `POST /api/v1/internal/notifications/dispatch` returns `404` because
+  `NOTIFICATION_WORKER_TOKEN` is unset in production (the route stays hidden).
+- `/api/v1/notifications/deliveries/dispatch` and
+  `/api/v1/notifications/delivery/status` return `401` without a token.
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200; `/api/docs`: 404.
+- External delivery remains disabled in production; enabling it requires a
+  provider, a worker token and either the self-hosted CLI or a cron job.
