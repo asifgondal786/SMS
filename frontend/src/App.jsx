@@ -44,6 +44,10 @@ export default function App() {
   const [students, setStudents] = useState([]);
   const [chats, setChats] = useState([]);
   const [selectedChat, setSelectedChat] = useState(null);
+  const [chatMembers, setChatMembers] = useState([]);
+  const [chatMemberBusy, setChatMemberBusy] = useState(false);
+  const [chatMemberError, setChatMemberError] = useState('');
+  const [chatMemberChoice, setChatMemberChoice] = useState('');
   const [messages, setMessages] = useState([]);
   const [schoolClasses, setSchoolClasses] = useState([]);
   const [attendanceClassesToken, setAttendanceClassesToken] = useState('');
@@ -481,6 +485,11 @@ export default function App() {
 
   useEffect(() => {
     if (!token || active !== 'Users' || !me?.role) return;
+    loadUsers();
+  }, [token, active, me?.role]);
+
+  useEffect(() => {
+    if (!token || active !== 'Chatboard' || me?.role !== 'school_admin') return;
     loadUsers();
   }, [token, active, me?.role]);
 
@@ -2801,8 +2810,35 @@ export default function App() {
   }
   async function loadMessages(chat) {
     setSelectedChat(chat);
+    setChatMemberError('');
     try { setMessages(await request(`/api/v1/chat/conversations/${chat.id}/messages`)); }
     catch(e) { alert(e.message); }
+    await loadChatMembers(chat.id);
+  }
+  async function loadChatMembers(conversationId) {
+    if (!conversationId) { setChatMembers([]); return; }
+    try { setChatMembers(await request(`/api/v1/chat/conversations/${conversationId}/members`)); }
+    catch(e) { setChatMemberError(e.message); setChatMembers([]); }
+  }
+  async function addChatMember() {
+    if (!selectedChat || !chatMemberChoice) return;
+    setChatMemberBusy(true); setChatMemberError('');
+    try {
+      await request(`/api/v1/chat/conversations/${selectedChat.id}/members`, {method:'POST', body:JSON.stringify({user_id:chatMemberChoice})});
+      setChatMemberChoice('');
+      await loadChatMembers(selectedChat.id);
+    } catch(e) { setChatMemberError(e.message); }
+    finally { setChatMemberBusy(false); }
+  }
+  async function removeChatMember(userId) {
+    if (!selectedChat) return;
+    setChatMemberBusy(true); setChatMemberError('');
+    try {
+      await request(`/api/v1/chat/conversations/${selectedChat.id}/members/${userId}`, {method:'DELETE'});
+      await loadChatMembers(selectedChat.id);
+      setChats(await request('/api/v1/chat/conversations'));
+    } catch(e) { setChatMemberError(e.message); }
+    finally { setChatMemberBusy(false); }
   }
   async function sendMessage(e) {
     e.preventDefault();
@@ -3731,7 +3767,7 @@ export default function App() {
             </div>}
           </>}
         </section>}
-        {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
+        {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>Chatboard</h3><p>School conversations</p></div><button type="button" className="round-add" aria-label="New conversation" onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} conversation</small></div></button>)}{!chats.length&&<div className="empty small">{token?'No conversations yet. Start one with New conversation.':'Sign in to create a conversation.'}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>School workspace conversation</small></div></div><div className="chat-members"><div className="chat-members-head"><b>Members</b><small>{chatMembers.length} active</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?' · creator':''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>Remove</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">Add a school member…</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>Add</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString()}</small></div>)}{!messages.length&&<div className="empty">Start the conversation.</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder="Write a message..." aria-label="Message"/><button className="primary" type="submit" aria-label="Send message"><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>Select a conversation</b><span>Or create a new school conversation.</span></div>}</section></div>}
         {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>

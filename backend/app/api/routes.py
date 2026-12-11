@@ -1935,17 +1935,79 @@ def list_student_enrollments(
 def conversations(ctx=Depends(current_context), db: Session = Depends(get_db)):
     tenant_id, user_id = ctx["tenant_id"], ctx["user"].id
     rows = db.query(Conversation).join(ConversationMember).filter(
-        Conversation.tenant_id == tenant_id, ConversationMember.user_id == user_id
+        Conversation.tenant_id == tenant_id,
+        ConversationMember.user_id == user_id,
+        ConversationMember.status == "active",
     ).all()
-    return [{"id": x.id, "title": x.title, "kind": x.kind} for x in rows]
+    return [
+        {
+            "id": x.id,
+            "title": x.title,
+            "kind": x.kind,
+            "created_by": x.created_by,
+        }
+        for x in rows
+    ]
 
 @router.post("/chat/conversations")
 def create_conversation(payload: ConversationCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
     row = Conversation(tenant_id=ctx["tenant_id"], title=payload.title, kind=payload.kind, created_by=ctx["user"].id)
     db.add(row); db.flush()
-    db.add(ConversationMember(tenant_id=ctx["tenant_id"], conversation_id=row.id, user_id=ctx["user"].id))
+    db.add(ConversationMember(
+        tenant_id=ctx["tenant_id"],
+        conversation_id=row.id,
+        user_id=ctx["user"].id,
+        role_in_group="owner",
+        added_by=ctx["user"].id,
+    ))
     db.commit(); db.refresh(row)
-    return {"id": row.id, "title": row.title, "kind": row.kind}
+    return {"id": row.id, "title": row.title, "kind": row.kind, "created_by": row.created_by}
+
+
+def _conversation_for_user(
+    conversation_id: str, ctx: dict, db: Session
+) -> tuple[Conversation, ConversationMember]:
+    conversation = db.query(Conversation).filter_by(
+        id=conversation_id, tenant_id=ctx["tenant_id"]
+    ).first()
+    if not conversation:
+        raise HTTPException(403, "Not a conversation member")
+    member = db.query(ConversationMember).filter_by(
+        tenant_id=ctx["tenant_id"],
+        conversation_id=conversation_id,
+        user_id=ctx["user"].id,
+        status="active",
+    ).first()
+    if not member:
+        raise HTTPException(403, "Not a conversation member")
+    return conversation, member
+
+
+@router.get("/chat/conversations/{conversation_id}/members")
+def list_conversation_members(
+    conversation_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    conversation, _ = _conversation_for_user(conversation_id, ctx, db)
+    rows = db.query(ConversationMember, User).join(
+        User, User.id == ConversationMember.user_id
+    ).filter(
+        ConversationMember.tenant_id == ctx["tenant_id"],
+        ConversationMember.conversation_id == conversation_id,
+        ConversationMember.status == "active",
+    ).order_by(ConversationMember.joined_at.asc()).all()
+    return [
+        {
+            "id": member.id,
+            "user_id": member.user_id,
+            "full_name": user.full_name,
+            "email": user.email,
+            "role_in_group": member.role_in_group,
+            "joined_at": member.joined_at.isoformat() if member.joined_at else None,
+            "is_creator": member.user_id == conversation.created_by,
+        }
+        for member, user in rows
+    ]
+
 
 @router.post("/chat/conversations/{conversation_id}/members")
 def add_conversation_member(
@@ -1960,6 +2022,7 @@ def add_conversation_member(
     ).first()
     if not conversation:
         raise HTTPException(404, "Conversation not found")
+    is_admin = ctx["membership"].role == "school_admin"
     if conversation.created_by != ctx["user"].id:
         raise HTTPException(403, "Only the conversation creator can add members")
     membership = db.query(Membership).filter_by(
@@ -1969,18 +2032,37 @@ def add_conversation_member(
     ).first()
     if not membership:
         raise HTTPException(404, "User is not an active member of this school")
-    if db.query(ConversationMember).filter_by(
+    existing = db.query(ConversationMember).filter_by(
         tenant_id=ctx["tenant_id"],
         conversation_id=conversation_id,
         user_id=payload.user_id,
-    ).first():
+    ).first()
+    if existing and existing.status == "active":
         raise HTTPException(409, "User is already a conversation member")
-    member = ConversationMember(
-        tenant_id=ctx["tenant_id"],
-        conversation_id=conversation_id,
-        user_id=payload.user_id,
+    if existing:
+        existing.status = "active"
+        existing.removed_at = None
+        existing.removed_by = None
+        existing.added_by = ctx["user"].id
+        existing.joined_at = datetime.now(timezone.utc)
+        member = existing
+    else:
+        member = ConversationMember(
+            tenant_id=ctx["tenant_id"],
+            conversation_id=conversation_id,
+            user_id=payload.user_id,
+            role_in_group="member",
+            added_by=ctx["user"].id,
+        )
+        db.add(member)
+    _write_audit(
+        db,
+        ctx,
+        "chat.member_added",
+        "conversation",
+        conversation_id,
+        {"user_id": payload.user_id},
     )
-    db.add(member)
     try:
         db.commit()
     except IntegrityError:
@@ -1988,23 +2070,57 @@ def add_conversation_member(
         raise HTTPException(409, "User is already a conversation member")
     return {"id": member.id, "conversation_id": conversation_id, "user_id": member.user_id}
 
-@router.get("/chat/conversations/{conversation_id}/messages")
-def list_messages(conversation_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)):
+
+@router.delete("/chat/conversations/{conversation_id}/members/{user_id}")
+def remove_conversation_member(
+    conversation_id: str,
+    user_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    conversation = db.query(Conversation).filter_by(
+        id=conversation_id,
+        tenant_id=ctx["tenant_id"],
+    ).first()
+    if not conversation:
+        raise HTTPException(404, "Conversation not found")
+    is_admin = ctx["membership"].role == "school_admin"
+    if conversation.created_by != ctx["user"].id and not is_admin:
+        raise HTTPException(403, "Only the conversation creator or a school administrator can remove members")
+    if user_id == conversation.created_by:
+        raise HTTPException(403, "The conversation creator cannot be removed")
     member = db.query(ConversationMember).filter_by(
-        tenant_id=ctx["tenant_id"], conversation_id=conversation_id, user_id=ctx["user"].id
+        tenant_id=ctx["tenant_id"],
+        conversation_id=conversation_id,
+        user_id=user_id,
+        status="active",
     ).first()
     if not member:
-        raise HTTPException(403, "Not a conversation member")
+        raise HTTPException(404, "Active conversation member not found")
+    member.status = "removed"
+    member.removed_at = datetime.now(timezone.utc)
+    member.removed_by = ctx["user"].id
+    _write_audit(
+        db,
+        ctx,
+        "chat.member_removed",
+        "conversation",
+        conversation_id,
+        {"user_id": user_id},
+    )
+    db.commit()
+    return {"status": "removed", "conversation_id": conversation_id, "user_id": user_id}
+
+
+@router.get("/chat/conversations/{conversation_id}/messages")
+def list_messages(conversation_id: str, ctx=Depends(current_context), db: Session = Depends(get_db)):
+    _conversation_for_user(conversation_id, ctx, db)
     rows = db.query(Message).filter_by(tenant_id=ctx["tenant_id"], conversation_id=conversation_id).order_by(Message.created_at.asc()).limit(200).all()
     return [{"id": x.id, "sender_id": x.sender_id, "content": x.content, "created_at": x.created_at.isoformat()} for x in rows]
 
 @router.post("/chat/conversations/{conversation_id}/messages")
 def send_message(conversation_id: str, payload: MessageCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
-    member = db.query(ConversationMember).filter_by(
-        tenant_id=ctx["tenant_id"], conversation_id=conversation_id, user_id=ctx["user"].id
-    ).first()
-    if not member:
-        raise HTTPException(403, "Not a conversation member")
+    _conversation_for_user(conversation_id, ctx, db)
     row = Message(tenant_id=ctx["tenant_id"], conversation_id=conversation_id, sender_id=ctx["user"].id, **payload.model_dump())
     db.add(row); db.commit(); db.refresh(row)
     return {"id": row.id, "content": row.content, "created_at": row.created_at.isoformat()}

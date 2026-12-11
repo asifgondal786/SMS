@@ -200,3 +200,5 @@
 @media(max-width:650px){.feedback-inline-form{grid-template-columns:1fr}}
 
 .login-links{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin:2px 0 6px}.login-links .text-btn{font-size:12px}
+
+.chat-members{border:1px solid #e3e8f2;border-radius:12px;padding:10px 12px;margin:0 0 12px;background:#fbfcff}.chat-members-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}.chat-members-head small{color:#6b7690}.chat-member-list{display:flex;flex-direction:column;gap:6px}.chat-member{display:flex;align-items:center;justify-content:space-between;gap:8px}.chat-member b{font-size:13px}.chat-member small{display:block;color:#6b7690;font-size:11px}.chat-member-add{display:flex;gap:8px;margin-top:8px}.chat-member-add select{flex:1;min-width:0}
