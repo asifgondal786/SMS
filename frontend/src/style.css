@@ -198,3 +198,5 @@
 .status-pill.closed{background:#eef2fa;color:#5b6a82}
 .feedback-inline-form{margin:0;grid-template-columns:minmax(130px,160px) 1fr auto}.feedback-inline-form textarea{min-height:42px}.feedback-response-note{max-width:280px;color:#18744f;font-size:11px}
 @media(max-width:650px){.feedback-inline-form{grid-template-columns:1fr}}
+
+.login-links{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin:2px 0 6px}.login-links .text-btn{font-size:12px}

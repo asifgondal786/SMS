@@ -59,6 +59,13 @@ export default function App() {
   const [attendanceNotice, setAttendanceNotice] = useState('');
   const [draft, setDraft] = useState('');
   const [showLogin, setShowLogin] = useState(false);
+  const [authMode, setAuthMode] = useState('login');
+  const [authTokenInput, setAuthTokenInput] = useState('');
+  const [authNewPassword, setAuthNewPassword] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authMessage, setAuthMessage] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [authDevToken, setAuthDevToken] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [notifications, setNotifications] = useState({ unread: 0, notifications: [] });
@@ -2736,6 +2743,62 @@ export default function App() {
     if (!res.ok) return alert(data.detail || 'Login failed');
     sessionStorage.setItem('us_token', data.access_token); setToken(data.access_token); setShowLogin(false);
   }
+  function openAuth(mode) {
+    setAuthMode(mode);
+    setAuthTokenInput('');
+    setAuthNewPassword('');
+    setAuthMessage('');
+    setAuthError('');
+    setAuthDevToken('');
+    setShowLogin(true);
+  }
+  async function requestPasswordReset() {
+    if (!email.trim()) { setAuthError('Enter your email first.'); return; }
+    setAuthBusy(true); setAuthError(''); setAuthMessage('');
+    try {
+      const data = await request('/api/v1/auth/password-reset/request', {method:'POST', body:JSON.stringify({email:email.trim()})});
+      setAuthMode('reset');
+      setAuthMessage(data.delivery==='email' ? 'If that account exists, a reset code was emailed.' : 'Email delivery is not configured. Use the development code below if shown.');
+      if (data.dev_token) setAuthDevToken(data.dev_token);
+    } catch (error) { setAuthError(error.message); }
+    finally { setAuthBusy(false); }
+  }
+  async function confirmPasswordReset(e) {
+    e.preventDefault();
+    setAuthBusy(true); setAuthError(''); setAuthMessage('');
+    try {
+      await request('/api/v1/auth/password-reset/confirm', {method:'POST', body:JSON.stringify({token:authTokenInput.trim(), new_password:authNewPassword})});
+      setAuthMode('login');
+      setPassword('');
+      setAuthTokenInput('');
+      setAuthNewPassword('');
+      setAuthMessage('Password updated. Sign in with your new password.');
+    } catch (error) { setAuthError(error.message); }
+    finally { setAuthBusy(false); }
+  }
+  async function requestEmailVerification() {
+    const target = (me?.email || email).trim();
+    if (!target) { setAuthError('Enter your email first.'); return; }
+    setAuthBusy(true); setAuthError(''); setAuthMessage('');
+    try {
+      const data = await request('/api/v1/auth/email-verification/request', {method:'POST', body:JSON.stringify({email:target})});
+      setAuthMessage(data.delivery==='email' ? 'Verification code sent.' : 'Email delivery is not configured. Use the development code below if shown.');
+      if (data.dev_token) setAuthDevToken(data.dev_token);
+    } catch (error) { setAuthError(error.message); }
+    finally { setAuthBusy(false); }
+  }
+  async function confirmEmailVerification(e) {
+    e.preventDefault();
+    setAuthBusy(true); setAuthError(''); setAuthMessage('');
+    try {
+      await request('/api/v1/auth/email-verification/confirm', {method:'POST', body:JSON.stringify({token:authTokenInput.trim()})});
+      setMe(current => current ? {...current, email_verified:true} : current);
+      setAuthTokenInput('');
+      setAuthMessage('Email verified.');
+      setAuthMode('login');
+    } catch (error) { setAuthError(error.message); }
+    finally { setAuthBusy(false); }
+  }
   async function loadMessages(chat) {
     setSelectedChat(chat);
     try { setMessages(await request(`/api/v1/chat/conversations/${chat.id}/messages`)); }
@@ -2782,15 +2845,16 @@ export default function App() {
       <div className="sidebar-bottom"><div className="help-card"><Sparkles size={17}/><b>School assistant</b><p>Get insights and help with daily school operations.</p><button onClick={()=>setActive('Chatboard')}>Open assistant</button></div><div className="user-mini"><div className="avatar">{(me?.full_name||'School Admin').split(' ').filter(Boolean).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</div><div><b>{me?.full_name || 'School Admin'}</b><small>{me?.role || 'Preview mode'}</small></div></div></div>
     </aside>
     <main className="main" id="main-content" tabIndex={-1}>
-      <header className="topbar" aria-label="Workspace header"><div className="crumb"><Menu size={18} aria-hidden="true"/><span>Workspace</span><b>/</b><strong>{active}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?'Switch language to Urdu':'Switch language to English'} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn" aria-label="Search"><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={`Notifications${notifications.unread?`, ${notifications.unread} unread`:''}`} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label="Notifications"><div className="notification-head"><b>Notifications</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>Mark all read</button></div>{notificationsBusy?<div className="empty small">Loading…</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString()}</time></button>):<div className="empty small">No notifications.</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{sessionStorage.removeItem('us_token');setToken('');setMe(null)}}>Sign out</button>:<button type="button" className="login-btn" onClick={()=>setShowLogin(true)}>Sign in</button>}</div></header>
+      <header className="topbar" aria-label="Workspace header"><div className="crumb"><Menu size={18} aria-hidden="true"/><span>Workspace</span><b>/</b><strong>{active}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?'Switch language to Urdu':'Switch language to English'} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn" aria-label="Search"><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={`Notifications${notifications.unread?`, ${notifications.unread} unread`:''}`} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label="Notifications"><div className="notification-head"><b>Notifications</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>Mark all read</button></div>{notificationsBusy?<div className="empty small">Loading…</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString()}</time></button>):<div className="empty small">No notifications.</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{sessionStorage.removeItem('us_token');setToken('');setMe(null)}}>Sign out</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>Sign in</button>}</div></header>
       <div className="content">
         <div className="welcome-row"><div><div className="eyebrow">THURSDAY, SCHOOL WORKSPACE</div><h1>{active==='Overview'?`Good day, ${me?.full_name || 'there'}`:active==='Attendance'?attendanceText.title:active}</h1><p>{active==='Attendance'?attendanceText.description:'Here’s what’s happening across your school today.'}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive('Students')}><Plus size={17}/>{active==='Chatboard'?'New conversation':'Quick action'}</button>}</div>
+        {token&&me&&me.email_verified===false&&<div className="attendance-alert" role="status"><span>Your email is not verified yet. Verify it to secure password recovery.</span><button type="button" className="outline-btn" onClick={()=>openAuth('verify')}>Verify email</button></div>}
         {active==='Overview'&&<><div className="stats">
           {[['Total students',students.length,'Registered learners',GraduationCap],['Teachers','—','Staff directory',Users],['Attendance today','—','Daily attendance',CalendarCheck],['Fee collection','—','Finance overview',Wallet]].map(([label,value,sub,Icon])=><div className="stat-card" key={label}><div className="stat-top"><span>{label}</span><span className="stat-icon"><Icon size={18}/></span></div><strong>{value}</strong><small>{sub}</small></div>)}
         </div><div className="grid-main"><section className="panel"><div className="panel-head"><div><h3>Recent students</h3><p>Latest student records in your workspace</p></div><button className="text-btn" onClick={()=>setActive('Students')}>View all</button></div>{students.length?students.slice(0,5).map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name||'Unassigned'}</small></div><span className="status">Active</span></div>):<div className="empty"><GraduationCap size={30}/><b>No student records yet</b><span>Connect your account and add students through the API.</span></div>}</section><section className="panel assistant-panel"><div className="assistant-icon"><Sparkles size={20}/></div><h3>School Assistant</h3><p>Your AI-powered school workspace is ready for future automation.</p><div className="suggestion">“Show me today's attendance summary”</div><div className="suggestion">“Draft an announcement for parents”</div><button className="outline-btn" onClick={()=>setActive('Chatboard')}>Explore chatboard <MessageSquare size={15}/></button></section></div></>}
         {active==='Students'&&<section className="panel"><div className="panel-head"><div><h3>Students</h3><p>Student records for your school</p></div><span className="count">{students.length} records</span></div>{students.map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name}</small></div><span className="status">Active</span></div>)}{!students.length&&<div className="empty">No students loaded. Sign in with an initialized school account.</div>}</section>}
         {active==='Attendance'&&<section className="panel attendance-panel">
-          {!token?<div className="empty"><CalendarCheck size={30}/><b>{attendanceText.signIn}</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:
+          {!token?<div className="empty"><CalendarCheck size={30}/><b>{attendanceText.signIn}</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:
             attendanceStaff?<><div className="attendance-controls">
               <label>{attendanceText.classLabel}<select value={selectedClassId} onChange={event=>setSelectedClassId(event.target.value)} disabled={!schoolClasses.length}><option value="">{attendanceText.classLabel}</option>{schoolClasses.map(item=><option key={item.id} value={item.id}>{item.name} · {item.section}</option>)}</select></label>
               <label>{attendanceText.dateLabel}<input type="date" value={attendanceDate} onChange={event=>setAttendanceDate(event.target.value)}/></label>
@@ -2810,7 +2874,7 @@ export default function App() {
           {token&&<div className="corrections-panel"><div className="panel-head"><div><h3>{reviewerRoles.includes(me?.role)?'Attendance correction requests':'My correction requests'}</h3><p>{reviewerRoles.includes(me?.role)?'Approve or reject pending corrections':'Track the status of your correction requests'}</p></div><span className="count">{corrections.length}</span></div>{correctionsError&&!correctionTarget&&<div className="attendance-alert error" role="alert">{correctionsError}</div>}{corrections.length?<div className="correction-list">{corrections.map(row=><article className="correction-row" key={row.id}><div className="grow"><b>{row.student_name} · {row.attendance_date}</b><small>{row.current_status} → {row.requested_status} · {row.status}{row.reason?` · ${row.reason}`:''}{row.review_note?` · ${row.review_note}`:''}</small></div>{reviewerRoles.includes(me?.role)&&row.status==='pending'&&<div className="correction-actions"><button className="text-btn" onClick={()=>reviewCorrection(row.id,'approved')}>Approve</button><button className="text-btn danger" onClick={()=>reviewCorrection(row.id,'rejected')}>Reject</button></div>}</article>)}</div>:<div className="empty small">No correction requests yet.</div>}</div>}
         </section>}
         {active==='Meetings'&&<section className="panel meetings-panel">
-          {!token?<div className="empty"><CalendarClock size={30}/><b>Sign in to manage parent-teacher meetings.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><CalendarClock size={30}/><b>Sign in to manage parent-teacher meetings.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {meetingsError&&<div className="attendance-alert error" role="alert">{meetingsError}</div>}
             {meetingsNotice&&<div className="attendance-alert success" role="status">{meetingsNotice}</div>}
             {staffRoles.includes(me?.role)&&<form className="meeting-form" onSubmit={createSlot}><label>Start<input type="datetime-local" value={slotStart} onChange={event=>setSlotStart(event.target.value)} required/></label><label>End<input type="datetime-local" value={slotEnd} onChange={event=>setSlotEnd(event.target.value)} required/></label><button className="primary" disabled={meetingsBusy}>Create slot</button></form>}
@@ -2821,7 +2885,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Timeline'&&<section className="panel timeline-panel">
-          {!token?<div className="empty"><History size={30}/><b>Sign in to view student timelines.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><History size={30}/><b>Sign in to view student timelines.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {timelineError&&<div className="attendance-alert error" role="alert">{timelineError}</div>}
             <div className="timeline-controls">
               {staffRoles.includes(me?.role)?<label>Student<select value={timelineStudentId} onChange={event=>{setTimelineStudentId(event.target.value);loadTimeline(event.target.value);}}>{students.map(student=><option key={student.id} value={student.id}>{student.full_name}</option>)}</select></label>:<label>Student<select value={timelineStudentId} onChange={event=>{setTimelineStudentId(event.target.value);loadTimeline(event.target.value);}}>{linkedStudents.map(link=><option key={link.student_id} value={link.student_id}>{link.student_name}</option>)}{!linkedStudents.length&&<option value="">No linked students</option>}</select></label>}
@@ -2832,7 +2896,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Academics'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Building2 size={30}/><b>Sign in to view academics.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Building2 size={30}/><b>Sign in to view academics.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {structureError&&<div className="attendance-alert error" role="alert">{structureError}</div>}
             {structureNotice&&<div className="attendance-alert success" role="status">{structureNotice}</div>}
             {!me?<div className="empty small">Loading academic structure…</div>:structureViewRoles.includes(me.role)?<>
@@ -2936,7 +3000,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Guardians'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><UserCheck size={30}/><b>Sign in to view guardian links.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><UserCheck size={30}/><b>Sign in to view guardian links.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {guardianError&&<div className="attendance-alert error" role="alert">{guardianError}</div>}
             {guardianNotice&&<div className="attendance-alert success" role="status">{guardianNotice}</div>}
             <div className="finance-summary">
@@ -2970,7 +3034,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Teachers'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Users size={30}/><b>Sign in to view the teacher workspace.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:!structureViewRoles.includes(me?.role)?<div className="empty"><Users size={30}/><b>Teacher workspace is for school staff.</b><span>Parents and students can follow classes from Academics and Homework.</span></div>:<>
+          {!token?<div className="empty"><Users size={30}/><b>Sign in to view the teacher workspace.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:!structureViewRoles.includes(me?.role)?<div className="empty"><Users size={30}/><b>Teacher workspace is for school staff.</b><span>Parents and students can follow classes from Academics and Homework.</span></div>:<>
             {teacherError&&<div className="attendance-alert error" role="alert">{teacherError}</div>}
             {teacherNotice&&<div className="attendance-alert success" role="status">{teacherNotice}</div>}
             <div className="finance-summary">
@@ -3015,7 +3079,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Users'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><UserCog size={30}/><b>Sign in to manage users.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><UserCog size={30}/><b>User management is for school administrators.</b><span>Teachers, parents and students can use their own workspace screens.</span></div>:<>
+          {!token?<div className="empty"><UserCog size={30}/><b>Sign in to manage users.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><UserCog size={30}/><b>User management is for school administrators.</b><span>Teachers, parents and students can use their own workspace screens.</span></div>:<>
             {userError&&<div className="attendance-alert error" role="alert">{userError}</div>}
             {userNotice&&<div className="attendance-alert success" role="status">{userNotice}</div>}
             <div className="finance-summary">
@@ -3074,7 +3138,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Audit Log'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><ScrollText size={30}/><b>Sign in to view audit logs.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ScrollText size={30}/><b>Audit logs are for school administrators.</b><span>Account and lifecycle changes are recorded for school administrators.</span></div>:<>
+          {!token?<div className="empty"><ScrollText size={30}/><b>Sign in to view audit logs.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ScrollText size={30}/><b>Audit logs are for school administrators.</b><span>Account and lifecycle changes are recorded for school administrators.</span></div>:<>
             {auditError&&<div className="attendance-alert error" role="alert">{auditError}</div>}
             {auditNotice&&<div className="attendance-alert success" role="status">{auditNotice}</div>}
             <div className="finance-summary">
@@ -3113,7 +3177,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Delegations'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><KeyRound size={30}/><b>Sign in to view delegations.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<>
+          {!token?<div className="empty"><KeyRound size={30}/><b>Sign in to view delegations.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<>
             <div className="empty small"><KeyRound size={26}/><b>Your delegated permissions</b><span>School administrators can grant temporary, scoped permissions. Ask an administrator if you need one.</span></div>
             <div className="finance-summary">
               <div className="finance-stat"><small>Active permissions</small><b>{delegationMine.permissions.length}</b></div>
@@ -3158,7 +3222,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Roles'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><ShieldCheck size={30}/><b>Sign in to view roles.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ShieldCheck size={30}/><b>Role management is for school administrators.</b><span>Custom roles grant permission-gated actions; ask an administrator if you need additional access.</span></div>:<>
+          {!token?<div className="empty"><ShieldCheck size={30}/><b>Sign in to view roles.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:me?.role!=='school_admin'?<div className="empty"><ShieldCheck size={30}/><b>Role management is for school administrators.</b><span>Custom roles grant permission-gated actions; ask an administrator if you need additional access.</span></div>:<>
             {roleError&&<div className="attendance-alert error" role="alert">{roleError}</div>}
             {roleNotice&&<div className="attendance-alert success" role="status">{roleNotice}</div>}
             <div className="finance-summary">
@@ -3211,7 +3275,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Settings'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Settings size={30}/><b>Sign in to view school settings.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Settings size={30}/><b>Sign in to view school settings.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {settingsError&&<div className="attendance-alert error" role="alert">{settingsError}</div>}
             {settingsNotice&&<div className="attendance-alert success" role="status">{settingsNotice}</div>}
             {schoolSettings&&<div className="finance-summary">
@@ -3235,7 +3299,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Homework'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><BookOpen size={30}/><b>Sign in to view homework.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {homeworkError&&<div className="attendance-alert error" role="alert">{homeworkError}</div>}
             {homeworkNotice&&<div className="attendance-alert success" role="status">{homeworkNotice}</div>}
             {staffRoles.includes(me?.role)?<>
@@ -3292,7 +3356,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Exams'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><ClipboardList size={30}/><b>Sign in to view exams.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><ClipboardList size={30}/><b>Sign in to view exams.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {examError&&<div className="attendance-alert error" role="alert">{examError}</div>}
             {examNotice&&<div className="attendance-alert success" role="status">{examNotice}</div>}
             {staffRoles.includes(me?.role)?<>
@@ -3336,7 +3400,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Announcements'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Megaphone size={30}/><b>Sign in to view announcements.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Megaphone size={30}/><b>Sign in to view announcements.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {announcementError&&<div className="attendance-alert error" role="alert">{announcementError}</div>}
             {announcementNotice&&<div className="attendance-alert success" role="status">{announcementNotice}</div>}
             {staffRoles.includes(me?.role)&&<form className="academic-form" onSubmit={createAnnouncement}>
@@ -3367,7 +3431,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Complaints'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><AlertTriangle size={30}/><b>Sign in to use complaints.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><AlertTriangle size={30}/><b>Sign in to use complaints.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {complaintError&&<div className="attendance-alert error" role="alert">{complaintError}</div>}
             {complaintNotice&&<div className="attendance-alert success" role="status">{complaintNotice}</div>}
             <div className="finance-summary">
@@ -3438,7 +3502,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Suggestions'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Lightbulb size={30}/><b>Sign in to use suggestions.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Lightbulb size={30}/><b>Sign in to use suggestions.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {suggestionError&&<div className="attendance-alert error" role="alert">{suggestionError}</div>}
             {suggestionNotice&&<div className="attendance-alert success" role="status">{suggestionNotice}</div>}
             <div className="finance-summary">
@@ -3479,7 +3543,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Feedback'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Star size={30}/><b>Sign in to use feedback surveys.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Star size={30}/><b>Sign in to use feedback surveys.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {feedbackError&&<div className="attendance-alert error" role="alert">{feedbackError}</div>}
             {feedbackNotice&&<div className="attendance-alert success" role="status">{feedbackNotice}</div>}
             {reviewerRoles.includes(me?.role)?<>
@@ -3538,7 +3602,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Finance'&&<section className="panel academic-panel">
-          {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Wallet size={30}/><b>Sign in to view finance.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {financeError&&<div className="attendance-alert error" role="alert">{financeError}</div>}
             {financeNotice&&<div className="attendance-alert success" role="status">{financeNotice}</div>}
             {financeRoles.includes(me?.role)?<>
@@ -3616,7 +3680,7 @@ export default function App() {
           </>}
         </section>}
         {active==='AI Reports'&&<section className="panel ai-panel">
-          {!token?<div className="empty"><Sparkles size={30}/><b>Sign in to use the progress assistant.</b><button className="primary" onClick={()=>setShowLogin(true)}>Sign in</button></div>:<>
+          {!token?<div className="empty"><Sparkles size={30}/><b>Sign in to use the progress assistant.</b><button className="primary" onClick={()=>openAuth('login')}>Sign in</button></div>:<>
             {aiError&&<div className="attendance-alert error" role="alert">{aiError}</div>}
             {aiNotice&&<div className="attendance-alert success" role="status">{aiNotice}</div>}
             <div className={`ai-status-bar ${aiStatus.available?'ready':'off'}`}>
@@ -3672,6 +3736,14 @@ export default function App() {
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
-    {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={login}><button type="button" className="modal-close" aria-label="Close sign in dialog" onClick={()=>setShowLogin(false)}>×</button><div className="brand-icon" aria-hidden="true"><School/></div><h2 id="login-title">Welcome back</h2><p>Sign in to your school workspace.</p><label htmlFor="login-email">Email</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">Sign in</button><small>First-time setup: register an administrator using the backend API documentation.</small></form></div>}
+    {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={authMode==='login'?login:authMode==='reset'?confirmPasswordReset:authMode==='verify'?confirmEmailVerification:event=>event.preventDefault()}><button type="button" className="modal-close" aria-label="Close sign in dialog" onClick={()=>setShowLogin(false)}>×</button><div className="brand-icon" aria-hidden="true"><School/></div>
+      {authMode==='login'&&<><h2 id="login-title">Welcome back</h2><p>Sign in to your school workspace.</p><label htmlFor="login-email">Email</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">Password</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">Sign in</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('forgot')}>Forgot password?</button><button type="button" className="text-btn" onClick={()=>openAuth('verify')}>Verify email</button></div><small>First-time setup: register an administrator using the backend API documentation.</small></>}
+      {authMode==='forgot'&&<><h2 id="login-title">Reset password</h2><p>Enter your account email and we will send a reset code.</p><label htmlFor="reset-email">Email</label><input id="reset-email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestPasswordReset} disabled={authBusy}>{authBusy?'Sending…':'Send reset code'}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>Back to sign in</button></div></>}
+      {authMode==='reset'&&<><h2 id="login-title">Choose a new password</h2><p>Paste the reset code and set a new password.</p><label htmlFor="reset-code">Reset code</label><input id="reset-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><label htmlFor="reset-password">New password</label><input id="reset-password" type="password" autoComplete="new-password" required minLength={10} value={authNewPassword} onChange={e=>setAuthNewPassword(e.target.value)}/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?'Updating…':'Update password'}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>Back to sign in</button><button type="button" className="text-btn" onClick={requestPasswordReset} disabled={authBusy}>Resend code</button></div></>}
+      {authMode==='verify'&&<><h2 id="login-title">Verify your email</h2><p>Send a verification code, then paste it below.</p><label htmlFor="verify-email">Email</label><input id="verify-email" type="email" autoComplete="email" required value={me?.email||email} readOnly={!!me?.email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestEmailVerification} disabled={authBusy}>{authBusy?'Sending…':'Send verification code'}</button><label htmlFor="verify-code">Verification code</label><input id="verify-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?'Verifying…':'Verify email'}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>Back to sign in</button></div></>}
+      {authError&&<div className="attendance-alert error" role="alert">{authError}</div>}
+      {authMessage&&<div className="attendance-alert success" role="status">{authMessage}</div>}
+      {authDevToken&&<small>Development code: <code>{authDevToken}</code></small>}
+    </form></div>}
   </div>;
 }

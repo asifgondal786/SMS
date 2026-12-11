@@ -15,6 +15,8 @@ from app.models.models import AuthRateLimitBucket
 AUTH_RATE_LIMITS = {
     "register": (5, 60 * 60),
     "login": (10, 15 * 60),
+    "email_verification": (5, 60 * 60),
+    "password_reset": (5, 60 * 60),
 }
 
 

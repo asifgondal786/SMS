@@ -2,7 +2,7 @@ from fastapi import Depends, HTTPException, Header
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.core.security import decode_token
+from app.core.security import decode_access_token
 from app.models.models import User, Membership
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -12,12 +12,15 @@ def current_context(
     db: Session = Depends(get_db),
     x_tenant_id: str | None = Header(default=None, alias="X-Tenant-Id"),
 ):
-    user_id = decode_token(token)
-    if not user_id:
+    payload = decode_access_token(token)
+    if not payload:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
+    user_id = payload["sub"]
     user = db.query(User).filter(User.id == user_id, User.is_active == True).first()
     if not user:
         raise HTTPException(status_code=401, detail="User not found or inactive")
+    if int(payload.get("ver") or 0) != int(user.token_version or 0):
+        raise HTTPException(status_code=401, detail="Session has been revoked")
     membership_query = db.query(Membership).filter(
         Membership.user_id == user.id, Membership.status == "active"
     )

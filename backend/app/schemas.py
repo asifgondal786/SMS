@@ -27,6 +27,21 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     tenant_id: str
 
+
+class EmailActionRequest(BaseModel):
+    email: EmailStr
+
+
+class TokenConfirmRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=512)
+
+
+class PasswordResetConfirmRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=512)
+    new_password: str = Field(min_length=10, max_length=128)
+
+    _password_strength = field_validator("new_password")(_validate_password_strength)
+
 class StudentCreate(BaseModel):
     admission_number: str = Field(min_length=1, max_length=80)
     full_name: str = Field(min_length=2, max_length=180)

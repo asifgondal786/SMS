@@ -27,7 +27,7 @@ def verify_password(password: str, hashed: str) -> bool:
     return pwd_context.verify(password, hashed)
 
 
-def create_access_token(subject: str) -> str:
+def create_access_token(subject: str, token_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
     payload = {
         "sub": subject,
@@ -39,18 +39,13 @@ def create_access_token(subject: str) -> str:
         "typ": TOKEN_TYPE,
         "iss": settings.jwt_issuer,
         "aud": settings.jwt_audience,
+        "ver": max(0, int(token_version or 0)),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
 
 
-def decode_token(token: str) -> str | None:
-    """Return the subject for a valid access token.
-
-    Tokens issued before Stage H do not contain ``typ``/``iss``/``aud`` claims;
-    those legacy tokens remain valid until they expire so the hardening release
-    does not sign every existing session out at once. New tokens always carry
-    the full claim set and are checked strictly.
-    """
+def decode_access_token(token: str) -> dict | None:
+    """Return the validated claims for an access token, or ``None``."""
 
     try:
         payload = jwt.decode(
@@ -77,4 +72,19 @@ def decode_token(token: str) -> str | None:
             return None
 
     subject = payload.get("sub")
-    return subject if isinstance(subject, str) and subject else None
+    if not isinstance(subject, str) or not subject:
+        return None
+    return payload
+
+
+def decode_token(token: str) -> str | None:
+    """Return the subject for a valid access token.
+
+    Tokens issued before Stage H do not contain ``typ``/``iss``/``aud`` claims;
+    those legacy tokens remain valid until they expire so the hardening release
+    does not sign every existing session out at once. New tokens always carry
+    the full claim set and are checked strictly.
+    """
+
+    payload = decode_access_token(token)
+    return payload["sub"] if payload else None

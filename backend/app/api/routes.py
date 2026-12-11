@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import and_, func, or_
 from urllib.parse import quote
 from app.database import get_db
-from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message
+from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message, AuthToken
 from app.schemas import (
     AcademicSessionCreate,
     AIReportReviewRequest,
@@ -39,6 +39,9 @@ from app.schemas import (
     DelegationCreate,
     PaymentCreate,
     RegisterRequest,
+    EmailActionRequest,
+    TokenConfirmRequest,
+    PasswordResetConfirmRequest,
     SchoolSettingsUpdate,
     SchoolUserCreate,
     SchoolUserImport,
@@ -132,6 +135,93 @@ def slugify(value: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "school"
     return base[:80]
 
+
+def _auth_token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _auth_token_expired(row: AuthToken) -> bool:
+    expires = row.expires_at
+    if expires is None:
+        return True
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    return expires <= datetime.now(timezone.utc)
+
+
+def _invalidate_auth_tokens(db: Session, user_id: str, purpose: str) -> None:
+    now_value = datetime.now(timezone.utc)
+    db.query(AuthToken).filter(
+        AuthToken.user_id == user_id,
+        AuthToken.purpose == purpose,
+        AuthToken.used_at.is_(None),
+    ).update({AuthToken.used_at: now_value}, synchronize_session=False)
+
+
+def _issue_auth_token(
+    db: Session, user: User, purpose: str, ttl_minutes: int
+) -> str:
+    raw = secrets.token_urlsafe(32)
+    db.add(
+        AuthToken(
+            user_id=user.id,
+            purpose=purpose,
+            token_hash=_auth_token_hash(raw),
+            expires_at=datetime.now(timezone.utc)
+            + timedelta(minutes=max(1, ttl_minutes)),
+        )
+    )
+    return raw
+
+
+def _send_auth_email(user: User, purpose: str, token: str, ttl_minutes: int) -> bool:
+    provider = get_delivery_provider()
+    if isinstance(provider, DisabledDeliveryProvider):
+        return False
+    if purpose == "password_reset":
+        subject = "Reset your Unified School password"
+        body = (
+            f"Use this code to reset your Unified School password: {token}\n"
+            f"The code expires in {ttl_minutes} minutes. "
+            "If you did not request this, ignore this email."
+        )
+    else:
+        subject = "Verify your Unified School email"
+        body = (
+            f"Use this code to verify your Unified School email: {token}\n"
+            f"The code expires in {ttl_minutes} minutes."
+        )
+    try:
+        provider.send(
+            channel="email",
+            recipient=user.email,
+            subject=subject,
+            body=body,
+        )
+        return True
+    except DeliveryError:
+        return False
+
+
+def _audit_user_event(
+    db: Session, user_id: str, action: str, metadata: dict | None = None
+) -> None:
+    memberships = db.query(Membership).filter(
+        Membership.user_id == user_id,
+        Membership.status == "active",
+    ).all()
+    for membership in memberships:
+        db.add(
+            AuditLog(
+                tenant_id=membership.tenant_id,
+                actor_id=user_id,
+                action=action,
+                resource_type="user",
+                resource_id=user_id,
+                metadata_json=metadata or {},
+            )
+        )
+
 @router.post(
     "/auth/register",
     response_model=TokenResponse,
@@ -152,7 +242,20 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)):
     db.flush()
     db.add(UserRole(tenant_id=tenant.id, user_id=user.id, role_id=admin_role.id))
     db.commit()
-    return TokenResponse(access_token=create_access_token(user.id), tenant_id=tenant.id)
+    verification = _issue_auth_token(
+        db, user, "email_verification", settings.email_verification_ttl_minutes
+    )
+    db.commit()
+    _send_auth_email(
+        user,
+        "email_verification",
+        verification,
+        settings.email_verification_ttl_minutes,
+    )
+    return TokenResponse(
+        access_token=create_access_token(user.id, user.token_version),
+        tenant_id=tenant.id,
+    )
 
 @router.post(
     "/auth/login",
@@ -167,12 +270,127 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     membership = db.query(Membership).filter(Membership.user_id == user.id, Membership.status == "active").first()
     if not membership:
         raise HTTPException(403, "No active school membership")
-    return {"access_token": create_access_token(user.id), "token_type": "bearer", "tenant_id": membership.tenant_id}
+    return {"access_token": create_access_token(user.id, user.token_version), "token_type": "bearer", "tenant_id": membership.tenant_id}
 
 @router.get("/auth/me")
 def me(ctx=Depends(current_context)):
     u, m = ctx["user"], ctx["membership"]
-    return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id}
+    return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id, "email_verified": bool(u.email_verified)}
+
+
+def _load_auth_token(
+    db: Session, token: str, purpose: str
+) -> AuthToken | None:
+    row = db.query(AuthToken).filter(
+        AuthToken.token_hash == _auth_token_hash(token),
+        AuthToken.purpose == purpose,
+        AuthToken.used_at.is_(None),
+    ).first()
+    if not row or _auth_token_expired(row):
+        return None
+    return row
+
+
+def _auth_request_response(dev_token: str | None = None) -> dict:
+    status = delivery_status()
+    payload = {
+        "status": "accepted",
+        "delivery": "email" if status["available"] else "unavailable",
+    }
+    if dev_token and settings.app_env.strip().lower() not in ("production", "prod"):
+        payload["dev_token"] = dev_token
+    return payload
+
+
+@router.post(
+    "/auth/email-verification/request",
+    dependencies=[Depends(auth_rate_limit("email_verification"))],
+)
+def request_email_verification(
+    payload: EmailActionRequest, db: Session = Depends(get_db)
+):
+    user = db.query(User).filter(
+        func.lower(User.email) == payload.email.lower(),
+        User.is_active == True,
+    ).first()
+    dev_token = None
+    if user and not user.email_verified:
+        _invalidate_auth_tokens(db, user.id, "email_verification")
+        dev_token = _issue_auth_token(
+            db, user, "email_verification", settings.email_verification_ttl_minutes
+        )
+        db.commit()
+        _send_auth_email(
+            user,
+            "email_verification",
+            dev_token,
+            settings.email_verification_ttl_minutes,
+        )
+    return _auth_request_response(dev_token)
+
+
+@router.post("/auth/email-verification/confirm")
+def confirm_email_verification(
+    payload: TokenConfirmRequest, db: Session = Depends(get_db)
+):
+    row = _load_auth_token(db, payload.token, "email_verification")
+    if not row:
+        raise HTTPException(400, "Invalid or expired verification token")
+    user = db.query(User).filter(User.id == row.user_id).first()
+    if not user or not user.is_active:
+        raise HTTPException(400, "Invalid or expired verification token")
+    row.used_at = datetime.now(timezone.utc)
+    user.email_verified = True
+    _audit_user_event(db, user.id, "auth.email_verified")
+    db.commit()
+    return {"status": "verified"}
+
+
+@router.post(
+    "/auth/password-reset/request",
+    dependencies=[Depends(auth_rate_limit("password_reset"))],
+)
+def request_password_reset(
+    payload: EmailActionRequest, db: Session = Depends(get_db)
+):
+    user = db.query(User).filter(
+        func.lower(User.email) == payload.email.lower(),
+        User.is_active == True,
+    ).first()
+    dev_token = None
+    if user:
+        _invalidate_auth_tokens(db, user.id, "password_reset")
+        dev_token = _issue_auth_token(
+            db, user, "password_reset", settings.password_reset_ttl_minutes
+        )
+        db.commit()
+        _send_auth_email(
+            user,
+            "password_reset",
+            dev_token,
+            settings.password_reset_ttl_minutes,
+        )
+    return _auth_request_response(dev_token)
+
+
+@router.post("/auth/password-reset/confirm")
+def confirm_password_reset(
+    payload: PasswordResetConfirmRequest, db: Session = Depends(get_db)
+):
+    row = _load_auth_token(db, payload.token, "password_reset")
+    if not row:
+        raise HTTPException(400, "Invalid or expired reset token")
+    user = db.query(User).filter(User.id == row.user_id).first()
+    if not user or not user.is_active:
+        raise HTTPException(400, "Invalid or expired reset token")
+    now_value = datetime.now(timezone.utc)
+    row.used_at = now_value
+    _invalidate_auth_tokens(db, user.id, "password_reset")
+    user.password_hash = hash_password(payload.new_password)
+    user.token_version = int(user.token_version or 0) + 1
+    _audit_user_event(db, user.id, "auth.password_reset")
+    db.commit()
+    return {"status": "reset"}
 
 @router.get("/users")
 def list_school_users(
@@ -1814,7 +2032,7 @@ def switch_school(payload: dict, ctx=Depends(current_context), db: Session = Dep
     if not membership:
         raise HTTPException(403, "No active membership in that school")
     return {
-        "access_token": create_access_token(ctx["user"].id),
+        "access_token": create_access_token(ctx["user"].id, ctx["user"].token_version),
         "tenant_id": membership.tenant_id,
         "role": membership.role,
     }

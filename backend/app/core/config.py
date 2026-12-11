@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     attachment_max_bytes: int = 2_000_000
     attachment_max_per_complaint: int = 10
     attachment_url_ttl_seconds: int = 300
+    email_verification_ttl_minutes: int = 1440
+    password_reset_ttl_minutes: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()
