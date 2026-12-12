@@ -982,3 +982,17 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - No default behaviour change: with `ATTACHMENT_SCAN_PROVIDER=disabled` uploads
   keep `scan_status: not_scanned`, no network call is made and downloads behave
   exactly as before.
+
+### Production smoke — 2026-12-12 (Attachment Malware Scanning)
+
+- Production migration `020` was applied through the Supabase session-mode
+  pooler; `alembic_version` is `020` and `complaint_attachments` has
+  `scan_engine`, `scan_detail` and `scanned_at`.
+- The Git push to `main` auto-deployed the new backend and frontend
+  (`index-Sv4xoRSS.js`).
+- `/api/v1/health`: 200; `/api/v1/health/ready`: 200; `/api/docs`: 404.
+- `/api/v1/attachments/scanning-status` returns `401` without a token, confirming
+  the protected route is deployed.
+- Scanning remains disabled in production (no `ATTACHMENT_SCAN_*` variables are
+  set), so uploads keep the historical `not_scanned` behaviour; enabling it
+  requires a clamd endpoint and the deployment variables above.
