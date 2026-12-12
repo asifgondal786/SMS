@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,9 +17,22 @@ from app.core.http_hardening import (
 from app.database import Base, SessionLocal, engine
 from app.models import models  # noqa: F401
 from app.modules import upgrade_models  # noqa: F401
-from app.api.routes import router
+from app.api.routes import (
+    router,
+    start_chat_backplane,
+    stop_chat_backplane,
+)
 
 logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def app_lifespan(_app: FastAPI):
+    await start_chat_backplane()
+    try:
+        yield
+    finally:
+        await stop_chat_backplane()
 
 
 def create_app(app_env: str | None = None) -> FastAPI:
@@ -35,6 +49,7 @@ def create_app(app_env: str | None = None) -> FastAPI:
         redoc_url=None if production else "/redoc",
         openapi_url=None if production else "/api/openapi.json",
         swagger_ui_oauth2_redirect_url="/api/docs/oauth2-redirect",
+        lifespan=app_lifespan,
     )
     origins = [x.strip() for x in settings.cors_origins.split(",") if x.strip()]
     application.add_middleware(

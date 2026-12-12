@@ -30,6 +30,7 @@ if desired):
 - `ATTACHMENT_SCAN_PROVIDER` (optional; default `disabled`; one of `mock`, `clamav`)
 - `ATTACHMENT_SCAN_HOST`, `ATTACHMENT_SCAN_PORT`, `ATTACHMENT_SCAN_TIMEOUT_SECONDS` (optional; clamd connection)
 - `ATTACHMENT_SCAN_FAIL_CLOSED` (optional; default `true`; rejects uploads with `503` when the scanner is unreachable)
+- `REDIS_URL` (optional; enables the shared chat pub/sub backplane for multi-instance API deployments; omit on Vercel serverless)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -43,8 +44,16 @@ long-lived WebSocket open (for example `wss://api.example.com`). Leave it unset
 on Vercel: serverless functions cannot host long-lived sockets, so the frontend
 falls back to REST polling. When enabling it, add the same `ws://`/`wss://`
 origin to the frontend `connect-src` CSP and allow the frontend origin in
-`CORS_ORIGINS`; the hub is in-process, so run a single API instance or add a
-shared pub/sub backplane.
+`CORS_ORIGINS`.
+
+When the API runs as more than one instance behind a load balancer, set
+`REDIS_URL` on every instance to the same Redis database. Each instance
+subscribes to a per-conversation channel and message frames are published once,
+so sockets attached to different instances all receive the event. With
+`REDIS_URL` unset the hub stays in-process (the correct choice for a single
+instance and for tests). A publish failure falls back to local delivery rather
+than failing the request; frames missed during a subscriber reconnect are
+recovered through REST polling and conversation history rather than replayed.
 
 Do not commit `.env` or paste secret values into source files. Keep
 `DATABASE_URL` and `JWT_SECRET` sensitive in Vercel, and never expose a Supabase

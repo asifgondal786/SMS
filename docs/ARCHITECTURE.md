@@ -7,9 +7,10 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - React/Vite PWA frontend
 - Tenant-scoped chatboard with active/removed membership lifecycle, creator-only member additions, creator/admin removals, immediate access revocation for removed members and audited membership changes
 - Optional realtime chat transport: an in-process WebSocket hub with per-write/per-delivery membership re-checks, REST broadcast and a 5-second REST polling fallback when `VITE_WS_URL` is not configured (Vercel serverless cannot host long-lived sockets)
+- Optional multi-instance chat backplane: with `REDIS_URL` every instance subscribes to a per-conversation Redis pub/sub channel, publish success suppresses duplicate local delivery, publish failure falls back to in-process delivery, and member removal broadcasts a control-only `membership_sync` event so each instance closes its own unauthorized sockets
 - FastAPI REST backend
 - PostgreSQL primary datastore
-- Redis for future caching, queues and fanout
+- Redis for the optional chat pub/sub backplane and future caching, queues and fanout
 - Object storage adapter planned for attachments
 - Provider-independent AI adapter (`disabled`/`mock`/OpenAI-compatible) with a human review workflow
 - Tenant-scoped academic operations (subjects, homework/submissions, exams/results) with publication-gated parent visibility
@@ -35,7 +36,7 @@ Shared database/schema with tenant_id on tenant-owned rows. All queries must sco
 A global user can have memberships in multiple tenants. This MVP selects the first active membership after login; production must support explicit tenant selection and tenant switching.
 
 ## Realtime
-MVP messages use REST polling/manual refresh. Production chat should add authenticated WebSockets, membership revalidation, message delivery acknowledgements and Redis pub/sub.
+Chat supports authenticated WebSockets with membership revalidation before every write and delivery, plus a 5-second REST polling fallback when `VITE_WS_URL` is unset. For more than one API instance set `REDIS_URL`: every instance subscribes to `unified-school:chat:<conversation_id>` and publishes message frames there, so a socket on any instance receives the event once. A failed publish falls back to local delivery, and conversation membership changes publish a control-only `membership_sync` frame so each instance re-checks its own sockets and closes removed members. Delivery acknowledgements and replay of missed frames remain outstanding; clients recover through polling and conversation history.
 
 ## Deployment
 Docker Compose for development and small installations. Production needs HTTPS reverse proxy, secrets manager, managed/replicated database, backups, monitoring and tested recovery.

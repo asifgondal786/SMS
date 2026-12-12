@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 85 tests:
+The current suite contains 102 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -99,6 +99,11 @@ The current suite contains 85 tests:
   REST-post broadcast to connected sockets, invalid/revoked tokens, non-member
   and tenant-mismatch rejection, origin allow-listing, and removal mid-connection
   closing the socket before delivery.
+- `test_chat_backplane.py` - disabled no-op default, `REDIS_URL` factory
+  selection, two instances receiving the same published frame, publish-failure
+  reporting, backplane-handler delivery to a real WebSocket, local fallback when
+  publishing fails, and `membership_sync` closing a removed member on every
+  instance while the remaining member keeps receiving messages.
 - `test_notification_retry.py` - single-send claiming, duplicate-run rejection,
   exponential backoff with cap, `next_attempt_at` gating, attempt cap, stale
   `processing` lock recovery, and the token-guarded internal dispatch endpoint

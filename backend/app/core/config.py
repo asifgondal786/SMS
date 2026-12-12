@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     attachment_scan_port: int = 3310
     attachment_scan_timeout_seconds: int = 10
     attachment_scan_fail_closed: bool = True
+    redis_url: str = ""
     email_verification_ttl_minutes: int = 1440
     password_reset_ttl_minutes: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

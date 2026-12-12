@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy import and_, func, or_, select
 from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
-from app.database import get_db
+from app.database import get_db, SessionLocal
 from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message, AuthToken
 from app.schemas import (
     AcademicSessionCreate,
@@ -139,6 +139,7 @@ from app.modules.notification_delivery import (
     get_delivery_provider,
 )
 from app.modules.chat_realtime import ChatConnection, chat_realtime
+from app.modules.chat_backplane import chat_backplane
 from app.modules.notification_worker import dispatch_due_deliveries
 from app.modules.attachment_scan import (
     ScanError,
@@ -2093,44 +2094,54 @@ def add_conversation_member(
 
 
 @router.delete("/chat/conversations/{conversation_id}/members/{user_id}")
-def remove_conversation_member(
+async def remove_conversation_member(
     conversation_id: str,
     user_id: str,
     ctx=Depends(current_context),
     db: Session = Depends(get_db),
 ):
-    conversation = db.query(Conversation).filter_by(
-        id=conversation_id,
-        tenant_id=ctx["tenant_id"],
-    ).first()
-    if not conversation:
-        raise HTTPException(404, "Conversation not found")
-    is_admin = ctx["membership"].role == "school_admin"
-    if conversation.created_by != ctx["user"].id and not is_admin:
-        raise HTTPException(403, "Only the conversation creator or a school administrator can remove members")
-    if user_id == conversation.created_by:
-        raise HTTPException(403, "The conversation creator cannot be removed")
-    member = db.query(ConversationMember).filter_by(
-        tenant_id=ctx["tenant_id"],
-        conversation_id=conversation_id,
-        user_id=user_id,
-        status="active",
-    ).first()
-    if not member:
-        raise HTTPException(404, "Active conversation member not found")
-    member.status = "removed"
-    member.removed_at = datetime.now(timezone.utc)
-    member.removed_by = ctx["user"].id
-    _write_audit(
-        db,
-        ctx,
-        "chat.member_removed",
-        "conversation",
-        conversation_id,
-        {"user_id": user_id},
-    )
-    db.commit()
-    return {"status": "removed", "conversation_id": conversation_id, "user_id": user_id}
+    def _remove() -> dict:
+        conversation = db.query(Conversation).filter_by(
+            id=conversation_id,
+            tenant_id=ctx["tenant_id"],
+        ).first()
+        if not conversation:
+            raise HTTPException(404, "Conversation not found")
+        is_admin = ctx["membership"].role == "school_admin"
+        if conversation.created_by != ctx["user"].id and not is_admin:
+            raise HTTPException(403, "Only the conversation creator or a school administrator can remove members")
+        if user_id == conversation.created_by:
+            raise HTTPException(403, "The conversation creator cannot be removed")
+        member = db.query(ConversationMember).filter_by(
+            tenant_id=ctx["tenant_id"],
+            conversation_id=conversation_id,
+            user_id=user_id,
+            status="active",
+        ).first()
+        if not member:
+            raise HTTPException(404, "Active conversation member not found")
+        member.status = "removed"
+        member.removed_at = datetime.now(timezone.utc)
+        member.removed_by = ctx["user"].id
+        _write_audit(
+            db,
+            ctx,
+            "chat.member_removed",
+            "conversation",
+            conversation_id,
+            {"user_id": user_id},
+        )
+        db.commit()
+        return {
+            "status": "removed",
+            "conversation_id": conversation_id,
+            "user_id": user_id,
+        }
+
+    result = await run_in_threadpool(_remove)
+    # Every instance re-checks its sockets and closes the removed member.
+    await _chat_broadcast(db, conversation_id, {"type": "membership_sync"})
+    return result
 
 
 @router.get("/chat/conversations/{conversation_id}/messages")
@@ -2263,11 +2274,12 @@ def _chat_store_message(
     return data
 
 
-async def _chat_broadcast(
+async def _deliver_chat_payload(
     db: Session, conversation_id: str, payload: dict
 ) -> None:
     """Deliver a frame only to connections that are still allowed to read."""
 
+    control_only = payload.get("type") == "membership_sync"
     for connection in await chat_realtime.snapshot(conversation_id):
         try:
             allowed = await run_in_threadpool(
@@ -2289,10 +2301,55 @@ async def _chat_broadcast(
             except Exception:
                 pass
             continue
+        if control_only:
+            continue
         try:
             await connection.websocket.send_json(payload)
         except Exception:
             await chat_realtime.remove(conversation_id, connection)
+
+
+async def _chat_broadcast(
+    db: Session, conversation_id: str, payload: dict
+) -> None:
+    """Publish to the shared backplane, else deliver to this process only.
+
+    With Redis configured every instance (including this one) receives the
+    event through its subscriber, so the direct local pass is skipped to avoid
+    duplicate frames. If publishing fails, local delivery keeps chat working
+    instead of dropping the message.
+    """
+
+    published = await chat_backplane.publish(conversation_id, payload)
+    if published:
+        return
+    await _deliver_chat_payload(db, conversation_id, payload)
+
+
+async def _handle_chat_backplane_event(
+    conversation_id: str, raw: str
+) -> None:
+    """Deliver a frame received from the shared backplane to local sockets."""
+
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return
+    if not isinstance(payload, dict):
+        return
+    db = SessionLocal()
+    try:
+        await _deliver_chat_payload(db, conversation_id, payload)
+    finally:
+        db.close()
+
+
+async def start_chat_backplane() -> None:
+    await chat_backplane.start(_handle_chat_backplane_event)
+
+
+async def stop_chat_backplane() -> None:
+    await chat_backplane.stop()
 
 
 @router.post("/chat/conversations/{conversation_id}/messages")

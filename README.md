@@ -4,7 +4,7 @@ A multi-tenant school management + chatboard starter built with:
 - React + Vite (JavaScript)
 - FastAPI + SQLAlchemy 2
 - PostgreSQL
-- Redis (reserved for background jobs / realtime scaling)
+- Redis (optional chat pub/sub backplane for multi-instance WebSocket fan-out; otherwise reserved for background jobs)
 - Docker Compose
 
 ## Important scope

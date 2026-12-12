@@ -36,6 +36,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Email verification and password reset: single-use hashed codes with expiry, rate-limited generic request endpoints, provider-backed email delivery with an honest `unavailable` status when delivery is disabled, development-only code exposure, a login dialog for reset/verification flows, an unverified-email banner, and token-version session revocation after password reset.
 - Conversation membership lifecycle: active/removed membership status enforced on every conversation list, read and write; creator-only member additions; creator/admin removals with creator protection; immediate access revocation for removed members; re-add reactivation; audit events; and a Chatboard members panel with add/remove controls.
 - Realtime chat transport: optional WebSocket endpoint with token/tenant handshake, origin allow-listing, revocation checks, database re-checks before every write and delivery, REST-post broadcast, immediate close of removed members before the next delivery, and a 5-second REST polling fallback when `VITE_WS_URL` is unset (the production Vercel deployment uses polling).
+- Optional multi-instance chat backplane: when `REDIS_URL` is set, every API instance subscribes to a Redis pub/sub channel per conversation and publishes message frames there, so sockets attached to different instances receive the same event without duplicate local delivery; a failed publish falls back to in-process delivery, malformed events are ignored, the subscriber reconnects with capped exponential backoff, and member removal broadcasts a control-only `membership_sync` event that makes every instance re-check and close its own unauthorized sockets. With no `REDIS_URL` the backplane is a no-op and single-instance behaviour is unchanged.
 - Notification delivery retry worker: provider-independent retry scheduler with a conditional `pending`/`failed` → `processing` claim that prevents duplicate sends, exponential backoff with a configurable cap, attempt limits, stale-lock recovery for crashed workers, an admin/principal in-tenant dispatch route, and a token-guarded internal endpoint plus self-hosted CLI for scheduled drains. Retry timing is exposed as `next_attempt_at` on delivery rows.
 - English/Urdu localization with RTL: a source-keyed i18n dictionary with English fallback, document `lang`/`dir` switching, Urdu typography and RTL layout rules, a persisted per-user language preference (the school default applies only until the user chooses), and bilingual navigation, dashboard, authentication, settings, students, announcements, attendance and chatboard surfaces. A `check:i18n` script fails CI when a static UI string has no Urdu entry.
 
@@ -44,7 +45,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Complete role dashboards (localization foundation is in place).
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
-- Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments but need a shared backplane (for example Redis pub/sub) before running multiple API instances, and Vercel serverless keeps using REST polling.
+- Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments; multi-instance fan-out needs a provisioned Redis (`REDIS_URL`) plus one shared backplane, and Vercel serverless keeps using REST polling.
 - Malware scanning engine configuration in production (the adapter, ClamAV protocol client, fail-closed behaviour and rescan flow are implemented; deployments run with `ATTACHMENT_SCAN_PROVIDER=disabled` until a clamd endpoint is supplied, and existing `not_scanned` files stay downloadable unless re-scanned).
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
@@ -896,7 +897,7 @@ Local Vite was started with `VITE_WS_URL=ws://127.0.0.1:8000` and the backend at
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and Urdu translation of the remaining module bodies (navigation, dashboard, auth, settings, students, announcements, attendance and chatboard are bilingual);
 - complaint attachment overdue/escalation tracking (private storage, signed downloads, malware scanning, assignment/status history and internal notes are implemented);
-- Multi-instance realtime fan-out (the in-process WebSocket hub works for a single API instance; Vercel uses REST polling) and shared pub/sub (for example Redis) for horizontal scaling;
+- Multi-instance realtime operations (the optional Redis backplane is implemented, but production has no `REDIS_URL`, so it runs single-instance in-process; Vercel uses REST polling) and shared pub/sub for other workloads (for example queues and cache) for horizontal scaling;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery, provider adapters, retry worker and backoff are implemented; configured provider credentials and non-email recipient directories remain);
 - AI adapter, review workflow and safeguards (provider disabled/mock and human review implemented; real provider configuration and exam-result-based subject trends remain);
@@ -996,3 +997,23 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - Scanning remains disabled in production (no `ATTACHMENT_SCAN_*` variables are
   set), so uploads keep the historical `not_scanned` behaviour; enabling it
   requires a clamd endpoint and the deployment variables above.
+
+## Validation record — 2026-12-12 (Multi-instance chat backplane)
+
+- Backend pytest: **102 tests passed** (95 existing + 7 backplane tests). New
+  tests cover the disabled no-op default, `REDIS_URL` factory selection, two
+  independent instances receiving the same published frame, publish-failure
+  reporting, handler delivery through a real WebSocket, local fallback when
+  publishing fails, and a removed member being closed with `4403` on every
+  instance while the remaining member keeps receiving messages.
+- Lifespan wiring replaced the deprecated `on_event` startup/shutdown hooks, so
+  the suite runs without FastAPI deprecation warnings.
+- No default behaviour change: with `REDIS_URL` unset the backplane is a no-op,
+  `_chat_broadcast` performs the existing in-process delivery (duplicate frames
+  are only suppressed when a publish succeeds), and no Redis connection is
+  opened.
+- Known limitation: the publish path is best-effort. A publish that succeeds on
+  Redis but is lost before delivery (for example a subscriber reconnecting) is
+  not replayed; clients recover through the existing REST polling fallback and
+  conversation history.
+
