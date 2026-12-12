@@ -35,6 +35,11 @@ class Settings(BaseSettings):
     attachment_max_bytes: int = 2_000_000
     attachment_max_per_complaint: int = 10
     attachment_url_ttl_seconds: int = 300
+    attachment_scan_provider: str = "disabled"
+    attachment_scan_host: str = "127.0.0.1"
+    attachment_scan_port: int = 3310
+    attachment_scan_timeout_seconds: int = 10
+    attachment_scan_fail_closed: bool = True
     email_verification_ttl_minutes: int = 1440
     password_reset_ttl_minutes: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")

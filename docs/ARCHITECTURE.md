@@ -18,7 +18,7 @@ Start with a modular monolith. Extract services only when scaling or team bounda
 - Tenant-scoped guardian link verification (pending/verified/rejected/revoked) that gates the parent portal across attendance, finance, homework, exams and enrollments
 - Tenant-scoped teacher assignments (teacher/class/optional subject) with admin-only management, archived-row reactivation and per-teacher workspace rosters/workload
 - Tenant-scoped complaint lifecycle (assigned officers, internal notes versus parent replies, submitter reopening) and moderated suggestions with roadmap statuses, anonymous display and database-enforced one-vote-per-user
-- Private complaint attachments with content/extension/size validation, database storage, SHA-256 metadata, access checks on every download and short-lived HMAC-signed URLs
+- Private complaint attachments with content/extension/size validation, database storage, SHA-256 metadata, optional malware scanning (`disabled`/`mock`/`clamav`), access checks on every download and short-lived HMAC-signed URLs
 - Email verification and password reset hooks with single-use hashed codes, provider-backed email delivery, generic anti-enumeration responses, development-only code exposure and token-version session revocation after a reset
 - Admin-managed school user lifecycle (role/membership status, suspension and archiving, audited changes) with bulk CSV account import
 - Admin-only tenant-scoped audit log search with action/resource/actor/date/text filters, metadata redaction, paginated results and redacted CSV export

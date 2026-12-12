@@ -18,10 +18,11 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Class-based attendance with teacher/admin marking and parent/student read-only views
 - Role/tenant-aware API structure
 - Responsive dashboard/chat UI
-- English/Urdu language toggle foundation
+- English/Urdu language toggle with RTL layout
+- Opt-in attachment malware scanning (`disabled`/`mock`/`clamav`)
 - Database initialization and Docker deployment
 
-Not yet implemented: production-grade billing, payment gateway, exam/fee workflows, file scanning, push/SMS/WhatsApp delivery, advanced AI action execution, and complete audit/compliance workflows. These should be added incrementally with tests before production use.
+Not yet implemented: production-grade billing, payment gateway, exam/fee workflows, configured malware-scanning engine in production, push/SMS/WhatsApp delivery, advanced AI action execution, and complete audit/compliance workflows. These should be added incrementally with tests before production use.
 
 ## Quick start (Docker)
 1. Install Docker Desktop.
@@ -99,5 +100,5 @@ students can only read linked-child or self attendance.
 - Configure trusted origins explicitly with `CORS_ORIGINS`.
 - Registration and login are rate limited; new passwords require at least one letter and one digit.
 - Use `/api/v1/health` for liveness and `/api/v1/health/ready` for database readiness.
-- Still required before public launch: email verification, password reset, MFA, session revocation, audit logging, backup/restore drills, file malware scanning, and an external security review.
+- Still required before public launch: MFA, backup/restore drills, a configured clamd endpoint for malware scanning (the adapter and fail-closed flow are implemented but default to `disabled`), and an external security review.
 - The starter uses tenant-scoped queries in service functions. Extend this consistently to every new endpoint.

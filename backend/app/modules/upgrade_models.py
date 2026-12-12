@@ -147,6 +147,11 @@ class ComplaintAttachment(Base):
     scan_status: Mapped[str] = mapped_column(
         String(20), default="not_scanned"
     )
+    scan_engine: Mapped[str] = mapped_column(String(40), default="")
+    scan_detail: Mapped[str] = mapped_column(String(255), default="")
+    scanned_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     __table_args__ = (

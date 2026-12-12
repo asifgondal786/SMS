@@ -248,6 +248,8 @@ export default function App() {
   const [complaintAttachmentFile, setComplaintAttachmentFile] = useState(null);
   const [complaintAttachmentBusy, setComplaintAttachmentBusy] = useState(false);
   const [complaintAttachmentError, setComplaintAttachmentError] = useState('');
+  const [attachmentScanInfo, setAttachmentScanInfo] = useState(null);
+  const [attachmentScanBusy, setAttachmentScanBusy] = useState('');
   const [complaintNote, setComplaintNote] = useState('');
   const [complaintNoteVisibility, setComplaintNoteVisibility] = useState('internal');
   const [complaintStaff, setComplaintStaff] = useState([]);
@@ -2022,9 +2024,29 @@ export default function App() {
       const data = await request(`/api/v1/complaints/${complaintId}/attachments`);
       setComplaintAttachments(data.items || []);
       setComplaintAttachmentLimits(data);
+      try {
+        setAttachmentScanInfo(await request('/api/v1/attachments/scanning-status'));
+      } catch {
+        setAttachmentScanInfo(null);
+      }
     } catch (error) {
       setComplaintAttachmentError(error.message);
       setComplaintAttachments([]);
+    }
+  }
+  async function rescanComplaintAttachment(item) {
+    if (!complaintSelected) return;
+    setAttachmentScanBusy(item.id);
+    setComplaintAttachmentError('');
+    setComplaintNotice('');
+    try {
+      await request(`/api/v1/complaints/${complaintSelected.id}/attachments/${item.id}/scan`, {method: 'POST'});
+      setComplaintNotice('Attachment scanned.');
+      await loadComplaintAttachments(complaintSelected.id);
+    } catch (error) {
+      setComplaintAttachmentError(error.message);
+    } finally {
+      setAttachmentScanBusy('');
     }
   }
   async function uploadComplaintAttachment(event) {
@@ -3590,7 +3612,8 @@ export default function App() {
                 {complaintAttachmentError&&<div className="attendance-alert error" role="alert">{complaintAttachmentError}</div>}
                 <div className="academic-list">
                   {complaintAttachments.map(item=><article className="academic-card" key={item.id}>
-                    <div className="grow"><b>{item.filename} <span className={`status-pill ${item.scan_status==='not_scanned'?'archived':'active'}`}>{item.scan_status.replace('_',' ')}</span></b><small>{item.content_type} · {formatBytes(item.size_bytes)} · uploaded {item.created_at?new Date(item.created_at).toLocaleString(locale):''}</small></div>
+                    <div className="grow"><b>{item.filename} <span className={`status-pill ${item.scan_status==='clean'?'active':item.scan_status==='infected'?'overdue':'archived'}`}>{item.scan_status.replace('_',' ')}</span></b><small>{item.content_type} · {formatBytes(item.size_bytes)} · uploaded {item.created_at?new Date(item.created_at).toLocaleString(locale):''}{item.scan_engine?` · ${item.scan_engine}`:''}</small></div>
+                    {attachmentScanInfo?.available&&<button className="text-btn" disabled={attachmentScanBusy===item.id} onClick={()=>rescanComplaintAttachment(item)}>{attachmentScanBusy===item.id?'Scanning…':'Scan'}</button>}
                     <button className="outline-btn" onClick={()=>downloadComplaintAttachment(item)}>Download</button>
                   </article>)}
                   {!complaintAttachments.length&&<div className="empty small">No attachments yet.</div>}
@@ -3599,7 +3622,7 @@ export default function App() {
                   <label className="wide">Add attachment<input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={event=>setComplaintAttachmentFile(event.target.files?.[0]||null)} /></label>
                   <button className="primary" disabled={complaintAttachmentBusy||!complaintAttachmentFile}>{complaintAttachmentBusy?'Uploading…':'Upload attachment'}</button>
                 </form>}
-                <small>PDF, PNG, JPEG or WebP only · maximum {formatBytes(complaintAttachmentLimits?.max_bytes||2000000)} · up to {complaintAttachmentLimits?.max_per_complaint||10} files. Files are stored privately; no malware scanner is configured, so uploads are type- and size-checked only.</small>
+                <small>PDF, PNG, JPEG or WebP only · maximum {formatBytes(complaintAttachmentLimits?.max_bytes||2000000)} · up to {complaintAttachmentLimits?.max_per_complaint||10} files. Files are stored privately; {attachmentScanInfo?.available?`uploads are scanned for malware with ${attachmentScanInfo.provider} and infected files are rejected.`:'no malware scanner is configured, so uploads are type- and size-checked only.'}</small>
               </div>
               {reviewerRoles.includes(me?.role)&&['submitted','under_review','assigned','reopened'].includes(complaintSelected.status)&&<form className="academic-form" onSubmit={assignComplaint}>
                 <label>Assign to<select value={complaintAssignee} onChange={event=>setComplaintAssignee(event.target.value)} required><option value="">Select staff</option>{complaintStaff.map(staff=><option key={staff.id} value={staff.id}>{staff.full_name} · {staff.role}</option>)}{!complaintStaff.length&&<option value="">No staff accounts available</option>}</select></label>

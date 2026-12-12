@@ -71,6 +71,11 @@ Notification delivery retry scheduling (Alembic `019`):
 - `notification_deliveries.next_attempt_at` (indexed) — next eligible retry
   time; null means immediately eligible.
 
+Attachment malware scanning metadata (Alembic `020`):
+- `complaint_attachments.scan_engine` — scanner that produced the verdict.
+- `complaint_attachments.scan_detail` — signature/name or error summary.
+- `complaint_attachments.scanned_at` — timestamp of the last scan.
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -157,12 +162,13 @@ Core relationships:
 - `complaint_history` is the immutable status/assignment/action log. Rows with
   `action = internal_note` are manager-only; `action = reply` is parent-visible.
   The status transition graph is enforced by the API.
-- `complaint_attachments` (migration `016`) stores private file bytes with the
-  tenant, complaint, uploader, sanitised filename, detected content type, size,
-  SHA-256 digest, `scan_status` and timestamp. Access is re-checked against the
+- `complaint_attachments` (migration `016`, extended by `020`) stores private
+  file bytes with the tenant, complaint, uploader, sanitised filename, detected
+  content type, size, SHA-256 digest, `scan_status`, `scan_engine`,
+  `scan_detail`, `scanned_at` and timestamp. Access is re-checked against the
   complaint's visibility on every download; signed URLs expire after the
-  configured TTL. No malware scanner is configured, so `scan_status` is
-  `not_scanned`.
+  configured TTL. With scanning disabled (the default) `scan_status` stays
+  `not_scanned`; enabled scanners persist `clean`, `infected` or `error`.
 - `suggestions` stores category, title, body, anonymous display, moderation
   status, `published`, and the official `response`/`responded_at` fields added
   in migration `012`. Unpublished suggestions are manager-only.

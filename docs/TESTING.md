@@ -82,6 +82,12 @@ The current suite contains 85 tests:
   manager and assignee access, non-visible staff and cross-tenant denial,
   tampered/expired signatures, content/extension/size validation, attachment
   limits and audit records.
+- `test_attachment_scanning.py` — disabled-provider defaults, clean scans with
+  engine/timestamp metadata, infected upload rejection and audit without a
+  stored row, fail-closed and fail-open scanner errors, download blocking for
+  quarantined/uncleared files, re-scan permissions and tenant isolation, the
+  scanning-status endpoint, provider factory selection, and the clamd
+  `zINSTREAM` protocol against a fake daemon for `OK`/`FOUND` verdicts.
 - `test_auth_tokens.py` - email verification and password reset request/confirm
   flows, generic unknown-account responses, mock email delivery, one-time code
   use, expiry, password strength, reset-triggered access-token revocation and

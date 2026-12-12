@@ -774,9 +774,23 @@ Attachments are private and access-checked on every request.
   verifies the tenant, complaint visibility, expiry and HMAC signature before
   returning the bytes with `Content-Disposition: attachment`,
   `Cache-Control: private, no-store` and `X-Content-Type-Options: nosniff`.
-- Files are stored privately in the database and identified by SHA-256. No
-  malware scanner is configured, so `scan_status` remains `not_scanned` and the
-  UI labels it honestly; uploads are content-type, extension and size checked.
+  Quarantined (`infected`) and uncleared (`error` while fail-closed) rows return
+  `409` instead of the file.
+- Files are stored privately in the database and identified by SHA-256.
+- GET `/api/v1/attachments/scanning-status` reports the configured scanner
+  (`provider`, `available`, `fail_closed`) and the attachment size limit.
+- Malware scanning is opt-in via `ATTACHMENT_SCAN_PROVIDER` (`disabled` by
+  default, or `mock`/`clamav`). When a scanner is enabled, uploads are scanned
+  before storage: clean files are marked `clean`, infected files get `422` and
+  are never stored (audited as `complaint.attachment_rejected`), and scanner
+  failures return `503` while `ATTACHMENT_SCAN_FAIL_CLOSED=true` (the default).
+- POST `/api/v1/complaints/{id}/attachments/{attachment_id}/scan` re-scans a
+  stored file (submitter, assignee or manager). It returns the updated metadata
+  and audits `complaint.attachment_scanned`, plus
+  `complaint.attachment_quarantined` when the verdict is `infected`.
+- Attachments expose `scan_status`, `scan_engine`, `scan_detail` and
+  `scanned_at`. With scanning disabled, `scan_status` remains `not_scanned`;
+  uploads are still content-type, extension and size checked.
 - Successful uploads are audited as `complaint.attachment_added` without logging
   the file body or name.
 

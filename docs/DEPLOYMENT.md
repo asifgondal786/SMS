@@ -26,6 +26,10 @@ if desired):
 - `NOTIFICATION_MAX_ATTEMPTS`, `NOTIFICATION_RETRY_BASE_SECONDS`, `NOTIFICATION_RETRY_MAX_SECONDS`, `NOTIFICATION_LOCK_SECONDS` (optional; retry tuning)
 - `NOTIFICATION_WORKER_TOKEN` (optional; enables the internal dispatch endpoint only when set)
 - `NOTIFICATION_WORKER_INTERVAL_SECONDS`, `NOTIFICATION_DISPATCH_LIMIT` (optional; worker CLI tuning)
+- `ATTACHMENT_MAX_BYTES`, `ATTACHMENT_MAX_PER_COMPLAINT`, `ATTACHMENT_URL_TTL_SECONDS` (optional; attachment limits)
+- `ATTACHMENT_SCAN_PROVIDER` (optional; default `disabled`; one of `mock`, `clamav`)
+- `ATTACHMENT_SCAN_HOST`, `ATTACHMENT_SCAN_PORT`, `ATTACHMENT_SCAN_TIMEOUT_SECONDS` (optional; clamd connection)
+- `ATTACHMENT_SCAN_FAIL_CLOSED` (optional; default `true`; rejects uploads with `503` when the scanner is unreachable)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -101,7 +105,7 @@ alembic upgrade head
 alembic heads
 ```
 
-The current head is `019`. Migration `004` adds `attendance_corrections` and
+The current head is `020`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -129,7 +133,9 @@ complaint and uploader indexes; migration `017` adds `users.email_verified`,
 password reset; migration `018` adds the active/removed conversation-membership
 lifecycle (`role_in_group`, `added_by`, `joined_at`, `status`, `removed_at`,
 `removed_by`); migration `019` adds `notification_deliveries.next_attempt_at`
-and its index for the retry scheduler.
+and its index for the retry scheduler; migration `020` adds
+`complaint_attachments.scan_engine`, `scan_detail` and `scanned_at` for the
+attachment malware scanner.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 
@@ -164,6 +170,30 @@ workers cannot send the same row twice. Failures retry with exponential backoff
 `NOTIFICATION_RETRY_MAX_SECONDS`) until `NOTIFICATION_MAX_ATTEMPTS`; a
 `processing` row left by a crashed worker is recovered to `failed` after
 `NOTIFICATION_LOCK_SECONDS` (minimum 30) and becomes eligible again.
+
+## Attachment malware scanning
+
+Upload scanning is also opt-in. With `ATTACHMENT_SCAN_PROVIDER=disabled` (the
+default), uploads keep `scan_status = not_scanned` and no network call is made.
+To enable it:
+
+- `ATTACHMENT_SCAN_PROVIDER=clamav` with `ATTACHMENT_SCAN_HOST` and
+  `ATTACHMENT_SCAN_PORT` pointing at a clamd daemon (the API speaks the clamd
+  `zINSTREAM` protocol over TCP; run clamd on a private network, not the public
+  internet).
+- `ATTACHMENT_SCAN_PROVIDER=mock` for local workflow checks; files containing the
+  EICAR marker are reported as infected and no real engine is contacted.
+- `ATTACHMENT_SCAN_FAIL_CLOSED=true` (default) returns `503` and stores nothing
+  when the scanner is unreachable. Set it to `false` only if storing
+  `error`-status files is acceptable; such rows are blocked from download while
+  fail-closed is enabled.
+
+Infected uploads are rejected with `422` and audited as
+`complaint.attachment_rejected`. Existing `not_scanned` rows remain
+downloadable until an authorised user re-scans them with
+`POST /api/v1/complaints/{id}/attachments/{attachment_id}/scan`; a positive
+verdict sets `infected`, audits `complaint.attachment_quarantined` and blocks
+the signed download URL with `409`.
 
 ## Deployment and automatic CI/CD
 

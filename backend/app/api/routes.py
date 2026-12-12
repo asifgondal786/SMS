@@ -140,6 +140,12 @@ from app.modules.notification_delivery import (
 )
 from app.modules.chat_realtime import ChatConnection, chat_realtime
 from app.modules.notification_worker import dispatch_due_deliveries
+from app.modules.attachment_scan import (
+    ScanError,
+    ScanResult,
+    get_scan_provider,
+    scanning_status,
+)
 from datetime import date, datetime, time, timedelta, timezone
 import secrets
 from zoneinfo import ZoneInfo
@@ -2917,6 +2923,9 @@ def _attachment_metadata(
         "size_bytes": row.size_bytes,
         "sha256": row.sha256,
         "scan_status": row.scan_status,
+        "scan_engine": row.scan_engine or "",
+        "scan_detail": row.scan_detail or "",
+        "scanned_at": row.scanned_at.isoformat() if row.scanned_at else None,
         "uploaded_by": row.uploaded_by,
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "download_url": (
@@ -2925,6 +2934,29 @@ def _attachment_metadata(
         ),
         "expires_at": expires,
     }
+
+
+async def _run_attachment_scan(content: bytes) -> ScanResult:
+    provider = get_scan_provider()
+    if not provider.available:
+        return ScanResult(status="not_scanned")
+    try:
+        return await run_in_threadpool(provider.scan, content)
+    except ScanError:
+        if settings.attachment_scan_fail_closed:
+            raise HTTPException(
+                503, "Attachment scanning is unavailable; try again later"
+            )
+        return ScanResult(
+            status="error", engine=provider.name, detail="Scanner unavailable"
+        )
+
+
+@router.get("/attachments/scanning-status")
+def attachment_scanning_status(ctx=Depends(current_context)):
+    data = scanning_status()
+    data["max_bytes"] = settings.attachment_max_bytes
+    return data
 
 
 @router.get("/complaints/{complaint_id}/attachments")
@@ -2997,6 +3029,22 @@ async def upload_complaint_attachment(
         raise HTTPException(
             422, "File extension does not match the detected file type"
         )
+    scan = await _run_attachment_scan(content)
+    if scan.infected:
+        _write_audit(
+            db,
+            ctx,
+            "complaint.attachment_rejected",
+            "complaint",
+            complaint.id,
+            {
+                "reason": "malware_detected",
+                "content_type": content_type,
+                "engine": scan.engine,
+            },
+        )
+        db.commit()
+        raise HTTPException(422, "Attachment failed malware scanning")
     attachment = ComplaintAttachment(
         tenant_id=ctx["tenant_id"],
         complaint_id=complaint.id,
@@ -3005,7 +3053,14 @@ async def upload_complaint_attachment(
         content_type=content_type,
         size_bytes=len(content),
         sha256=hashlib.sha256(content).hexdigest(),
-        scan_status="not_scanned",
+        scan_status=scan.status,
+        scan_engine=scan.engine,
+        scan_detail=scan.detail,
+        scanned_at=(
+            datetime.now(timezone.utc)
+            if scan.status in ("clean", "error")
+            else None
+        ),
         content=content,
     )
     db.add(attachment)
@@ -3015,8 +3070,70 @@ async def upload_complaint_attachment(
         "complaint.attachment_added",
         "complaint",
         complaint.id,
-        {"content_type": content_type, "size_bytes": len(content)},
+        {
+            "content_type": content_type,
+            "size_bytes": len(content),
+            "scan_status": scan.status,
+            "scan_engine": scan.engine,
+        },
     )
+    db.commit()
+    db.refresh(attachment)
+    expires = int(datetime.now(timezone.utc).timestamp()) + (
+        settings.attachment_url_ttl_seconds
+    )
+    return _attachment_metadata(attachment, expires)
+
+
+@router.post(
+    "/complaints/{complaint_id}/attachments/{attachment_id}/scan"
+)
+async def rescan_complaint_attachment(
+    complaint_id: str,
+    attachment_id: str,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    complaint = _complaint_or_404(complaint_id, ctx, db)
+    if not _attachment_can_manage(complaint, ctx):
+        raise HTTPException(
+            403, "Only the submitter, assignee or a manager can scan files"
+        )
+    attachment = db.query(ComplaintAttachment).filter(
+        ComplaintAttachment.id == attachment_id,
+        ComplaintAttachment.tenant_id == ctx["tenant_id"],
+        ComplaintAttachment.complaint_id == complaint.id,
+    ).first()
+    if not attachment:
+        raise HTTPException(404, "Attachment not found")
+    if not get_scan_provider().available:
+        raise HTTPException(409, "Attachment scanning is not configured")
+    scan = await _run_attachment_scan(attachment.content)
+    attachment.scan_status = scan.status
+    attachment.scan_engine = scan.engine
+    attachment.scan_detail = scan.detail
+    attachment.scanned_at = datetime.now(timezone.utc)
+    _write_audit(
+        db,
+        ctx,
+        "complaint.attachment_scanned",
+        "complaint",
+        complaint.id,
+        {
+            "attachment_id": attachment.id,
+            "status": scan.status,
+            "engine": scan.engine,
+        },
+    )
+    if scan.infected:
+        _write_audit(
+            db,
+            ctx,
+            "complaint.attachment_quarantined",
+            "complaint",
+            complaint.id,
+            {"attachment_id": attachment.id, "engine": scan.engine},
+        )
     db.commit()
     db.refresh(attachment)
     expires = int(datetime.now(timezone.utc).timestamp()) + (
@@ -3050,6 +3167,15 @@ def download_complaint_attachment(
     expected = _attachment_signature(complaint.id, attachment.id, expires)
     if not hmac.compare_digest(signature, expected):
         raise HTTPException(403, "Invalid download signature")
+    if attachment.scan_status == "infected":
+        raise HTTPException(
+            409, "Attachment is quarantined after a malware scan"
+        )
+    if (
+        settings.attachment_scan_fail_closed
+        and attachment.scan_status == "error"
+    ):
+        raise HTTPException(409, "Attachment is not cleared for download")
     fallback = attachment.filename.replace('"', "")
     headers = {
         "Content-Disposition": (

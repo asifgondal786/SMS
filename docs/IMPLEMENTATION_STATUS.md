@@ -31,7 +31,8 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - School settings: tenant-scoped timezone, default language, future-attendance policy, complaint SLA and complaint-rejection policy, readable by any member and editable through `school.settings.update` (admin or delegated), with audited updates, enforced attendance/complaint rules, overdue badges and a Settings screen.
 - Custom roles and permission matrix: admin-only role listing, custom role creation/rename/delete, per-role permission editing from the catalogue, protected `school_admin` role, user-role assignment/removal with self and admin-role guards, effective permissions that union legacy roles, assigned roles and delegations, audited changes, and a Roles screen.
 - Parent feedback surveys: manager-created draft/open/closed surveys with configurable anonymity, one parent response per survey, keyed anonymous deduplication, manager-only response counts/averages/distribution/comments, anonymity locked after responses, delete guarded by responses, audited survey changes and a Feedback screen for managers and parents.
-- Private complaint attachments: submitter/assignee/manager uploads with magic-byte content detection plus matching extension, configurable size and per-complaint limits, database-private storage with SHA-256 metadata, honest `not_scanned` status, access re-checked on every download, short-lived HMAC-signed URLs, and an Attachments panel on the Complaints screen.
+- Private complaint attachments: submitter/assignee/manager uploads with magic-byte content detection plus matching extension, configurable size and per-complaint limits, database-private storage with SHA-256 metadata, optional malware scanning with `clean`/`infected`/`not_scanned` status, access re-checked on every download, short-lived HMAC-signed URLs, and an Attachments panel on the Complaints screen.
+- Attachment malware scanning adapter: provider-independent scanner with `disabled` (default), deterministic `mock`, and a `clamav` client that streams files to clamd over TCP; infected uploads are rejected and audited, scanner outages fail closed by default, stored files can be re-scanned on demand, `infected`/uncleared rows are blocked from download, an admin-visible scanning-status endpoint, and `scan_engine`/`scan_detail`/`scanned_at` metadata on every attachment.
 - Email verification and password reset: single-use hashed codes with expiry, rate-limited generic request endpoints, provider-backed email delivery with an honest `unavailable` status when delivery is disabled, development-only code exposure, a login dialog for reset/verification flows, an unverified-email banner, and token-version session revocation after password reset.
 - Conversation membership lifecycle: active/removed membership status enforced on every conversation list, read and write; creator-only member additions; creator/admin removals with creator protection; immediate access revocation for removed members; re-add reactivation; audit events; and a Chatboard members panel with add/remove controls.
 - Realtime chat transport: optional WebSocket endpoint with token/tenant handshake, origin allow-listing, revocation checks, database re-checks before every write and delivery, REST-post broadcast, immediate close of removed members before the next delivery, and a 5-second REST polling fallback when `VITE_WS_URL` is unset (the production Vercel deployment uses polling).
@@ -44,7 +45,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
 - Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments but need a shared backplane (for example Redis pub/sub) before running multiple API instances, and Vercel serverless keeps using REST polling.
-- Malware scanning for uploaded files (complaint attachments already use type/extension/size validation and private storage).
+- Malware scanning engine configuration in production (the adapter, ClamAV protocol client, fail-closed behaviour and rescan flow are implemented; deployments run with `ATTACHMENT_SCAN_PROVIDER=disabled` until a clamd endpoint is supplied, and existing `not_scanned` files stay downloadable unless re-scanned).
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 
@@ -894,7 +895,7 @@ Local Vite was started with `VITE_WS_URL=ws://127.0.0.1:8000` and the backend at
 
 The project contains working MVP foundations and first-stage domain APIs, but it is not complete against all acceptance criteria. Remaining work includes:
 - complete role dashboards and Urdu translation of the remaining module bodies (navigation, dashboard, auth, settings, students, announcements, attendance and chatboard are bilingual);
-- complaint attachment malware scanning and overdue/escalation tracking (private attachment storage, signed downloads, assignment/status history and internal notes are implemented);
+- complaint attachment overdue/escalation tracking (private storage, signed downloads, malware scanning, assignment/status history and internal notes are implemented);
 - Multi-instance realtime fan-out (the in-process WebSocket hub works for a single API instance; Vercel uses REST polling) and shared pub/sub (for example Redis) for horizontal scaling;
 - CSV imports for academic data (campuses, sessions, classes and enrollments are implemented) and per-class enforcement of attendance/homework/exam permissions (teacher assignments and workspace are implemented, but those other modules still use role-level staff access);
 - complete attendance corrections and notification idempotency (in-app delivery, provider adapters, retry worker and backoff are implemented; configured provider credentials and non-email recipient directories remain);
@@ -952,3 +953,32 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   - zero console errors during the EN↔UR toggle and screen traversal.
 - Known limitation: the module bodies listed above still render English labels;
   only the covered screens are fully bilingual.
+
+## Validation record — 2026-12-11 (Attachment Malware Scanning)
+
+- Backend pytest: **95 tests passed** (85 existing + 10 scanning tests). New
+  tests cover the disabled default, clean scans (engine and timestamp recorded,
+  download allowed), infected-upload rejection with an audit event and no stored
+  row, fail-closed scanner errors (`503`), fail-open errors (`error` status,
+  download then blocked once fail-closed is restored), re-scan quarantine of a
+  stored file with the `complaint.attachment_quarantined` audit event, rescan
+  permissions/tenant isolation and disabled-scanner rejection, provider factory
+  selection, and the clamd `zINSTREAM` wire protocol against a fake daemon for
+  both `OK` and `FOUND` verdicts.
+- Migration `020` adds `scan_engine`, `scan_detail` and `scanned_at` to
+  `complaint_attachments`; the local QA database was upgraded from `019` to
+  `020` successfully.
+- Local end-to-end smoke with `ATTACHMENT_SCAN_PROVIDER=mock`:
+  `GET /api/v1/attachments/scanning-status` → `available: true`;
+  a clean PDF upload → `200` with `scan_status: clean` and `scan_engine: mock`;
+  an EICAR-marked PDF → `422 "Attachment failed malware scanning"` with no row
+  stored; the clean file downloaded (`200`); re-scan returned `clean`; the
+  rejection audit entry existed.
+- Local browser QA on the Complaints screen: the attachment badge shows
+  `Clean` with the engine, the `Scan` action reports "Attachment scanned." and
+  the privacy note switches from "no malware scanner is configured" to
+  "uploads are scanned for malware with mock and infected files are rejected."
+  Zero console errors.
+- No default behaviour change: with `ATTACHMENT_SCAN_PROVIDER=disabled` uploads
+  keep `scan_status: not_scanned`, no network call is made and downloads behave
+  exactly as before.
