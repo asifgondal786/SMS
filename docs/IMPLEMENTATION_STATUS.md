@@ -1017,3 +1017,15 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   not replayed; clients recover through the existing REST polling fallback and
   conversation history.
 
+### Production smoke — 2026-12-12 (Multi-instance chat backplane)
+
+- The Git push to `main` auto-deployed the backend; `/api/v1/health` and
+  `/api/v1/health/ready` return `200` and `/api/docs` returns `404`.
+- Production has no `REDIS_URL`, so the backplane is the no-op default and the
+  API keeps the existing in-process behaviour; the frontend bundle is unchanged
+  (`index-Sv4xoRSS.js`) because this change is backend-only.
+- Enabling multi-instance fan-out requires a Redis URL on every self-hosted API
+  instance (`REDIS_URL`); Vercel serverless continues to use REST polling and
+  does not host long-lived WebSockets.
+
+
