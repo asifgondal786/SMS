@@ -282,3 +282,55 @@ class AssistantProposalCreate(BaseModel):
 
 class AssistantDecision(BaseModel):
     note: str = Field(default="", max_length=1000)
+
+
+class SubscriptionPlanCreate(BaseModel):
+    code: str = Field(
+        min_length=2, max_length=40, pattern=r"^[a-z0-9][a-z0-9_-]*$"
+    )
+    name: str = Field(min_length=2, max_length=120)
+    description: str = Field(default="", max_length=1000)
+    price_cents: int = Field(default=0, ge=0, le=100_000_000)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    interval: Literal["month", "year", "none"] = "month"
+    max_students: int | None = Field(default=None, ge=0, le=10_000_000)
+    max_staff: int | None = Field(default=None, ge=0, le=1_000_000)
+    features: list[str] = Field(default_factory=list)
+    is_active: bool = True
+    sort_order: int = Field(default=0, ge=0, le=10_000)
+
+
+class SubscriptionPlanUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=120)
+    description: str | None = Field(default=None, max_length=1000)
+    price_cents: int | None = Field(default=None, ge=0, le=100_000_000)
+    currency: str | None = Field(default=None, min_length=3, max_length=3)
+    interval: Literal["month", "year", "none"] | None = None
+    max_students: int | None = Field(default=None, ge=0, le=10_000_000)
+    max_staff: int | None = Field(default=None, ge=0, le=1_000_000)
+    features: list[str] | None = None
+    is_active: bool | None = None
+    sort_order: int | None = Field(default=None, ge=0, le=10_000)
+
+
+class TenantSubscriptionUpdate(BaseModel):
+    plan_code: str = Field(min_length=1, max_length=40)
+    status: Literal["trial", "active", "past_due", "cancelled"] = "active"
+    current_period_start: datetime | None = None
+    current_period_end: datetime | None = None
+    trial_ends_at: datetime | None = None
+    cancel_at_period_end: bool = False
+    note: str = Field(default="", max_length=500)
+
+
+class BillingInvoiceCreate(BaseModel):
+    tenant_id: str = Field(min_length=1, max_length=36)
+    amount_cents: int = Field(ge=1, le=100_000_000)
+    currency: str = Field(default="USD", min_length=3, max_length=3)
+    period_start: datetime | None = None
+    period_end: datetime | None = None
+    due_date: datetime | None = None
+
+
+class BillingCheckoutRequest(BaseModel):
+    plan_code: str = Field(min_length=1, max_length=40)

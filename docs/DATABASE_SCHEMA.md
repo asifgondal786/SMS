@@ -76,6 +76,15 @@ Attachment malware scanning metadata (Alembic `020`):
 - `complaint_attachments.scan_detail` — signature/name or error summary.
 - `complaint_attachments.scanned_at` — timestamp of the last scan.
 
+Permission-controlled assistant action table (Alembic `021`):
+- assistant_action_proposals
+
+SaaS plans and billing tables (Alembic `022`):
+- subscription_plans
+- tenant_subscriptions
+- billing_invoices
+- billing_events
+
 Core relationships:
 - Tenant has many memberships, students, classes and conversations.
 - User has many tenant memberships.
@@ -202,12 +211,31 @@ Core relationships:
   CSV exports. Membership status (`active`/`suspended`/`archived`) is the access
   gate used by the authentication dependency, so status changes take effect on
   the next request.
+- `subscription_plans` is the global plan catalogue (not tenant-scoped): code,
+  name, price/currency/interval, optional `max_students`/`max_staff` limits,
+  feature list, active flag and sort order. Migration `022` seeds `free`,
+  `starter` and `growth`, and the API also seeds them lazily.
+- `tenant_subscriptions` stores at most one current subscription per tenant
+  (`uq_subscription_tenant`) with plan, status
+  (`trial`/`active`/`past_due`/`cancelled`), provider, external reference,
+  period/trial dates, `cancel_at_period_end`, creating operator and timestamps.
+  A missing subscription, or a `cancelled` one, falls back to the `free` plan.
+- `billing_invoices` stores manual platform invoices with a unique
+  `(tenant_id, number)` pair, amount/currency, `open`/`paid`/`void` status,
+  period/due/paid timestamps and the creating operator. Only open invoices can
+  be marked paid or voided.
+- `billing_events` is the append-only billing audit trail
+  (`subscription.created`/`updated`, `invoice.created`/`paid`/`voided`,
+  `checkout.session_created`) with tenant, subscription, provider, JSON payload
+  and timestamp. Tenant usage counts come from active students and active staff
+  memberships; enforcement is opt-in via `BILLING_ENFORCEMENT`.
 
 Tenant-scoped tables carry tenant_id. Production expansion should add:
 sections as first-class records, attendance_sessions,
 invoice_items, payment_allocations, multi-currency ledger settlement,
 notification_deliveries history retention, files, consent_records,
-subscriptions and AI action records.
+provider payment/renewal synchronisation, proration and dunning records and
+AI action records.
 
 Use UUID primary keys, whole currency units stored as integers for the MVP fee
 ledger (documented multi-currency limitation), timezone-aware timestamps,

@@ -31,6 +31,10 @@ if desired):
 - `ATTACHMENT_SCAN_HOST`, `ATTACHMENT_SCAN_PORT`, `ATTACHMENT_SCAN_TIMEOUT_SECONDS` (optional; clamd connection)
 - `ATTACHMENT_SCAN_FAIL_CLOSED` (optional; default `true`; rejects uploads with `503` when the scanner is unreachable)
 - `REDIS_URL` (optional; enables the shared chat pub/sub backplane for multi-instance API deployments; omit on Vercel serverless)
+- `BILLING_ENFORCEMENT` (optional; default `true`; plan student/staff limit checks)
+- `BILLING_PROVIDER` (optional; default `disabled`; `mock` only for tests/local QA)
+- `BILLING_CURRENCY` (optional; default `USD`)
+- `PLATFORM_ADMIN_EMAILS` (optional; comma-separated cross-tenant platform administrators; leave blank to keep the Platform control plane unavailable)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every

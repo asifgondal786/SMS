@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star, Bot } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star, Bot, CreditCard, Landmark } from 'lucide-react';
 import { STORAGE_KEY, localeOf, translate } from './i18n';
 
 const API = import.meta.env.VITE_API_URL ?? '';
@@ -33,6 +33,7 @@ const nav = [
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
   ['Feedback', Star],
   ['Assistant', Bot],
+  ['Billing', CreditCard], ['Platform', Landmark],
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const allRoles = ['school_admin', 'principal', 'teacher', 'parent', 'student', 'accountant', 'receptionist'];
@@ -57,6 +58,8 @@ const navRoles = {
   Suggestions: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
   Feedback: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
   Assistant: ['school_admin', 'principal', 'teacher'],
+  Billing: ['school_admin', 'principal', 'accountant'],
+  Platform: allRoles,
   Finance: ['school_admin', 'principal', 'accountant'],
   Chatboard: allRoles
 };
@@ -129,6 +132,20 @@ export default function App() {
   const [assistantAction, setAssistantAction] = useState('announcement_draft');
   const [assistantInstruction, setAssistantInstruction] = useState('');
   const [assistantParams, setAssistantParams] = useState({});
+  const [billingSummary, setBillingSummary] = useState(null);
+  const [billingPlans, setBillingPlans] = useState([]);
+  const [billingInvoices, setBillingInvoices] = useState([]);
+  const [billingBusy, setBillingBusy] = useState(false);
+  const [billingError, setBillingError] = useState('');
+  const [billingNotice, setBillingNotice] = useState('');
+  const [platformTenants, setPlatformTenants] = useState([]);
+  const [platformPlans, setPlatformPlans] = useState([]);
+  const [platformInvoices, setPlatformInvoices] = useState([]);
+  const [platformBusy, setPlatformBusy] = useState(false);
+  const [platformError, setPlatformError] = useState('');
+  const [platformNotice, setPlatformNotice] = useState('');
+  const [platformForm, setPlatformForm] = useState({ tenant_id: '', plan_code: '', status: 'active', note: '' });
+  const [platformInvoiceForm, setPlatformInvoiceForm] = useState({ tenant_id: '', amount: '' });
   const [chats, setChats] = useState([]);
   const [selectedChat, setSelectedChat] = useState(null);
   const [chatMembers, setChatMembers] = useState([]);
@@ -468,7 +485,10 @@ export default function App() {
   useEffect(() => {
     if (!token || !me?.role) return;
     if (active !== 'Settings') {
-      const allowed = nav.filter(([name]) => navRoles[name]?.includes(me.role)).map(([name]) => name);
+      const allowed = nav
+        .filter(([name]) => navRoles[name]?.includes(me.role))
+        .filter(([name]) => name !== 'Platform' || me?.is_platform_admin)
+        .map(([name]) => name);
       if (!allowed.includes(active)) setActive('Overview');
     }
   }, [me?.role, active]);
@@ -486,6 +506,14 @@ export default function App() {
     if (!token || !me?.role || active !== 'Assistant') return;
     loadAssistant();
   }, [token, me?.role, active]);
+  useEffect(() => {
+    if (!token || !me?.role || active !== 'Billing') return;
+    loadBilling();
+  }, [token, me?.role, active]);
+  useEffect(() => {
+    if (!token || !me?.role || active !== 'Platform' || !me.is_platform_admin) return;
+    loadPlatform();
+  }, [token, me?.role, active, me?.is_platform_admin]);
   useEffect(() => {
     if (!token || active !== 'Attendance' || !me?.role) return undefined;
     let cancelled = false;
@@ -3073,6 +3101,148 @@ export default function App() {
       setAssistantBusy(false);
     }
   }
+  async function loadBilling() {
+    if (!token || !me?.role) return;
+    setBillingBusy(true);
+    setBillingError('');
+    try {
+      const [summary, plans, invoices] = await Promise.all([
+        request('/api/v1/billing/plan'),
+        request('/api/v1/billing/plans'),
+        request('/api/v1/billing/invoices?limit=50')
+      ]);
+      setBillingSummary(summary);
+      setBillingPlans(plans.items || []);
+      setBillingInvoices(invoices.items || []);
+    } catch (error) {
+      setBillingError(error.message);
+    } finally {
+      setBillingBusy(false);
+    }
+  }
+  async function startBillingCheckout(planCode) {
+    setBillingBusy(true);
+    setBillingError('');
+    setBillingNotice('');
+    try {
+      const result = await request('/api/v1/billing/checkout', {
+        method: 'POST',
+        body: JSON.stringify({ plan_code: planCode })
+      });
+      setBillingNotice(result.message || 'Checkout started.');
+    } catch (error) {
+      setBillingError(error.message);
+    } finally {
+      setBillingBusy(false);
+    }
+  }
+  async function loadPlatform() {
+    if (!token || !me?.is_platform_admin) return;
+    setPlatformBusy(true);
+    setPlatformError('');
+    try {
+      const [tenants, plans, invoices] = await Promise.all([
+        request('/api/v1/platform/tenants'),
+        request('/api/v1/platform/plans'),
+        request('/api/v1/platform/invoices?limit=100')
+      ]);
+      const tenantItems = tenants.items || [];
+      const planItems = plans.items || [];
+      setPlatformTenants(tenantItems);
+      setPlatformPlans(planItems);
+      setPlatformInvoices(invoices.items || []);
+      setPlatformForm(current => ({
+        tenant_id: current.tenant_id || tenantItems[0]?.id || '',
+        plan_code: current.plan_code || (planItems.find(item => item.code === 'starter')?.code || planItems[0]?.code || ''),
+        status: current.status || 'active',
+        note: current.note || ''
+      }));
+      setPlatformInvoiceForm(current => ({
+        tenant_id: current.tenant_id || tenantItems[0]?.id || '',
+        amount: current.amount || ''
+      }));
+    } catch (error) {
+      setPlatformError(error.message);
+    } finally {
+      setPlatformBusy(false);
+    }
+  }
+  async function savePlatformSubscription(event) {
+    event.preventDefault();
+    if (!platformForm.tenant_id || !platformForm.plan_code) return;
+    setPlatformBusy(true);
+    setPlatformError('');
+    setPlatformNotice('');
+    try {
+      await request(`/api/v1/platform/tenants/${platformForm.tenant_id}/subscription`, {
+        method: 'POST',
+        body: JSON.stringify({
+          plan_code: platformForm.plan_code,
+          status: platformForm.status,
+          note: platformForm.note
+        })
+      });
+      setPlatformNotice('Subscription updated.');
+      await loadPlatform();
+    } catch (error) {
+      setPlatformError(error.message);
+    } finally {
+      setPlatformBusy(false);
+    }
+  }
+  async function createPlatformInvoice(event) {
+    event.preventDefault();
+    const amount = Math.round(Number(platformInvoiceForm.amount) * 100);
+    if (!platformInvoiceForm.tenant_id || !Number.isFinite(amount) || amount <= 0) return;
+    setPlatformBusy(true);
+    setPlatformError('');
+    setPlatformNotice('');
+    try {
+      await request('/api/v1/platform/invoices', {
+        method: 'POST',
+        body: JSON.stringify({
+          tenant_id: platformInvoiceForm.tenant_id,
+          amount_cents: amount,
+          currency: 'USD'
+        })
+      });
+      setPlatformInvoiceForm(current => ({ ...current, amount: '' }));
+      setPlatformNotice('Invoice created.');
+      await loadPlatform();
+    } catch (error) {
+      setPlatformError(error.message);
+    } finally {
+      setPlatformBusy(false);
+    }
+  }
+  async function markPlatformInvoicePaid(invoiceId) {
+    setPlatformBusy(true);
+    setPlatformError('');
+    setPlatformNotice('');
+    try {
+      await request(`/api/v1/platform/invoices/${invoiceId}/mark-paid`, { method: 'POST' });
+      setPlatformNotice('Invoice marked paid.');
+      await loadPlatform();
+    } catch (error) {
+      setPlatformError(error.message);
+    } finally {
+      setPlatformBusy(false);
+    }
+  }
+  async function voidPlatformInvoice(invoiceId) {
+    setPlatformBusy(true);
+    setPlatformError('');
+    setPlatformNotice('');
+    try {
+      await request(`/api/v1/platform/invoices/${invoiceId}/void`, { method: 'POST' });
+      setPlatformNotice('Invoice voided.');
+      await loadPlatform();
+    } catch (error) {
+      setPlatformError(error.message);
+    } finally {
+      setPlatformBusy(false);
+    }
+  }
   function updateAssistantParam(key, value) {
     setAssistantParams(previous => ({ ...previous, [key]: value }));
   }
@@ -3167,7 +3337,10 @@ export default function App() {
   );
   const guardianPendingCount = guardianLinks.filter(item => item.verification_status === 'pending').length;
   const activeSession = academicSessions.find(item => item.status === 'active');
-  const visibleNav = nav.filter(([name]) => !me?.role || navRoles[name]?.includes(me.role));
+  const visibleNav = nav.filter(([name]) =>
+    (!me?.role || navRoles[name]?.includes(me.role)) &&
+    (name !== 'Platform' || !!me?.is_platform_admin)
+  );
   const quickAction = me?.role ? quickActionFor(me.role) : 'Students';
   const dashboardCards = dashboard?.cards || [];
   const dashboardPanels = dashboard?.panels || [];
@@ -3189,6 +3362,8 @@ export default function App() {
   const assistantEligible = assistantActions.filter(action => action.can_request);
   const assistantCanApprove = code => !!assistantActions.find(action => action.code === code && action.can_approve);
   const assistantSelected = assistantActions.find(action => action.code === assistantAction);
+  const billingCanUpgrade = me?.role === 'school_admin';
+  const platformTenantName = tenantId => platformTenants.find(tenant => tenant.id === tenantId)?.name || tenantId;
 
   return <div className={rtl ? 'app rtl' : 'app'}>
     <a className="skip-link" href="#main-content">{t('Skip to main content')}</a>
@@ -4157,8 +4332,107 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Billing'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><CreditCard size={30}/><b>{t('Sign in to view billing.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
+            {billingError&&<div className="attendance-alert error" role="alert">{billingError}</div>}
+            {billingNotice&&<div className="attendance-alert success" role="status">{t(billingNotice)}</div>}
+            <div className="panel-head"><div><h3>{t('Billing')}</h3><p>{t('Current plan, usage limits and invoices for this school.')}</p></div><button type="button" className="outline-btn" onClick={()=>loadBilling()} disabled={billingBusy}>{t('Refresh')}</button></div>
+            <div className="finance-summary">
+              <div className="finance-stat"><small>{t('Current plan')}</small><b>{billingSummary?.plan?.name || t('Loading…')}</b></div>
+              <div className="finance-stat"><small>{t('Subscription status')}</small><b>{billingSummary?.subscription?t(billingSummary.subscription.status):t('No subscription')}</b></div>
+              <div className="finance-stat"><small>{t('Students')}</small><b>{billingSummary?`${billingSummary.usage.students} / ${billingSummary.limits.max_students ?? t('Unlimited')}`:'—'}</b></div>
+              <div className="finance-stat"><small>{t('Staff')}</small><b>{billingSummary?`${billingSummary.usage.staff} / ${billingSummary.limits.max_staff ?? t('Unlimited')}`:'—'}</b></div>
+              <div className="finance-stat"><small>{t('Enforcement')}</small><b>{billingSummary?.enforcement==='enforced'?t('Enforced'):t('Not enforced')}</b></div>
+            </div>
+            {billingSummary&&!billingSummary.provider?.checkout_enabled&&<div className="attendance-alert" role="status">{t('No payment provider is configured. Plan changes are handled by a platform administrator; no online payment is taken.')}</div>}
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Plans')}</h3><p>{t('Plan catalogue and limits.')}</p></div></div>
+              <div className="academic-list">
+                {billingPlans.map(plan=><article className={`academic-card ${billingSummary?.plan?.code===plan.code?'chosen':''}`} key={plan.id}>
+                  <div className="grow">
+                    <b>{plan.name} <span className="status-pill">{plan.interval==='none'?t('Free'):`${formatMoney(plan.price_cents, plan.currency)} / ${t(plan.interval)}`}</span></b>
+                    <small>{plan.description}</small>
+                    <small>{t('Students')}: {plan.max_students ?? t('Unlimited')} · {t('Staff')}: {plan.max_staff ?? t('Unlimited')}</small>
+                  </div>
+                  {billingSummary?.plan?.code===plan.code?<span className="status-pill active">{t('Current plan')}</span>:(billingSummary?.provider?.checkout_enabled&&billingCanUpgrade?<button type="button" className="outline-btn" disabled={billingBusy} onClick={()=>startBillingCheckout(plan.code)}>{t('Start checkout')}</button>:null)}
+                </article>)}
+                {!billingPlans.length&&<div className="empty small">{billingBusy?t('Loading…'):t('No plans available.')}</div>}
+              </div>
+            </div>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Invoices')}</h3><p>{t('Invoices issued to this school.')}</p></div></div>
+              <div className="academic-list">
+                {billingInvoices.map(invoice=><article className="academic-card" key={invoice.id}>
+                  <div className="grow">
+                    <b>{invoice.number} <span className={`status-pill ${invoice.status}`}>{t(invoice.status)}</span></b>
+                    <small>{formatMoney(invoice.amount_cents, invoice.currency)}{invoice.due_date?` · ${t('Due')} ${new Date(invoice.due_date).toLocaleDateString(locale)}`:''}</small>
+                    <small>{t('Created')}: {new Date(invoice.created_at).toLocaleString(locale)}{invoice.paid_at?` · ${t('Paid')}: ${new Date(invoice.paid_at).toLocaleString(locale)}`:''}</small>
+                  </div>
+                </article>)}
+                {!billingInvoices.length&&<div className="empty small">{billingBusy?t('Loading…'):t('No invoices yet.')}</div>}
+              </div>
+            </div>
+          </>}
+        </section>}
+        {active==='Platform'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Landmark size={30}/><b>{t('Sign in to view the platform control plane.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:!me?.is_platform_admin?<div className="empty"><Landmark size={30}/><b>{t('Platform administration is restricted to platform administrators.')}</b></div>:<>
+            {platformError&&<div className="attendance-alert error" role="alert">{platformError}</div>}
+            {platformNotice&&<div className="attendance-alert success" role="status">{t(platformNotice)}</div>}
+            <div className="panel-head"><div><h3>{t('Platform')}</h3><p>{t('Tenants, subscriptions and manual invoices across the platform.')}</p></div><button type="button" className="outline-btn" onClick={()=>loadPlatform()} disabled={platformBusy}>{t('Refresh')}</button></div>
+            <div className="finance-summary">
+              <div className="finance-stat"><small>{t('Schools')}</small><b>{platformTenants.length}</b></div>
+              <div className="finance-stat"><small>{t('Plans')}</small><b>{platformPlans.length}</b></div>
+              <div className="finance-stat"><small>{t('Open invoices')}</small><b>{platformInvoices.filter(item=>item.status==='open').length}</b></div>
+            </div>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Tenants')}</h3><p>{t('Plan and usage for every school.')}</p></div></div>
+              <div className="academic-list">
+                {platformTenants.map(tenant=><article className="academic-card" key={tenant.id}>
+                  <div className="grow">
+                    <b>{tenant.name} <span className="status-pill">{tenant.plan?.name || t('No plan')}</span></b>
+                    <small>{tenant.slug} · {tenant.status}</small>
+                    <small>{t('Usage (students / staff)')}: {tenant.usage.students} / {tenant.usage.staff}</small>
+                    <small>{t('Remaining (students / staff)')}: {tenant.remaining.students ?? t('Unlimited')} / {tenant.remaining.staff ?? t('Unlimited')}</small>
+                  </div>
+                </article>)}
+                {!platformTenants.length&&<div className="empty small">{platformBusy?t('Loading…'):t('No tenants found.')}</div>}
+              </div>
+            </div>
+            <form className="academic-form" onSubmit={savePlatformSubscription}>
+              <h3>{t('Set subscription')}</h3>
+              <p>{t('Choose a school, plan and status. Only platform administrators can change plans.')}</p>
+              <label>{t('School')}<select value={platformForm.tenant_id} onChange={event=>setPlatformForm(current=>({...current,tenant_id:event.target.value}))} required>{platformTenants.map(tenant=><option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}</select></label>
+              <label>{t('Plan')}<select value={platformForm.plan_code} onChange={event=>setPlatformForm(current=>({...current,plan_code:event.target.value}))} required>{platformPlans.map(plan=><option key={plan.id} value={plan.code}>{plan.name}</option>)}</select></label>
+              <label>{t('Status')}<select value={platformForm.status} onChange={event=>setPlatformForm(current=>({...current,status:event.target.value}))}><option value="trial">{t('trial')}</option><option value="active">{t('active')}</option><option value="past_due">{t('past_due')}</option><option value="cancelled">{t('cancelled')}</option></select></label>
+              <label>{t('Note')}<input value={platformForm.note} onChange={event=>setPlatformForm(current=>({...current,note:event.target.value}))} maxLength={500} placeholder={t('Optional internal note')} /></label>
+              <button className="primary" disabled={platformBusy||!platformForm.tenant_id||!platformForm.plan_code}>{platformBusy?t('Saving…'):t('Save subscription')}</button>
+            </form>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Manual invoices')}</h3><p>{t('Create an invoice and record manual payments. No payment provider is called.')}</p></div></div>
+              <form className="academic-form" onSubmit={createPlatformInvoice}>
+                <label>{t('School')}<select value={platformInvoiceForm.tenant_id} onChange={event=>setPlatformInvoiceForm(current=>({...current,tenant_id:event.target.value}))} required>{platformTenants.map(tenant=><option key={tenant.id} value={tenant.id}>{tenant.name}</option>)}</select></label>
+                <label>{t('Amount (USD)')}<input type="number" min="1" step="0.01" value={platformInvoiceForm.amount} onChange={event=>setPlatformInvoiceForm(current=>({...current,amount:event.target.value}))} required /></label>
+                <button className="outline-btn" disabled={platformBusy||!platformInvoiceForm.tenant_id||!platformInvoiceForm.amount}>{platformBusy?t('Saving…'):t('Create invoice')}</button>
+              </form>
+              <div className="academic-list">
+                {platformInvoices.map(invoice=><article className="academic-card" key={invoice.id}>
+                  <div className="grow">
+                    <b>{invoice.number} <span className={`status-pill ${invoice.status}`}>{t(invoice.status)}</span></b>
+                    <small>{platformTenantName(invoice.tenant_id)} · {formatMoney(invoice.amount_cents, invoice.currency)}</small>
+                    <small>{t('Created')}: {new Date(invoice.created_at).toLocaleString(locale)}{invoice.paid_at?` · ${t('Paid')}: ${new Date(invoice.paid_at).toLocaleString(locale)}`:''}</small>
+                  </div>
+                  {invoice.status==='open'&&<div className="guardian-actions">
+                    <button type="button" className="primary" disabled={platformBusy} onClick={()=>markPlatformInvoicePaid(invoice.id)}>{t('Mark paid')}</button>
+                    <button type="button" className="text-btn danger" disabled={platformBusy} onClick={()=>voidPlatformInvoice(invoice.id)}>{t('Void')}</button>
+                  </div>}
+                </article>)}
+                {!platformInvoices.length&&<div className="empty small">{platformBusy?t('Loading…'):t('No platform invoices yet.')}</div>}
+              </div>
+            </div>
+          </>}
+        </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>{t('Chatboard')}</h3><p>{t('School conversations')}</p></div><button type="button" className="round-add" aria-label={t('New conversation')} onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} {t('conversation')}</small></div></button>)}{!chats.length&&<div className="empty small">{token?t('No conversations yet. Start one with New conversation.'):t('Sign in to create a conversation.')}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>{t('School workspace conversation')} · {chatLive?t('Live'):t('Polling')}</small></div></div><div className="chat-members"><div className="chat-members-head"><b>{t('Members')}</b><small>{t('{count} active',{count:chatMembers.length})}</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?` · ${t('creator')}`:''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>{t('Remove')}</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">{t('Add a school member…')}</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>{t('Add')}</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString(locale)}</small></div>)}{!messages.length&&<div className="empty">{t('Start the conversation.')}</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={t('Write a message...')} aria-label={t('Message')}/><button className="primary" type="submit" aria-label={t('Send message')}><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>{t('Select a conversation')}</b><span>{t('Or create a new school conversation.')}</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Assistant','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Assistant','Billing','Platform','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

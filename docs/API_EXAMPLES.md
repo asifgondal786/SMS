@@ -1055,3 +1055,70 @@ an action.
 - `AI_PROVIDER=openai` or `openai_compatible`: uses `AI_API_KEY`, an optional
   `AI_BASE_URL` and `AI_MODEL`; the response is validated and normalized before
   it is stored as a proposal.
+
+## SaaS plans and billing
+
+Tenant billing endpoints require `school_admin`, `principal` or `accountant`
+(the caller's active tenant is selected as usual).
+
+- GET `/api/v1/billing/plan` returns the effective plan, current subscription
+  (or `null`), live `usage` of active students and active staff, plan `limits`,
+  computed `remaining` counts, `enforcement` (`enforced`/`not_enforced`) and
+  provider status. A tenant without a subscription, or one whose status is
+  `cancelled`, falls back to the seeded `free` plan.
+- GET `/api/v1/billing/plans` returns the active plan catalogue plus provider
+  status (`checkout_enabled` is false unless `BILLING_PROVIDER=mock`).
+- GET `/api/v1/billing/invoices?status=open` lists only this tenant's invoices.
+- POST `/api/v1/billing/checkout` (`school_admin` only) with
+  `{"plan_code": "starter"}` returns `503` while the provider is `disabled`.
+  With `mock` it returns a deterministic mock session and explicitly does not
+  change the subscription:
+  ```json
+  {
+    "status": "mock",
+    "plan_code": "starter",
+    "session_id": "<billing event id>",
+    "checkout_url": "https://billing.local/mock-checkout/<id>",
+    "message": "Mock provider: no real payment is taken and the subscription is not changed automatically."
+  }
+  ```
+
+Platform control-plane endpoints do not require a tenant membership and
+authorize against `PLATFORM_ADMIN_EMAILS` (comma-separated emails); a tenant
+administrator without that allow-list entry receives `403`. Usable endpoints:
+
+- GET/POST `/api/v1/platform/plans`, PATCH `/api/v1/platform/plans/{id}`.
+- GET `/api/v1/platform/tenants?q=qa` returns each school with plan,
+  subscription, usage, limits and remaining counts.
+- POST `/api/v1/platform/tenants/{tenant_id}/subscription`:
+  ```json
+  {
+    "plan_code": "starter",
+    "status": "active",
+    "current_period_end": "2027-01-12T00:00:00Z",
+    "cancel_at_period_end": false,
+    "note": "Annual upgrade"
+  }
+  ```
+  Creates or updates the single subscription row and appends a
+  `subscription.created`/`subscription.updated` billing event.
+- GET `/api/v1/platform/invoices?tenant_id=...&status=paid` lists invoices
+  across tenants.
+- POST `/api/v1/platform/invoices` with
+  `{"tenant_id": "...", "amount_cents": 4900, "currency": "USD"}` creates a
+  manual invoice numbered `INV-YYYYMM-XXXXXX`.
+- POST `/api/v1/platform/invoices/{id}/mark-paid` and
+  `/api/v1/platform/invoices/{id}/void` only accept `open` invoices and append
+  `invoice.paid`/`invoice.voided` events.
+
+Limit enforcement (`BILLING_ENFORCEMENT=true`, the default) checks active
+students and active staff memberships before student creation, staff user
+creation and bulk user import; exceeding a plan limit returns `402` with the
+plan name and `used/limit` counts. A limit of `null` means unlimited. Set
+`BILLING_ENFORCEMENT=false` to disable the checks without deleting billing data.
+
+Environment:
+- `BILLING_ENFORCEMENT` (default `true`).
+- `BILLING_PROVIDER` (`disabled` default; `mock` for tests/local QA).
+- `BILLING_CURRENCY` (default `USD`; display/default currency metadata).
+- `PLATFORM_ADMIN_EMAILS` (comma-separated platform administrator emails).

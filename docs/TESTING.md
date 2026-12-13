@@ -133,6 +133,13 @@ The current suite contains 115 tests:
   complaint assignment records history and notifies the assignee, rejection
   requires a reason and blocks later approval with `409`, the mock provider
   parses a natural-language instruction, and proposals are tenant-isolated.
+- `test_billing.py` — SaaS plans and manual billing: free-plan fallback and the
+  seeded catalogue, billing-role denial, platform-administrator-only control
+  plane (`PLATFORM_ADMIN_EMAILS`), subscription assignment with one row and
+  event per change, student and staff limit `402`s, enforcement-off bypass,
+  invoice create/mark-paid/void lifecycle with tenant scoping, checkout `503`
+  when disabled and deterministic `mock` behaviour without changing the plan,
+  platform usage/remaining reporting, and the no-self-upgrade guard.
 
 ## Frontend
 
@@ -165,6 +172,18 @@ confirm only `Meeting slot` is offered and creating/approving it produces an
 available slot. With the default `disabled` provider, an instruction sent
 through the natural-language box must return `503` rather than a fabricated
 proposal.
+
+Billing QA is manual: as an administrator open Billing and confirm the current
+plan (free by default), live student/staff usage against limits, the plan
+catalogue and tenant invoices; with `BILLING_PROVIDER=disabled` (the default)
+there is no checkout button and the screen explains that a platform
+administrator handles plan changes; with `mock`, checkout returns a mock session
+and does not change the plan. As a teacher, confirm Billing is absent. Set
+`PLATFORM_ADMIN_EMAILS` to the administrator's email, reload, open Platform,
+assign a plan, confirm the tenant Billing view reflects it, create a manual
+invoice, mark it paid, then redefine the plan back to free. Removing the email
+from `PLATFORM_ADMIN_EMAILS` must hide Platform again. Confirm Urdu/RTL on both
+screens and a clean console.
 
 Manual English/Urdu verification: toggle the top-bar language button, confirm
 navigation, dashboard, settings, announcements, chatboard and the sign-in dialog

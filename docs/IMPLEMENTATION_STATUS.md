@@ -41,6 +41,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - English/Urdu localization with RTL: a source-keyed i18n dictionary with English fallback, document `lang`/`dir` switching, Urdu typography and RTL layout rules, a persisted per-user language preference (the school default applies only until the user chooses), and bilingual navigation, dashboard, authentication, settings, students, announcements, attendance and chatboard surfaces. A `check:i18n` script fails CI when a static UI string has no Urdu entry.
 - Role-based dashboards and navigation: a tenant-scoped `GET /api/v1/dashboard` endpoint returns role-appropriate metric cards and compact panels (`school_admin`/`principal` school operations, `accountant` finance, `teacher` assigned classes and workload, `parent` verified linked children, `student` own attendance/homework/exams/fees, `receptionist` front desk, and a minimal fallback) computed from real tenant data with no invented values; the frontend filters navigation by role, uses a role-specific quick action, renders live cards/panels with links to their modules, and shows loading/error/retry states plus a signed-out preview. Dashboard cards, hints and panels are bilingual with RTL support.
 - Permission-controlled chat-to-action and assistant: a stored `AssistantActionProposal` records each requested action with provider/model, prompt version, normalized parameters, summary, safety flags, requester and reviewer; nothing executes until an eligible human reviewer approves it. The first action catalogue covers school-wide `announcement_draft` (creates a draft, never auto-publishes), `complaint_assignment` (manager assignment with history and notification) and `meeting_slot` (permission-gated slot creation). Structured requests work without any AI provider; the optional adapter stays `disabled` by default (returns `503`, no fabricated actions), `mock` is deterministic for tests/local QA, and OpenAI-compatible endpoints are opt-in. Approval/rejection is audited, rejection requires a reason, executed proposals store their result, and the Assistant screen offers structured forms, an optional natural-language instruction box, a proposal list with approve/reject, and bilingual RTL labels. Migration `021` adds `assistant_action_proposals`.
+- P2 SaaS plans and billing: a global plan catalogue seeded with `free`/`starter`/`growth`, one current subscription per tenant with a free-plan fallback, live student/staff usage and remaining counts, opt-in limit enforcement on student creation, staff creation and bulk import, manual platform invoices with open/paid/void lifecycle, an append-only billing event trail, provider-independent checkout (`disabled` by default returns `503`; deterministic `mock` never changes a plan or takes payment), and a platform-admin control plane for plans, tenants, subscriptions and invoices. Platform access is environment-driven through `PLATFORM_ADMIN_EMAILS` so no tenant role can self-upgrade. Migration `022` adds `subscription_plans`, `tenant_subscriptions`, `billing_invoices` and `billing_events`. The tenant Billing screen shows plan/usage/limits/provider/invoices, and the Platform screen appears only for platform administrators with bilingual RTL labels.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -49,6 +50,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments; multi-instance fan-out needs a provisioned Redis (`REDIS_URL`) plus one shared backplane, and Vercel serverless keeps using REST polling.
 - Malware scanning engine configuration in production (the adapter, ClamAV protocol client, fail-closed behaviour and rescan flow are implemented; deployments run with `ATTACHMENT_SCAN_PROVIDER=disabled` until a clamd endpoint is supplied, and existing `not_scanned` files stay downloadable unless re-scanned).
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
+- Real payment-provider integration for billing (checkout, webhooks, renewals, proration, tax, dunning and receipts are not implemented). The default provider is `disabled`; `mock` only exercises the flow locally. Limit enforcement covers student and staff counts only, and a platform administrator is currently bootstrapped through `PLATFORM_ADMIN_EMAILS` rather than a dedicated platform-user record.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 
 ## Important
@@ -1137,3 +1139,44 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - A signed-in production walkthrough was not run because no production QA
   credentials are stored; the equivalent admin and teacher flows were validated
   locally against the QA database and are covered by the seven assistant tests.
+
+## Validation record — 2026-12-13 (SaaS plans and billing)
+
+- Backend pytest: **126 tests passed** (115 existing + 11 billing tests in
+  `backend/tests/test_billing.py`). The new tests cover the free-plan fallback
+  and seeded catalogue, billing-role denial, platform-admin-only control plane,
+  subscription assignment with a single row and event, student/staff limit
+  `402`s, enforcement-off bypass, invoice create/mark-paid/void with tenant
+  scoping, checkout `503` when disabled and deterministic `mock` behaviour that
+  leaves the plan unchanged, platform usage/remaining reporting, and the
+  no-self-upgrade guard.
+- Migration `022` adds `subscription_plans`, `tenant_subscriptions`,
+  `billing_invoices` and `billing_events`, and seeds `free` (100 students/15
+  staff), `starter` (500/60) and `growth` (2000/250). The local QA database was
+  upgraded from `021` to `022`; `alembic_version`, all four tables and the
+  seeded plan rows were verified directly.
+- API smoke against the local QA database with `BILLING_PROVIDER=disabled` and
+  `PLATFORM_ADMIN_EMAILS=qa.admin@example.com`: `/auth/me` reported
+  `is_platform_admin=true`; the tenant view returned the free plan with live
+  usage and `Enforced`; the plan catalogue returned `free`/`starter`/`growth`;
+  checkout returned `503`; the teacher token received `403` on billing; a
+  platform subscription assignment switched the tenant to `starter`; a manual
+  invoice was created (`INV-202612-...`), listed only for its tenant and marked
+  `paid`; the platform invoice list showed it; and the plan was reverted to
+  `free`.
+- Frontend `npm run check:i18n` passed with **0 missing Urdu entries**;
+  `npm run build` passed with Vite.
+- Live UI QA against the local QA database: the administrator Billing screen
+  showed the free plan, `2 / 100` students, `4 / 15` staff, `Enforced`, the
+  disabled-provider explanation, all three plans and the paid invoice. The
+  Platform navigation entry appeared only for the allow-listed administrator;
+  assigning `starter` updated the tenant row and remaining counts
+  (`498 / 56`), a manual invoice created from the form was marked paid, and the
+  plan was reverted to `free`. A teacher session showed neither Billing nor
+  Platform, and Urdu/RTL translated both navigation labels and screens
+  (`rtl: true`). Browser console reported **0 errors**.
+- Known limitations: no real payment provider, webhooks, renewals, proration,
+  tax, dunning or receipts; checkout is `503` by default and `mock` never
+  changes a subscription; enforcement covers student and staff counts only;
+  platform administrators are bootstrapped from `PLATFORM_ADMIN_EMAILS`, not a
+  dedicated platform-user record.

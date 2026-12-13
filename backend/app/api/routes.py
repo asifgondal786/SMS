@@ -52,6 +52,11 @@ from app.schemas import (
     PaymentCreate,
     AssistantProposalCreate,
     AssistantDecision,
+    BillingCheckoutRequest,
+    BillingInvoiceCreate,
+    SubscriptionPlanCreate,
+    SubscriptionPlanUpdate,
+    TenantSubscriptionUpdate,
     RegisterRequest,
     EmailActionRequest,
     TokenConfirmRequest,
@@ -75,7 +80,7 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.core.rate_limit import auth_rate_limit
-from app.dependencies import current_context
+from app.dependencies import current_context, current_user
 from app.core.authorization import (
     PERMISSIONS,
     seed_school_roles,
@@ -122,7 +127,27 @@ from app.modules.upgrade_models import (
     RolePermission,
     UserRole,
     AssistantActionProposal,
+    SubscriptionPlan,
+    TenantSubscription,
+    BillingInvoice,
+    BillingEvent,
 )
+from app.modules.billing import (
+    STAFF_ROLES,
+    billing_summary,
+    enforce_plan_limit,
+    ensure_default_plans,
+    invoice_data,
+    next_invoice_number,
+    plan_by_code,
+    plan_data,
+    plan_limit_error,
+    provider_status,
+    record_event,
+    subscription_data,
+    tenant_or_404,
+)
+from app.core.platform import is_platform_admin
 from app.modules.assistant_actions import (
     ACTION_DEFINITIONS,
     ActionValidationError,
@@ -306,7 +331,7 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
 @router.get("/auth/me")
 def me(ctx=Depends(current_context)):
     u, m = ctx["user"], ctx["membership"]
-    return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id, "email_verified": bool(u.email_verified)}
+    return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id, "email_verified": bool(u.email_verified), "is_platform_admin": is_platform_admin(u)}
 
 
 def _load_auth_token(
@@ -467,6 +492,8 @@ def create_school_user(
 ):
     if ctx["membership"].role != "school_admin":
         raise HTTPException(403, "Only school administrators can create users")
+    if payload.role in STAFF_ROLES:
+        enforce_plan_limit(db, ctx["tenant_id"], "staff")
     email = payload.email.lower()
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(409, "Email already registered")
@@ -606,6 +633,16 @@ def import_school_users(
                 "error": "Email already registered",
             })
             continue
+        if row.role in STAFF_ROLES:
+            reason = plan_limit_error(db, ctx["tenant_id"], "staff")
+            if reason:
+                results.append({
+                    "row": index,
+                    "email": email,
+                    "status": "failed",
+                    "error": reason,
+                })
+                continue
         try:
             with db.begin_nested():
                 role = ensure_role(db, ctx["tenant_id"], row.role, ())
@@ -1450,6 +1487,7 @@ def list_students(ctx=Depends(current_context), db: Session = Depends(get_db)):
 def create_student(payload: StudentCreate, ctx=Depends(current_context), db: Session = Depends(get_db)):
     if ctx["membership"].role not in ("school_admin", "principal", "teacher"):
         raise HTTPException(403, "Insufficient permissions")
+    enforce_plan_limit(db, ctx["tenant_id"], "students")
     if payload.class_id and not db.query(SchoolClass).filter_by(
         id=payload.class_id,
         tenant_id=ctx["tenant_id"],
@@ -8389,3 +8427,378 @@ def reject_assistant_proposal(
     db.refresh(row)
     names = _assistant_requester_names(db, [row])
     return _assistant_proposal_data(row, names)
+
+
+# --------------------------------------------------------------------------- #
+# SaaS plans and billing
+# --------------------------------------------------------------------------- #
+
+BILLING_VIEW_ROLES = ("school_admin", "principal", "accountant")
+
+
+def _billing_viewer(ctx: dict) -> None:
+    if ctx["membership"].role not in BILLING_VIEW_ROLES:
+        raise HTTPException(403, "Billing is available to school administrators and finance staff")
+
+
+def _require_platform_admin(user: User) -> None:
+    if not is_platform_admin(user):
+        raise HTTPException(403, "Platform administrator access required")
+
+
+@router.get("/billing/plan")
+def get_billing_plan(ctx=Depends(current_context), db: Session = Depends(get_db)):
+    _billing_viewer(ctx)
+    return billing_summary(db, ctx["tenant_id"])
+
+
+@router.get("/billing/plans")
+def list_billing_plans(ctx=Depends(current_context), db: Session = Depends(get_db)):
+    _billing_viewer(ctx)
+    ensure_default_plans(db)
+    rows = (
+        db.query(SubscriptionPlan)
+        .filter(SubscriptionPlan.is_active == True)
+        .order_by(SubscriptionPlan.sort_order, SubscriptionPlan.price_cents)
+        .all()
+    )
+    return {
+        "items": [plan_data(row) for row in rows],
+        "provider": provider_status(),
+    }
+
+
+@router.get("/billing/invoices")
+def list_billing_invoices(
+    status: str | None = None,
+    limit: int = 50,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    _billing_viewer(ctx)
+    limit = max(1, min(limit, 100))
+    query = db.query(BillingInvoice).filter(
+        BillingInvoice.tenant_id == ctx["tenant_id"]
+    )
+    if status:
+        query = query.filter(BillingInvoice.status == status)
+    rows = (
+        query.order_by(BillingInvoice.created_at.desc()).limit(limit).all()
+    )
+    return {"items": [invoice_data(row) for row in rows], "total": len(rows)}
+
+
+@router.post("/billing/checkout")
+def start_billing_checkout(
+    payload: BillingCheckoutRequest,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role != "school_admin":
+        raise HTTPException(403, "Only school administrators can start checkout")
+    ensure_default_plans(db)
+    plan = plan_by_code(db, payload.plan_code)
+    if not plan or not plan.is_active:
+        raise HTTPException(404, "Plan not found")
+    status = provider_status()
+    if not status["checkout_enabled"]:
+        raise HTTPException(503, "Billing provider is not configured")
+    event = record_event(
+        db,
+        ctx["tenant_id"],
+        "checkout.session_created",
+        provider=status["provider"],
+        payload={
+            "plan_code": plan.code,
+            "requested_by": ctx["user"].id,
+        },
+    )
+    db.add(event)
+    db.flush()
+    _write_audit(
+        db,
+        ctx,
+        "billing.checkout_started",
+        "subscription_plan",
+        plan.id,
+        {"plan_code": plan.code, "provider": status["provider"], "session_id": event.id},
+    )
+    db.commit()
+    return {
+        "status": "mock",
+        "plan_code": plan.code,
+        "session_id": event.id,
+        "checkout_url": f"https://billing.local/mock-checkout/{event.id}",
+        "message": (
+            "Mock provider: no real payment is taken and the subscription is "
+            "not changed automatically."
+        ),
+    }
+
+
+@router.get("/platform/plans")
+def platform_list_plans(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    _require_platform_admin(user)
+    ensure_default_plans(db)
+    rows = (
+        db.query(SubscriptionPlan)
+        .order_by(SubscriptionPlan.sort_order, SubscriptionPlan.price_cents)
+        .all()
+    )
+    return {
+        "items": [plan_data(row) for row in rows],
+        "provider": provider_status(),
+        "currency": settings.billing_currency,
+    }
+
+
+@router.post("/platform/plans")
+def platform_create_plan(
+    payload: SubscriptionPlanCreate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    ensure_default_plans(db)
+    if plan_by_code(db, payload.code):
+        raise HTTPException(409, "A plan with this code already exists")
+    row = SubscriptionPlan(**payload.model_dump())
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    return plan_data(row)
+
+
+@router.patch("/platform/plans/{plan_id}")
+def platform_update_plan(
+    plan_id: str,
+    payload: SubscriptionPlanUpdate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    row = (
+        db.query(SubscriptionPlan)
+        .filter(SubscriptionPlan.id == plan_id)
+        .first()
+    )
+    if not row:
+        raise HTTPException(404, "Plan not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(row, key, value)
+    db.commit()
+    db.refresh(row)
+    return plan_data(row)
+
+
+@router.get("/platform/tenants")
+def platform_list_tenants(
+    q: str | None = None,
+    limit: int = 100,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    ensure_default_plans(db)
+    limit = max(1, min(limit, 500))
+    query = db.query(Tenant)
+    if q:
+        term = f"%{q.strip()}%"
+        query = query.filter(
+            or_(Tenant.name.ilike(term), Tenant.slug.ilike(term))
+        )
+    rows = query.order_by(Tenant.created_at.desc()).limit(limit).all()
+    items = []
+    for tenant in rows:
+        summary = billing_summary(db, tenant.id)
+        items.append(
+            {
+                "id": tenant.id,
+                "name": tenant.name,
+                "slug": tenant.slug,
+                "status": tenant.status,
+                "created_at": tenant.created_at.isoformat()
+                if tenant.created_at
+                else None,
+                "plan": summary["plan"],
+                "subscription": summary["subscription"],
+                "usage": summary["usage"],
+                "limits": summary["limits"],
+                "remaining": summary["remaining"],
+            }
+        )
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/platform/tenants/{tenant_id}/subscription")
+def platform_set_subscription(
+    tenant_id: str,
+    payload: TenantSubscriptionUpdate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    tenant_or_404(db, tenant_id)
+    ensure_default_plans(db)
+    plan = plan_by_code(db, payload.plan_code)
+    if not plan or not plan.is_active:
+        raise HTTPException(404, "Plan not found")
+    subscription = (
+        db.query(TenantSubscription)
+        .filter(TenantSubscription.tenant_id == tenant_id)
+        .first()
+    )
+    created = subscription is None
+    if subscription is None:
+        subscription = TenantSubscription(
+            tenant_id=tenant_id,
+            plan_id=plan.id,
+            created_by=user.id,
+        )
+        db.add(subscription)
+    subscription.plan_id = plan.id
+    subscription.status = payload.status
+    subscription.provider = "manual"
+    subscription.current_period_start = payload.current_period_start
+    subscription.current_period_end = payload.current_period_end
+    subscription.trial_ends_at = payload.trial_ends_at
+    subscription.cancel_at_period_end = payload.cancel_at_period_end
+    db.flush()
+    record_event(
+        db,
+        tenant_id,
+        "subscription.created" if created else "subscription.updated",
+        subscription_id=subscription.id,
+        provider="manual",
+        payload={
+            "plan_code": plan.code,
+            "status": payload.status,
+            "note": payload.note,
+            "actor_id": user.id,
+        },
+    )
+    db.commit()
+    db.refresh(subscription)
+    return {
+        "subscription": subscription_data(subscription, plan),
+        "summary": billing_summary(db, tenant_id),
+    }
+
+
+@router.get("/platform/invoices")
+def platform_list_invoices(
+    tenant_id: str | None = None,
+    status: str | None = None,
+    limit: int = 100,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    limit = max(1, min(limit, 500))
+    query = db.query(BillingInvoice)
+    if tenant_id:
+        query = query.filter(BillingInvoice.tenant_id == tenant_id)
+    if status:
+        query = query.filter(BillingInvoice.status == status)
+    rows = (
+        query.order_by(BillingInvoice.created_at.desc()).limit(limit).all()
+    )
+    return {"items": [invoice_data(row) for row in rows], "total": len(rows)}
+
+
+@router.post("/platform/invoices")
+def platform_create_invoice(
+    payload: BillingInvoiceCreate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    tenant_or_404(db, payload.tenant_id)
+    subscription = (
+        db.query(TenantSubscription)
+        .filter(TenantSubscription.tenant_id == payload.tenant_id)
+        .first()
+    )
+    row = BillingInvoice(
+        tenant_id=payload.tenant_id,
+        subscription_id=subscription.id if subscription else None,
+        number=next_invoice_number(),
+        amount_cents=payload.amount_cents,
+        currency=payload.currency,
+        status="open",
+        period_start=payload.period_start,
+        period_end=payload.period_end,
+        due_date=payload.due_date,
+        created_by=user.id,
+    )
+    db.add(row)
+    db.flush()
+    record_event(
+        db,
+        payload.tenant_id,
+        "invoice.created",
+        subscription_id=row.subscription_id,
+        provider="manual",
+        payload={"invoice_id": row.id, "amount_cents": row.amount_cents},
+    )
+    db.commit()
+    db.refresh(row)
+    return invoice_data(row)
+
+
+def _invoice_for_platform(db: Session, invoice_id: str) -> BillingInvoice:
+    row = db.query(BillingInvoice).filter(BillingInvoice.id == invoice_id).first()
+    if not row:
+        raise HTTPException(404, "Invoice not found")
+    return row
+
+
+@router.post("/platform/invoices/{invoice_id}/mark-paid")
+def platform_mark_invoice_paid(
+    invoice_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    row = _invoice_for_platform(db, invoice_id)
+    if row.status != "open":
+        raise HTTPException(409, "Only open invoices can be marked paid")
+    row.status = "paid"
+    row.paid_at = datetime.now(timezone.utc)
+    record_event(
+        db,
+        row.tenant_id,
+        "invoice.paid",
+        subscription_id=row.subscription_id,
+        provider="manual",
+        payload={"invoice_id": row.id, "amount_cents": row.amount_cents},
+    )
+    db.commit()
+    db.refresh(row)
+    return invoice_data(row)
+
+
+@router.post("/platform/invoices/{invoice_id}/void")
+def platform_void_invoice(
+    invoice_id: str,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    _require_platform_admin(user)
+    row = _invoice_for_platform(db, invoice_id)
+    if row.status != "open":
+        raise HTTPException(409, "Only open invoices can be voided")
+    row.status = "void"
+    record_event(
+        db,
+        row.tenant_id,
+        "invoice.voided",
+        subscription_id=row.subscription_id,
+        provider="manual",
+        payload={"invoice_id": row.id},
+    )
+    db.commit()
+    db.refresh(row)
+    return invoice_data(row)

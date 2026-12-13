@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     attachment_scan_timeout_seconds: int = 10
     attachment_scan_fail_closed: bool = True
     redis_url: str = ""
+    billing_enforcement: bool = True
+    billing_provider: str = "disabled"
+    billing_currency: str = "USD"
+    platform_admin_emails: str = ""
     email_verification_ttl_minutes: int = 1440
     password_reset_ttl_minutes: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
