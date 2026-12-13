@@ -1180,3 +1180,26 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   changes a subscription; enforcement covers student and staff counts only;
   platform administrators are bootstrapped from `PLATFORM_ADMIN_EMAILS`, not a
   dedicated platform-user record.
+
+### Production smoke — 2026-12-13 (SaaS plans and billing)
+
+- The Git push to `main` (`e17a8cc`) auto-deployed both Vercel projects.
+  `/api/v1/health` and `/api/v1/health/ready` return `200` (database `ok`),
+  `/api/docs` returns `404`, and unauthenticated `GET /api/v1/billing/plan`
+  and `GET /api/v1/platform/tenants` both return `401`, proving the new routes
+  are live and protected.
+- Production migration `022` was applied through the Supabase session-mode
+  pooler; `alembic_version` is `022`, all four billing tables and their indexes
+  exist, and `subscription_plans` contains `free` (100/15), `starter` (500/60)
+  and `growth` (2000/250).
+- The production frontend now serves bundle `index-tfKWMn-4.js`; the Billing
+  navigation entry and screens are included. Platform stays hidden until
+  `PLATFORM_ADMIN_EMAILS` is configured, and the production database currently
+  has no tenants/students/staff, so enabling plan enforcement is safe.
+- Production keeps `BILLING_PROVIDER=disabled`: checkout returns `503` and no
+  payment is taken. Plan changes remain a platform-administrator action through
+  the environment allow-list.
+- A signed-in production walkthrough was not run because no production QA
+  credentials are stored; the equivalent administrator, platform and teacher
+  flows were validated locally against the QA database and are covered by the
+  eleven billing tests.
