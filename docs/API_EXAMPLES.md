@@ -19,6 +19,60 @@ POST `/api/v1/auth/login` as form data:
 Use `access_token` in the Authorization header:
 `Bearer <access_token>`
 
+## Role dashboard
+
+GET `/api/v1/dashboard`
+
+Returns live, tenant-scoped cards and compact panels for the caller's role. No
+metrics are synthetic; every number comes from current tenant rows. Pass the
+usual `Authorization` header and, when the user has several memberships,
+`X-Tenant-Id`.
+
+```json
+{
+  "role": "school_admin",
+  "generated_at": "2026-12-12T10:30:00+00:00",
+  "cards": [
+    {"key": "students_total", "value": 2},
+    {"key": "teachers_total", "value": 2},
+    {"key": "attendance_rate", "value": 0.0, "marked": 0, "expected": 2},
+    {"key": "fees_collected", "value": 1000, "currency": "PKR", "invoiced": 3000, "outstanding": 2000},
+    {"key": "open_complaints", "value": 4},
+    {"key": "unread_notifications", "value": 2}
+  ],
+  "panels": [
+    {"key": "students", "link": "Students", "items": [{"id": "...", "primary": "Ali Khan", "secondary": "QA-001 · Grade 6", "badge": "active"}]},
+    {"key": "complaints", "link": "Complaints", "items": []},
+    {"key": "meetings", "link": "Meetings", "items": []},
+    {"key": "announcements", "link": "Announcements", "items": []}
+  ]
+}
+```
+
+Card keys depend on the role:
+
+- `school_admin`/`principal`: `students_total`, `teachers_total`,
+  `attendance_rate`, `fees_collected`, `open_complaints`,
+  `unread_notifications`.
+- `accountant`: `fees_collected`, `fees_outstanding`, `invoices_total`,
+  `overdue_invoices`, `unread_notifications`.
+- `teacher`: `assigned_classes`, `students_total`, `attendance_rate`,
+  `homework_total`, `pending_corrections`, `open_complaints`.
+- `parent`: `children_total`, `attendance_rate`, `fees_outstanding`,
+  `unread_notifications`; panels list only verified linked children.
+- `student`: `attendance_rate`, `homework_due`, `upcoming_exams`,
+  `fees_outstanding`, `unread_notifications`; panels use the student's own
+  class records.
+- `receptionist`: `students_total`, `available_slots`, `unread_notifications`.
+- Any other role receives `unread_notifications` plus the meeting and
+  announcement panels.
+
+Panel keys are `students`, `children`, `classes`, `complaints`, `meetings`,
+`announcements`, `invoices`, `homework` and `exams`; each item has `id`,
+`primary`, optional `secondary` and optional `badge`, and each panel carries a
+frontend `link`. The endpoint is read-only, requires authentication, rejects a
+mismatched `X-Tenant-Id` with HTTP 403 and never returns another tenant's rows.
+
 ## Email verification and password reset
 
 Both hooks are available without an access token and always return a generic

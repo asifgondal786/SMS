@@ -34,6 +34,66 @@ const nav = [
   ['Feedback', Star],
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
+const allRoles = ['school_admin', 'principal', 'teacher', 'parent', 'student', 'accountant', 'receptionist'];
+const navRoles = {
+  Overview: allRoles,
+  Students: allRoles,
+  Academics: ['school_admin', 'principal', 'teacher'],
+  Guardians: ['school_admin', 'principal'],
+  Teachers: ['school_admin', 'principal'],
+  Users: ['school_admin'],
+  'Audit Log': ['school_admin'],
+  Delegations: ['school_admin'],
+  Roles: ['school_admin'],
+  Attendance: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Meetings: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Timeline: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  'AI Reports': ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Homework: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Exams: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Announcements: allRoles,
+  Complaints: ['school_admin', 'principal', 'teacher', 'parent'],
+  Suggestions: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Feedback: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Finance: ['school_admin', 'principal', 'accountant'],
+  Chatboard: allRoles
+};
+const dashboardCardMeta = {
+  students_total: { label: 'Students', hint: 'Active student records', Icon: GraduationCap, link: 'Students' },
+  teachers_total: { label: 'Teachers', hint: 'Active teacher accounts', Icon: Users, link: 'Teachers' },
+  attendance_rate: { label: 'Attendance today', hint: 'Attendance marked today', Icon: CalendarCheck, link: 'Attendance', percent: true },
+  fees_collected: { label: 'Fees collected', hint: 'Collected against invoiced fees', Icon: Wallet, link: 'Finance', money: true },
+  fees_outstanding: { label: 'Outstanding fees', hint: 'Unpaid and partial invoices', Icon: Wallet, link: 'Finance', money: true },
+  open_complaints: { label: 'Open complaints', hint: 'Complaints awaiting resolution', Icon: AlertTriangle, link: 'Complaints' },
+  unread_notifications: { label: 'Unread notifications', hint: 'Notifications waiting for you', Icon: Bell },
+  assigned_classes: { label: 'My classes', hint: 'Classes assigned to you', Icon: Building2, link: 'Academics' },
+  homework_total: { label: 'Homework', hint: 'Homework assigned in your classes', Icon: BookOpen, link: 'Homework' },
+  pending_corrections: { label: 'Pending corrections', hint: 'Attendance corrections awaiting review', Icon: CalendarCheck, link: 'Attendance' },
+  children_total: { label: 'My children', hint: 'Verified linked children', Icon: UserCheck, link: 'Students' },
+  homework_due: { label: 'Homework due', hint: 'Homework still to submit', Icon: BookOpen, link: 'Homework' },
+  upcoming_exams: { label: 'Upcoming exams', hint: 'Scheduled exams for your class', Icon: ClipboardList, link: 'Exams' },
+  invoices_total: { label: 'Total invoices', hint: 'Active invoices in the school', Icon: Wallet, link: 'Finance' },
+  overdue_invoices: { label: 'Overdue invoices', hint: 'Invoices past their due date', Icon: AlertTriangle, link: 'Finance' },
+  available_slots: { label: 'Available slots', hint: 'Open meeting slots', Icon: CalendarClock, link: 'Meetings' }
+};
+const dashboardPanelMeta = {
+  students: { title: 'Recent students', link: 'Students' },
+  children: { title: 'My children', link: 'Students' },
+  classes: { title: 'My classes', link: 'Academics' },
+  complaints: { title: 'Open complaints', link: 'Complaints' },
+  meetings: { title: 'Upcoming meetings', link: 'Meetings' },
+  announcements: { title: 'Latest announcements', link: 'Announcements' },
+  invoices: { title: 'Overdue invoices', link: 'Finance' },
+  homework: { title: 'Homework due', link: 'Homework' },
+  exams: { title: 'Upcoming exams', link: 'Exams' }
+};
+const quickActionFor = role => {
+  if (role === 'teacher') return 'Attendance';
+  if (role === 'parent' || role === 'student') return 'Meetings';
+  if (role === 'accountant') return 'Finance';
+  if (role === 'receptionist') return 'Meetings';
+  return 'Students';
+};
 const splitLines = value => value.split('\n').map(item => item.trim()).filter(Boolean);
 const formatBytes = value => !value ? '0 B' : value < 1024 ? `${value} B` : value < 1048576 ? `${(value/1024).toFixed(1)} KB` : `${(value/1048576).toFixed(1)} MB`;
 const isoToday = () => {
@@ -55,6 +115,10 @@ export default function App() {
   const [token, setToken] = useState(sessionStorage.getItem('us_token') || '');
   const [me, setMe] = useState(null);
   const [students, setStudents] = useState([]);
+  const [dashboard, setDashboard] = useState(null);
+  const [dashboardBusy, setDashboardBusy] = useState(false);
+  const [dashboardError, setDashboardError] = useState('');
+  const [dashboardReload, setDashboardReload] = useState(0);
   const [chats, setChats] = useState([]);
   const [selectedChat, setSelectedChat] = useState(null);
   const [chatMembers, setChatMembers] = useState([]);
@@ -392,6 +456,23 @@ export default function App() {
   }
   useEffect(() => { refresh(); }, [token]);
   useEffect(() => {
+    if (!token || !me?.role) return;
+    if (active !== 'Settings') {
+      const allowed = nav.filter(([name]) => navRoles[name]?.includes(me.role)).map(([name]) => name);
+      if (!allowed.includes(active)) setActive('Overview');
+    }
+  }, [me?.role, active]);
+  useEffect(() => {
+    if (!token || !me?.role || active !== 'Overview') return undefined;
+    let cancelled = false;
+    setDashboardBusy(true);
+    setDashboardError('');
+    request('/api/v1/dashboard')
+      .then(data => { if (!cancelled) { setDashboard(data); setDashboardBusy(false); } })
+      .catch(error => { if (!cancelled) { setDashboard(null); setDashboardError(error.message); setDashboardBusy(false); } });
+    return () => { cancelled = true; };
+  }, [token, me?.role, active, dashboardReload]);
+  useEffect(() => {
     if (!token || active !== 'Attendance' || !me?.role) return undefined;
     let cancelled = false;
     setAttendanceBusy(true);
@@ -511,7 +592,7 @@ export default function App() {
   }, [token, active, me?.role]);
 
   useEffect(() => {
-    if (!token || active !== 'Chatboard' || me?.role !== 'school_admin') return;
+    if (!token || active !== 'Chatboard' || !me?.role) return;
     loadUsers();
   }, [token, active, me?.role]);
 
@@ -2979,6 +3060,24 @@ export default function App() {
   );
   const guardianPendingCount = guardianLinks.filter(item => item.verification_status === 'pending').length;
   const activeSession = academicSessions.find(item => item.status === 'active');
+  const visibleNav = nav.filter(([name]) => !me?.role || navRoles[name]?.includes(me.role));
+  const quickAction = me?.role ? quickActionFor(me.role) : 'Students';
+  const dashboardCards = dashboard?.cards || [];
+  const dashboardPanels = dashboard?.panels || [];
+  const dashboardCardValue = card => {
+    const meta = dashboardCardMeta[card.key] || {};
+    if (meta.percent) return `${card.value}%`;
+    if (meta.money) return formatMoney(card.value, card.currency);
+    return card.value;
+  };
+  const dashboardCardHint = card => {
+    if (card.key === 'attendance_rate') {
+      return card.marked ? t('{marked} of {expected} marked', { marked: card.marked, expected: card.expected ?? card.marked }) : t('No attendance marked today');
+    }
+    if (card.key === 'fees_collected') return t('{amount} invoiced', { amount: formatMoney(card.invoiced, card.currency) });
+    if (card.key === 'fees_outstanding') return card.count ? t('{count} unpaid invoices', { count: card.count }) : t('No outstanding invoices');
+    return t(dashboardCardMeta[card.key]?.hint || '');
+  };
 
   return <div className={rtl ? 'app rtl' : 'app'}>
     <a className="skip-link" href="#main-content">{t('Skip to main content')}</a>
@@ -2986,7 +3085,7 @@ export default function App() {
       <div className="brand"><div className="brand-icon"><School size={21}/></div><div><b>{t('Unified School')}</b><small>{t('Management platform')}</small></div></div>
       <div className="school-switch"><span className="school-avatar">DS</span><span><b>Demo School</b><small>{t('School workspace')}</small></span><span className="chevron">⌄</span></div>
       <div className="nav-label">{t('WORKSPACE')}</div>
-      {nav.map(([name,Icon])=><button key={name} type="button" aria-current={active===name?'page':undefined} aria-label={t(name)} title={t(name)} className={`nav-item ${active===name?'active':''}`} onClick={()=>setActive(name)}><Icon size={18} aria-hidden="true"/><span>{t(name)}</span>{name==='Chatboard'&&<i className="dot"/>}</button>)}
+      {visibleNav.map(([name,Icon])=><button key={name} type="button" aria-current={active===name?'page':undefined} aria-label={t(name)} title={t(name)} className={`nav-item ${active===name?'active':''}`} onClick={()=>setActive(name)}><Icon size={18} aria-hidden="true"/><span>{t(name)}</span>{name==='Chatboard'&&<i className="dot"/>}</button>)}
       <div className="nav-label lower">{t('PREFERENCES')}</div>
       <button type="button" className="nav-item" aria-label={t('Settings')} title={t('Settings')} aria-current={active==='Settings'?'page':undefined} onClick={()=>setActive('Settings')}><Settings size={18} aria-hidden="true"/><span>{t('Settings')}</span></button>
       <div className="sidebar-bottom"><div className="help-card"><Sparkles size={17}/><b>{t('School assistant')}</b><p>{t('Get insights and help with daily school operations.')}</p><button onClick={()=>setActive('Chatboard')}>{t('Open assistant')}</button></div><div className="user-mini"><div className="avatar">{(me?.full_name||'School Admin').split(' ').filter(Boolean).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</div><div><b>{me?.full_name || t('School Admin')}</b><small>{t(me?.role || 'Preview mode')}</small></div></div></div>
@@ -2994,11 +3093,18 @@ export default function App() {
     <main className="main" id="main-content" tabIndex={-1}>
       <header className="topbar" aria-label={t('Workspace header')}><div className="crumb"><Menu size={18} aria-hidden="true"/><span>{t('Workspace')}</span><b>/</b><strong>{t(active)}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?t('Switch language to Urdu'):t('Switch language to English')} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn" aria-label={t('Search')}><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={notifications.unread?t('Notifications ({count} unread)',{count:notifications.unread}):t('Notifications')} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label={t('Notifications')}><div className="notification-head"><b>{t('Notifications')}</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>{t('Mark all read')}</button></div>{notificationsBusy?<div className="empty small">{t('Loading…')}</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString(locale)}</time></button>):<div className="empty small">{t('No notifications.')}</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{sessionStorage.removeItem('us_token');setToken('');setMe(null)}}>{t('Sign out')}</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>{t('Sign in')}</button>}</div></header>
       <div className="content">
-        <div className="welcome-row"><div><div className="eyebrow">{t('THURSDAY, SCHOOL WORKSPACE')}</div><h1>{active==='Overview'?t('Good day, {name}',{name:me?.full_name || t('there')}):active==='Attendance'?attendanceText.title:t(active)}</h1><p>{active==='Attendance'?attendanceText.description:t('Here’s what’s happening across your school today.')}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive('Students')}><Plus size={17}/>{active==='Chatboard'?t('New conversation'):t('Quick action')}</button>}</div>
+        <div className="welcome-row"><div><div className="eyebrow">{t('THURSDAY, SCHOOL WORKSPACE')}</div><h1>{active==='Overview'?t('Good day, {name}',{name:me?.full_name || t('there')}):active==='Attendance'?attendanceText.title:t(active)}</h1><p>{active==='Attendance'?attendanceText.description:t('Here’s what’s happening across your school today.')}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive(quickAction)}><Plus size={17}/>{active==='Chatboard'?t('New conversation'):t('Quick action')}</button>}</div>
         {token&&me&&me.email_verified===false&&<div className="attendance-alert" role="status"><span>{t('Your email is not verified yet. Verify it to secure password recovery.')}</span><button type="button" className="outline-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div>}
-        {active==='Overview'&&<><div className="stats">
-          {[['Total students',students.length,'Registered learners',GraduationCap],['Teachers','—','Staff directory',Users],['Attendance today','—','Daily attendance',CalendarCheck],['Fee collection','—','Finance overview',Wallet]].map(([label,value,sub,Icon])=><div className="stat-card" key={label}><div className="stat-top"><span>{t(label)}</span><span className="stat-icon"><Icon size={18}/></span></div><strong>{value}</strong><small>{t(sub)}</small></div>)}
-        </div><div className="grid-main"><section className="panel"><div className="panel-head"><div><h3>{t('Recent students')}</h3><p>{t('Latest student records in your workspace')}</p></div><button className="text-btn" onClick={()=>setActive('Students')}>{t('View all')}</button></div>{students.length?students.slice(0,5).map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name||t('Unassigned')}</small></div><span className="status">{t('Active')}</span></div>):<div className="empty"><GraduationCap size={30}/><b>{t('No student records yet')}</b><span>{t('Connect your account and add students through the API.')}</span></div>}</section><section className="panel assistant-panel"><div className="assistant-icon"><Sparkles size={20}/></div><h3>{t('School Assistant')}</h3><p>{t('Your AI-powered school workspace is ready for future automation.')}</p><div className="suggestion">“Show me today's attendance summary”</div><div className="suggestion">“Draft an announcement for parents”</div><button className="outline-btn" onClick={()=>setActive('Chatboard')}>{t('Explore chatboard')} <MessageSquare size={15}/></button></section></div></>}
+        {active==='Overview'&&<>
+          {!token?<section className="panel coming"><div className="assistant-icon"><LayoutDashboard/></div><h3>{t('Role-based dashboard')}</h3><p>{t('Sign in to see live numbers for your role, school and classes.')}</p><button type="button" className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></section>:
+          dashboardBusy?<div className="empty"><LayoutDashboard size={30}/><b>{t('Loading dashboard…')}</b></div>:
+          dashboardError?<div className="attendance-alert error" role="alert">{dashboardError}<button type="button" className="text-btn" onClick={()=>setDashboardReload(value=>value+1)}>{t('Try again')}</button></div>:
+          <><div className="stats">
+            {dashboardCards.map(card=>{const meta=dashboardCardMeta[card.key]||{};const Icon=meta.Icon||LayoutDashboard;return <button type="button" className="stat-card stat-button" key={card.key} onClick={()=>meta.link&&setActive(meta.link)}><div className="stat-top"><span>{t(meta.label||card.key)}</span><span className="stat-icon"><Icon size={18}/></span></div><strong>{dashboardCardValue(card)}</strong><small>{dashboardCardHint(card)}</small></button>})}
+          </div><div className="grid-main">
+            {dashboardPanels.map(panel=>{const meta=dashboardPanelMeta[panel.key]||{title:panel.key};return <section className="panel" key={panel.key}><div className="panel-head"><div><h3>{t(meta.title)}</h3><p>{t('Updated from live school data')}</p></div>{meta.link&&<button type="button" className="text-btn" onClick={()=>setActive(meta.link)}>{t('View all')}</button>}</div>{panel.items.length?panel.items.map(item=><div className="student-row" key={item.id}><div className="avatar student">{(item.primary||'?').slice(0,1)}</div><div className="grow"><b>{item.primary}</b>{item.secondary&&<small>{item.secondary}</small>}</div>{item.badge&&<span className="status">{item.badge}</span>}</div>):<div className="empty small">{t('Nothing here yet.')}</div>}</section>})}
+          </div></>}
+        </>}
         {active==='Students'&&<section className="panel"><div className="panel-head"><div><h3>{t('Students')}</h3><p>{t('Student records for your school')}</p></div><span className="count">{t('{count} records',{count:students.length})}</span></div>{students.map(s=><div className="student-row" key={s.id}><div className="avatar student">{s.full_name.slice(0,1)}</div><div className="grow"><b>{s.full_name}</b><small>{s.admission_number} · {s.class_name}</small></div><span className="status">{t('Active')}</span></div>)}{!students.length&&<div className="empty">{t('No students loaded. Sign in with an initialized school account.')}</div>}</section>}
         {active==='Attendance'&&<section className="panel attendance-panel">
           {!token?<div className="empty"><CalendarCheck size={30}/><b>{attendanceText.signIn}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:

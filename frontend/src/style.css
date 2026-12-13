@@ -224,3 +224,6 @@
 .rtl input,.rtl textarea,.rtl select{direction:rtl;text-align:right}
 .rtl input[type="email"],.rtl input[type="password"],.rtl input[type="date"],.rtl input[type="number"]{direction:ltr;text-align:left}
 .rtl .message p,.rtl .chat-member b,.rtl .chat-member small{direction:rtl;text-align:right}
+
+.stat-button{text-align:left;font:inherit;cursor:pointer;width:100%;appearance:none}.stat-button:hover{border-color:#c9d7f7}.stat-button:focus-visible{outline:2px solid #4169df;outline-offset:2px}.rtl .stat-button{text-align:right}
+

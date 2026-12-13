@@ -39,10 +39,10 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Optional multi-instance chat backplane: when `REDIS_URL` is set, every API instance subscribes to a Redis pub/sub channel per conversation and publishes message frames there, so sockets attached to different instances receive the same event without duplicate local delivery; a failed publish falls back to in-process delivery, malformed events are ignored, the subscriber reconnects with capped exponential backoff, and member removal broadcasts a control-only `membership_sync` event that makes every instance re-check and close its own unauthorized sockets. With no `REDIS_URL` the backplane is a no-op and single-instance behaviour is unchanged.
 - Notification delivery retry worker: provider-independent retry scheduler with a conditional `pending`/`failed` → `processing` claim that prevents duplicate sends, exponential backoff with a configurable cap, attempt limits, stale-lock recovery for crashed workers, an admin/principal in-tenant dispatch route, and a token-guarded internal endpoint plus self-hosted CLI for scheduled drains. Retry timing is exposed as `next_attempt_at` on delivery rows.
 - English/Urdu localization with RTL: a source-keyed i18n dictionary with English fallback, document `lang`/`dir` switching, Urdu typography and RTL layout rules, a persisted per-user language preference (the school default applies only until the user chooses), and bilingual navigation, dashboard, authentication, settings, students, announcements, attendance and chatboard surfaces. A `check:i18n` script fails CI when a static UI string has no Urdu entry.
+- Role-based dashboards and navigation: a tenant-scoped `GET /api/v1/dashboard` endpoint returns role-appropriate metric cards and compact panels (`school_admin`/`principal` school operations, `accountant` finance, `teacher` assigned classes and workload, `parent` verified linked children, `student` own attendance/homework/exams/fees, `receptionist` front desk, and a minimal fallback) computed from real tenant data with no invented values; the frontend filters navigation by role, uses a role-specific quick action, renders live cards/panels with links to their modules, and shows loading/error/retry states plus a signed-out preview. Dashboard cards, hints and panels are bilingual with RTL support.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
-- Complete role dashboards (localization foundation is in place).
 - Complete scope-aware permissions and delegated-permission grant validation.
 - Class/resource-scoped role and delegation enforcement (school scope is implemented); custom roles add permission-gated actions but classic screens still use legacy role checks.
 - Configured email/SMS/WhatsApp/push providers and a phone/device recipient directory (the retry worker, backoff and idempotent dispatch are implemented; only email has a stored recipient). Realtime WebSockets are implemented for self-hosted deployments; multi-instance fan-out needs a provisioned Redis (`REDIS_URL`) plus one shared backplane, and Vercel serverless keeps using REST polling.
@@ -1027,5 +1027,36 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - Enabling multi-instance fan-out requires a Redis URL on every self-hosted API
   instance (`REDIS_URL`); Vercel serverless continues to use REST polling and
   does not host long-lived WebSockets.
+
+## Validation record — 2026-12-12 (Role-based dashboards & navigation)
+
+- Backend pytest: **108 tests passed** (102 existing + 6 role-dashboard tests in
+  `backend/tests/test_dashboard.py`). New tests cover administrator school
+  totals, teacher assigned-class scoping, parent verified linked children,
+  student own attendance/homework/exams, accountant finance focus, and the
+  authentication plus cross-tenant `X-Tenant-Id` rejection path.
+- `GET /api/v1/dashboard` is read-only and adds no tables or migrations. It
+  returns `role`, `generated_at`, `cards` and `panels`; card keys and panel sets
+  differ per role, and every value is derived from tenant-scoped rows already
+  readable through the module APIs.
+- Frontend `npm run check:i18n`: **143 static literals, 0 missing Urdu
+  entries**; `npm run build` passed with Vite.
+- Live UI QA against the local QA database: the administrator Overview rendered
+  real cards (`students_total=2`, `teachers_total=2`, `attendance_rate=0.0`,
+  `fees_collected=1000` of `3000` invoiced, `open_complaints=4`,
+  `unread_notifications=2`) and populated students/complaints/announcements
+  panels with API-backed rows; clicking a card opened its module (`Students`).
+- Role QA: the teacher account showed only permitted navigation (no Users,
+  Audit Log, Delegations, Roles, Guardians, Teachers or Finance), teacher cards
+  scoped to one assigned class and two students, and the signed-out Overview
+  showed the role-dashboard preview. The Urdu toggle translated card labels,
+  hints and panel titles and switched the document to RTL.
+- Browser console reported **0 errors or warnings** across these views.
+- Local QA used the running Docker Redis container for the backplane smoke and
+  the QA SQLite database; a stale backend process on port 8000 was restarted so
+  the new endpoint was actually served.
+- Known limitation: dashboard data refreshes on view entry and on the explicit
+  retry action; there are no customisable widgets, saved layouts or background
+  auto-refresh yet.
 
 

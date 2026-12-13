@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 102 tests:
+The current suite contains 108 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -121,6 +121,10 @@ The current suite contains 102 tests:
   admin/delegated update permissions with teacher denial, timezone and SLA
   validation, the future-attendance guard, complaint SLA/overdue calculation,
   the complaint rejection policy and `settings.updated` auditing.
+- `test_dashboard.py` — role-aware dashboard cards/panels from real tenant rows:
+  administrator school totals, teacher assigned-class scoping, parent verified
+  linked children, student own attendance/homework/exams, accountant finance
+  focus, authentication requirement and cross-tenant `X-Tenant-Id` rejection.
 
 ## Frontend
 
@@ -135,6 +139,14 @@ npm run build
 and fails when an English string has no Urdu entry in `src/i18n.js`; dynamic
 calls (`t(active)`, `t(name)`, `t(me?.role)`) are expected to fall back to
 English. The production build must pass before deployment.
+
+Role dashboard QA is manual: sign in as an administrator, teacher, parent and
+student (or the seeded QA users), confirm the sidebar hides modules the role
+cannot use, that dashboard cards/panels match the role's real records, that
+card/panel links open their module, that the language toggle translates the
+dashboard and switches the document to RTL, and that the console stays error
+free. The signed-out Overview shows a role-dashboard preview instead of empty
+metrics.
 
 Manual English/Urdu verification: toggle the top-bar language button, confirm
 navigation, dashboard, settings, announcements, chatboard and the sign-in dialog

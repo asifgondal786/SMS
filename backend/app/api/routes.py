@@ -7363,3 +7363,626 @@ def teacher_workspace(
             "pending_corrections": pending_corrections or 0,
         },
     }
+
+
+DASHBOARD_MANAGER_ROLES = ("school_admin", "principal")
+DASHBOARD_FINANCE_ROLES = ("school_admin", "principal", "accountant")
+DASHBOARD_OPEN_COMPLAINT_STATUSES = (
+    "submitted",
+    "under_review",
+    "assigned",
+    "action_taken",
+    "reopened",
+)
+
+
+def _dashboard_card(key: str, value, **extra) -> dict:
+    return {"key": key, "value": value, **extra}
+
+
+def _dashboard_panel(key: str, link: str, items: list[dict]) -> dict:
+    return {"key": key, "link": link, "items": items}
+
+
+def _dashboard_student_data(row: Student) -> dict:
+    return {
+        "id": row.id,
+        "admission_number": row.admission_number,
+        "full_name": row.full_name,
+        "class_name": row.class_name or "",
+        "class_id": row.class_id,
+        "status": row.status,
+    }
+
+
+def _dashboard_parent_students(db: Session, ctx: dict) -> list[Student]:
+    return (
+        db.query(Student)
+        .join(
+            ParentStudentLink,
+            (ParentStudentLink.student_id == Student.id)
+            & (ParentStudentLink.tenant_id == Student.tenant_id),
+        )
+        .filter(
+            Student.tenant_id == ctx["tenant_id"],
+            ParentStudentLink.parent_user_id == ctx["user"].id,
+            ParentStudentLink.verification_status == "verified",
+        )
+        .order_by(Student.full_name.asc())
+        .all()
+    )
+
+
+def _dashboard_own_student(db: Session, ctx: dict) -> Student | None:
+    return db.query(Student).filter(
+        Student.tenant_id == ctx["tenant_id"],
+        Student.user_id == ctx["user"].id,
+    ).first()
+
+
+def _dashboard_teacher_class_ids(db: Session, ctx: dict) -> set[str]:
+    rows = db.query(TeacherAssignment.class_id).filter(
+        TeacherAssignment.tenant_id == ctx["tenant_id"],
+        TeacherAssignment.teacher_user_id == ctx["user"].id,
+        TeacherAssignment.status == "active",
+    ).all()
+    return {row[0] for row in rows if row[0]}
+
+
+def _dashboard_attendance(
+    db: Session,
+    tenant_id: str,
+    on_date: str,
+    student_ids: list[str] | None = None,
+) -> dict:
+    if student_ids is not None and not student_ids:
+        return {
+            "total": 0,
+            "present": 0,
+            "absent": 0,
+            "late": 0,
+            "excused": 0,
+            "rate": 0.0,
+        }
+    query = db.query(
+        AttendanceRecord.status, func.count(AttendanceRecord.id)
+    ).filter(
+        AttendanceRecord.tenant_id == tenant_id,
+        AttendanceRecord.attendance_date == on_date,
+    )
+    if student_ids is not None:
+        query = query.filter(AttendanceRecord.student_id.in_(student_ids))
+    counts = {status: 0 for status in ("present", "absent", "late", "excused")}
+    for status, count in query.group_by(AttendanceRecord.status).all():
+        if status in counts:
+            counts[status] += int(count or 0)
+    total = sum(counts.values())
+    attended = counts["present"] + counts["late"]
+    return {
+        "total": total,
+        **counts,
+        "rate": round(attended * 100 / total, 1) if total else 0.0,
+    }
+
+
+def _dashboard_attendance_month(
+    db: Session, tenant_id: str, student_ids: list[str]
+) -> dict:
+    if not student_ids:
+        return {"total": 0, "present": 0, "late": 0, "absent": 0, "excused": 0, "rate": 0.0}
+    start_date, end_date, _ = _month_bounds(None)
+    rows = db.query(AttendanceRecord).filter(
+        AttendanceRecord.tenant_id == tenant_id,
+        AttendanceRecord.student_id.in_(student_ids),
+        AttendanceRecord.attendance_date >= start_date,
+        AttendanceRecord.attendance_date < end_date,
+    ).all()
+    summary = _attendance_summary(rows, "")
+    return {
+        "total": summary["total_days"],
+        "present": summary["present"],
+        "late": summary["late"],
+        "absent": summary["absent"],
+        "excused": summary["excused"],
+        "rate": summary["attendance_rate"],
+    }
+
+
+def _dashboard_notification_count(db: Session, ctx: dict) -> int:
+    return db.query(func.count(Notification.id)).filter(
+        Notification.tenant_id == ctx["tenant_id"],
+        Notification.user_id == ctx["user"].id,
+        Notification.read_at.is_(None),
+    ).scalar() or 0
+
+
+def _dashboard_finance(
+    db: Session, tenant_id: str, student_ids: list[str] | None = None
+) -> dict:
+    query = db.query(Invoice).filter(
+        Invoice.tenant_id == tenant_id,
+        Invoice.status != "void",
+    )
+    if student_ids is not None:
+        if not student_ids:
+            return _invoice_summary([], {})
+        query = query.filter(Invoice.student_id.in_(student_ids))
+    rows = query.all()
+    paid_totals = _invoice_paid_totals(db, tenant_id, [row.id for row in rows])
+    return _invoice_summary(rows, paid_totals)
+
+
+def _dashboard_meeting_panel(db: Session, ctx: dict) -> tuple[dict, int]:
+    role = ctx["membership"].role
+    now = datetime.now(timezone.utc)
+    query = db.query(MeetingBooking, MeetingSlot, Student).join(
+        MeetingSlot, MeetingSlot.id == MeetingBooking.slot_id
+    ).join(
+        Student,
+        (Student.id == MeetingBooking.student_id)
+        & (Student.tenant_id == MeetingBooking.tenant_id),
+    ).filter(MeetingBooking.tenant_id == ctx["tenant_id"])
+    if role == "parent":
+        query = query.filter(MeetingBooking.parent_id == ctx["user"].id)
+    elif role == "teacher":
+        query = query.filter(MeetingSlot.teacher_id == ctx["user"].id)
+    elif role == "student":
+        own = _dashboard_own_student(db, ctx)
+        if own:
+            query = query.filter(MeetingBooking.student_id == own.id)
+        else:
+            query = query.filter(MeetingBooking.student_id == "")
+    rows = query.order_by(MeetingSlot.starts_at.asc()).all()
+    teacher_ids = {slot.teacher_id for _, slot, _ in rows}
+    teacher_names = {
+        user.id: user.full_name
+        for user in db.query(User).filter(User.id.in_(teacher_ids)).all()
+    } if teacher_ids else {}
+    upcoming = []
+    for booking, slot, student in rows:
+        if booking.status not in ("requested", "confirmed"):
+            continue
+        if _aware(slot.starts_at) < now:
+            continue
+        starts_at = slot.starts_at.isoformat()
+        teacher_name = teacher_names.get(slot.teacher_id, "")
+        upcoming.append(
+            {
+                "id": booking.id,
+                "primary": student.full_name,
+                "secondary": f"{starts_at} · {teacher_name}".strip(" ·"),
+                "badge": booking.status,
+                "status": booking.status,
+                "starts_at": starts_at,
+            }
+        )
+    upcoming.sort(key=lambda item: item["starts_at"])
+    available_slots = 0
+    if role in ("school_admin", "principal", "teacher", "receptionist"):
+        slot_rows = db.query(MeetingSlot).filter(
+            MeetingSlot.tenant_id == ctx["tenant_id"],
+            MeetingSlot.status == "available",
+        )
+        if role == "teacher":
+            slot_rows = slot_rows.filter(
+                MeetingSlot.teacher_id == ctx["user"].id
+            )
+        available_slots = sum(
+            1 for slot in slot_rows.all() if _aware(slot.ends_at) >= now
+        )
+    return _dashboard_panel("meetings", "Meetings", upcoming[:5]), available_slots
+
+
+def _dashboard_announcements_panel(db: Session, ctx: dict) -> dict:
+    today = _school_today(_settings_row(db, ctx["tenant_id"])).isoformat()
+    rows = db.query(Announcement).filter(
+        Announcement.tenant_id == ctx["tenant_id"],
+        Announcement.status == "published",
+    ).order_by(
+        Announcement.published_at.desc(), Announcement.created_at.desc()
+    ).limit(20).all()
+    visible = []
+    for row in rows:
+        if row.expires_on and row.expires_on < today:
+            continue
+        if not _announcement_visible(row, ctx, db):
+            continue
+        visible.append(row)
+        if len(visible) == 5:
+            break
+    return _dashboard_panel(
+        "announcements",
+        "Announcements",
+        [
+            {
+                "id": row.id,
+                "primary": row.title,
+                "secondary": (
+                    row.published_at.date().isoformat()
+                    if row.published_at
+                    else ""
+                ),
+                "badge": row.priority,
+            }
+            for row in visible
+        ],
+    )
+
+
+def _dashboard_complaint_panel(db: Session, ctx: dict) -> tuple[dict, int]:
+    query = db.query(Complaint).filter(
+        Complaint.tenant_id == ctx["tenant_id"],
+        Complaint.status.in_(DASHBOARD_OPEN_COMPLAINT_STATUSES),
+    )
+    if ctx["membership"].role not in DASHBOARD_MANAGER_ROLES:
+        query = query.filter(Complaint.assigned_to == ctx["user"].id)
+    total = query.count()
+    rows = query.order_by(Complaint.created_at.desc()).limit(5).all()
+    return _dashboard_panel(
+        "complaints",
+        "Complaints",
+        [
+            {
+                "id": row.id,
+                "primary": row.title,
+                "secondary": f"{row.tracking_code} · {row.priority}",
+                "badge": row.status,
+            }
+            for row in rows
+        ],
+    ), total
+
+
+def _dashboard_homework_rows(
+    db: Session, tenant_id: str, student: Student, limit: int = 5
+) -> list[Homework]:
+    if not student.class_id:
+        return []
+    today = date.today().isoformat()
+    submitted = db.query(HomeworkSubmission.homework_id).filter(
+        HomeworkSubmission.tenant_id == tenant_id,
+        HomeworkSubmission.student_id == student.id,
+    ).subquery()
+    return db.query(Homework).filter(
+        Homework.tenant_id == tenant_id,
+        Homework.class_id == student.class_id,
+        Homework.status == "assigned",
+        Homework.due_date >= today,
+        ~Homework.id.in_(select(submitted.c.homework_id)),
+    ).order_by(Homework.due_date.asc()).limit(limit).all()
+
+
+def _dashboard_exam_rows(
+    db: Session, tenant_id: str, student: Student, limit: int = 5
+) -> list[Exam]:
+    if not student.class_id:
+        return []
+    return db.query(Exam).filter(
+        Exam.tenant_id == tenant_id,
+        Exam.class_id == student.class_id,
+        Exam.exam_date >= date.today().isoformat(),
+        Exam.status == "scheduled",
+    ).order_by(Exam.exam_date.asc()).limit(limit).all()
+
+
+@router.get("/dashboard")
+def dashboard_summary(
+    ctx=Depends(current_context), db: Session = Depends(get_db)
+):
+    role = ctx["membership"].role
+    tenant_id = ctx["tenant_id"]
+    settings_row = _settings_row(db, tenant_id)
+    today = _school_today(settings_row).isoformat()
+    cards: list[dict] = []
+    panels: list[dict] = []
+    unread = _dashboard_notification_count(db, ctx)
+    meeting_panel, available_slots = _dashboard_meeting_panel(db, ctx)
+    announcements_panel = _dashboard_announcements_panel(db, ctx)
+
+    if role in ("school_admin", "principal"):
+        active_students = db.query(Student).filter(
+            Student.tenant_id == tenant_id,
+            Student.status == "active",
+        ).all()
+        teachers_total = db.query(func.count(Membership.id)).filter(
+            Membership.tenant_id == tenant_id,
+            Membership.role == "teacher",
+            Membership.status == "active",
+        ).scalar() or 0
+        attendance = _dashboard_attendance(
+            db, tenant_id, today, [row.id for row in active_students]
+        )
+        finance = _dashboard_finance(db, tenant_id)
+        complaints_panel, open_complaints = _dashboard_complaint_panel(db, ctx)
+        cards = [
+            _dashboard_card("students_total", len(active_students)),
+            _dashboard_card("teachers_total", teachers_total),
+            _dashboard_card(
+                "attendance_rate",
+                attendance["rate"],
+                marked=attendance["total"],
+                expected=len(active_students),
+            ),
+            _dashboard_card(
+                "fees_collected",
+                finance["collected"],
+                currency=finance["currency"],
+                invoiced=finance["invoiced"],
+                outstanding=finance["outstanding"],
+            ),
+            _dashboard_card("open_complaints", open_complaints),
+            _dashboard_card("unread_notifications", unread),
+        ]
+        panels = [
+            _dashboard_panel(
+                "students",
+                "Students",
+                [
+                    {
+                        "id": row.id,
+                        "primary": row.full_name,
+                        "secondary": f"{row.admission_number} · {row.class_name}".strip(" ·"),
+                        "badge": row.status,
+                    }
+                    for row in active_students[:5]
+                ],
+            ),
+            complaints_panel,
+            meeting_panel,
+            announcements_panel,
+        ]
+    elif role == "accountant":
+        finance = _dashboard_finance(db, tenant_id)
+        overdue = db.query(Invoice, Student).join(
+            Student,
+            (Student.id == Invoice.student_id)
+            & (Student.tenant_id == Invoice.tenant_id),
+        ).filter(
+            Invoice.tenant_id == tenant_id,
+            Invoice.status.notin_(("paid", "void")),
+            Invoice.due_date < today,
+        ).order_by(Invoice.due_date.asc()).limit(5).all()
+        cards = [
+            _dashboard_card(
+                "fees_collected",
+                finance["collected"],
+                currency=finance["currency"],
+                invoiced=finance["invoiced"],
+                outstanding=finance["outstanding"],
+            ),
+            _dashboard_card(
+                "fees_outstanding",
+                finance["outstanding"],
+                currency=finance["currency"],
+                count=finance["unpaid_count"] + finance["partial_count"],
+            ),
+            _dashboard_card("invoices_total", finance["invoice_count"]),
+            _dashboard_card("overdue_invoices", finance["overdue_count"]),
+            _dashboard_card("unread_notifications", unread),
+        ]
+        panels = [
+            _dashboard_panel(
+                "invoices",
+                "Finance",
+                [
+                    {
+                        "id": invoice.id,
+                        "primary": student.full_name,
+                        "secondary": f"{invoice.title} · {invoice.due_date}",
+                        "badge": invoice.currency,
+                    }
+                    for invoice, student in overdue
+                ],
+            ),
+            announcements_panel,
+        ]
+    elif role == "teacher":
+        class_ids = _dashboard_teacher_class_ids(db, ctx)
+        if class_ids:
+            students = db.query(Student).filter(
+                Student.tenant_id == tenant_id,
+                Student.class_id.in_(class_ids),
+                Student.status == "active",
+            ).order_by(Student.full_name.asc()).all()
+            class_rows = db.query(SchoolClass).filter(
+                SchoolClass.tenant_id == tenant_id,
+                SchoolClass.id.in_(class_ids),
+            ).order_by(SchoolClass.name.asc()).all()
+        else:
+            students = []
+            class_rows = []
+        attendance = _dashboard_attendance(
+            db, tenant_id, today, [row.id for row in students]
+        )
+        homework_total = db.query(func.count(Homework.id)).filter(
+            Homework.tenant_id == tenant_id,
+            Homework.class_id.in_(class_ids),
+        ).scalar() if class_ids else 0
+        pending_corrections = db.query(func.count(AttendanceCorrection.id)).join(
+            AttendanceRecord,
+            AttendanceRecord.id == AttendanceCorrection.attendance_record_id,
+        ).filter(
+            AttendanceCorrection.tenant_id == tenant_id,
+            AttendanceCorrection.status == "pending",
+            AttendanceRecord.class_id.in_(class_ids),
+        ).scalar() if class_ids else 0
+        complaints_panel, open_complaints = _dashboard_complaint_panel(db, ctx)
+        students_by_class: dict[str, int] = {}
+        for student in students:
+            students_by_class[student.class_id] = (
+                students_by_class.get(student.class_id, 0) + 1
+            )
+        cards = [
+            _dashboard_card("assigned_classes", len(class_rows)),
+            _dashboard_card("students_total", len(students)),
+            _dashboard_card(
+                "attendance_rate",
+                attendance["rate"],
+                marked=attendance["total"],
+                expected=len(students),
+            ),
+            _dashboard_card("homework_total", homework_total or 0),
+            _dashboard_card("pending_corrections", pending_corrections or 0),
+            _dashboard_card("open_complaints", open_complaints),
+        ]
+        panels = [
+            _dashboard_panel(
+                "classes",
+                "Academics",
+                [
+                    {
+                        "id": row.id,
+                        "primary": f"{row.name} · {row.section}",
+                        "secondary": f"{students_by_class.get(row.id, 0)} students",
+                    }
+                    for row in class_rows
+                ],
+            ),
+            complaints_panel,
+            meeting_panel,
+            announcements_panel,
+        ]
+    elif role == "parent":
+        children = _dashboard_parent_students(db, ctx)
+        child_ids = [row.id for row in children]
+        attendance = _dashboard_attendance_month(db, tenant_id, child_ids)
+        finance = _dashboard_finance(db, tenant_id, child_ids)
+        cards = [
+            _dashboard_card("children_total", len(children)),
+            _dashboard_card(
+                "attendance_rate",
+                attendance["rate"],
+                marked=attendance["total"],
+            ),
+            _dashboard_card(
+                "fees_outstanding",
+                finance["outstanding"],
+                currency=finance["currency"],
+                count=finance["unpaid_count"] + finance["partial_count"],
+            ),
+            _dashboard_card("unread_notifications", unread),
+        ]
+        child_items = []
+        for child in children:
+            child_finance = _dashboard_finance(db, tenant_id, [child.id])
+            child_attendance = _dashboard_attendance_month(
+                db, tenant_id, [child.id]
+            )
+            child_items.append(
+                {
+                    "id": child.id,
+                    "primary": child.full_name,
+                    "secondary": f"{child.class_name} · {child_attendance['rate']}%",
+                    "badge": (
+                        f"{child_finance['currency']} {child_finance['outstanding']}"
+                        if child_finance["outstanding"]
+                        else "paid"
+                    ),
+                }
+            )
+        panels = [
+            _dashboard_panel("children", "Students", child_items),
+            meeting_panel,
+            announcements_panel,
+        ]
+    elif role == "student":
+        student = _dashboard_own_student(db, ctx)
+        if student:
+            attendance = _dashboard_attendance_month(db, tenant_id, [student.id])
+            homework_rows = _dashboard_homework_rows(db, tenant_id, student)
+            exam_rows = _dashboard_exam_rows(db, tenant_id, student)
+            finance = _dashboard_finance(db, tenant_id, [student.id])
+            homework_count = db.query(func.count(Homework.id)).filter(
+                Homework.tenant_id == tenant_id,
+                Homework.class_id == student.class_id,
+                Homework.status == "assigned",
+                Homework.due_date >= today,
+            ).scalar() if student.class_id else 0
+        else:
+            attendance = {"rate": 0.0, "total": 0}
+            homework_rows = []
+            exam_rows = []
+            finance = _dashboard_finance(db, tenant_id, ["-"])
+            homework_count = 0
+        cards = [
+            _dashboard_card(
+                "attendance_rate",
+                attendance["rate"],
+                marked=attendance["total"],
+            ),
+            _dashboard_card("homework_due", homework_count or 0),
+            _dashboard_card("upcoming_exams", len(exam_rows)),
+            _dashboard_card(
+                "fees_outstanding",
+                finance["outstanding"],
+                currency=finance["currency"],
+            ),
+            _dashboard_card("unread_notifications", unread),
+        ]
+        panels = [
+            _dashboard_panel(
+                "homework",
+                "Homework",
+                [
+                    {
+                        "id": row.id,
+                        "primary": row.title,
+                        "secondary": f"Due {row.due_date}",
+                    }
+                    for row in homework_rows
+                ],
+            ),
+            _dashboard_panel(
+                "exams",
+                "Exams",
+                [
+                    {
+                        "id": row.id,
+                        "primary": row.title,
+                        "secondary": f"{row.exam_date} · {row.total_marks} marks",
+                    }
+                    for row in exam_rows
+                ],
+            ),
+            announcements_panel,
+        ]
+    elif role == "receptionist":
+        active_students = db.query(Student).filter(
+            Student.tenant_id == tenant_id,
+            Student.status == "active",
+        ).order_by(Student.created_at.desc()).all()
+        cards = [
+            _dashboard_card("students_total", len(active_students)),
+            _dashboard_card("available_slots", available_slots),
+            _dashboard_card("unread_notifications", unread),
+        ]
+        panels = [
+            _dashboard_panel(
+                "students",
+                "Students",
+                [
+                    {
+                        "id": row.id,
+                        "primary": row.full_name,
+                        "secondary": f"{row.admission_number} · {row.class_name}".strip(" ·"),
+                        "badge": row.status,
+                    }
+                    for row in active_students[:5]
+                ],
+            ),
+            meeting_panel,
+            announcements_panel,
+        ]
+    else:
+        cards = [_dashboard_card("unread_notifications", unread)]
+        panels = [
+            meeting_panel,
+            announcements_panel,
+        ]
+
+    return {
+        "role": role,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "cards": cards,
+        "panels": panels,
+    }
