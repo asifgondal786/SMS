@@ -40,6 +40,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Notification delivery retry worker: provider-independent retry scheduler with a conditional `pending`/`failed` → `processing` claim that prevents duplicate sends, exponential backoff with a configurable cap, attempt limits, stale-lock recovery for crashed workers, an admin/principal in-tenant dispatch route, and a token-guarded internal endpoint plus self-hosted CLI for scheduled drains. Retry timing is exposed as `next_attempt_at` on delivery rows.
 - English/Urdu localization with RTL: a source-keyed i18n dictionary with English fallback, document `lang`/`dir` switching, Urdu typography and RTL layout rules, a persisted per-user language preference (the school default applies only until the user chooses), and bilingual navigation, dashboard, authentication, settings, students, announcements, attendance and chatboard surfaces. A `check:i18n` script fails CI when a static UI string has no Urdu entry.
 - Role-based dashboards and navigation: a tenant-scoped `GET /api/v1/dashboard` endpoint returns role-appropriate metric cards and compact panels (`school_admin`/`principal` school operations, `accountant` finance, `teacher` assigned classes and workload, `parent` verified linked children, `student` own attendance/homework/exams/fees, `receptionist` front desk, and a minimal fallback) computed from real tenant data with no invented values; the frontend filters navigation by role, uses a role-specific quick action, renders live cards/panels with links to their modules, and shows loading/error/retry states plus a signed-out preview. Dashboard cards, hints and panels are bilingual with RTL support.
+- Permission-controlled chat-to-action and assistant: a stored `AssistantActionProposal` records each requested action with provider/model, prompt version, normalized parameters, summary, safety flags, requester and reviewer; nothing executes until an eligible human reviewer approves it. The first action catalogue covers school-wide `announcement_draft` (creates a draft, never auto-publishes), `complaint_assignment` (manager assignment with history and notification) and `meeting_slot` (permission-gated slot creation). Structured requests work without any AI provider; the optional adapter stays `disabled` by default (returns `503`, no fabricated actions), `mock` is deterministic for tests/local QA, and OpenAI-compatible endpoints are opt-in. Approval/rejection is audited, rejection requires a reason, executed proposals store their result, and the Assistant screen offers structured forms, an optional natural-language instruction box, a proposal list with approve/reject, and bilingual RTL labels. Migration `021` adds `assistant_action_proposals`.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -1076,3 +1077,42 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   against the QA database and are covered by the six dashboard tests.
 
 
+
+## Validation record — 2026-12-13 (Permission-controlled chat-to-action & assistant)
+
+- Backend pytest: **115 tests passed** (108 existing + 7 assistant tests in
+  `backend/tests/test_assistant_actions.py`). New tests cover the disabled
+  provider returning `503` without creating a proposal, structured
+  announcement approval creating a draft with no notification fan-out, teacher
+  denial for announcements plus an approved meeting slot, complaint assignment
+  with history and notification, rejection-requires-a-reason and the
+  post-rejection `409` guard, mock natural-language parsing, and cross-tenant
+  proposal isolation.
+- Migration `021` adds the `assistant_action_proposals` table and its indexes.
+  The local QA database was upgraded from `020` to `021` and the table,
+  columns and indexes were verified directly.
+- API smoke (mock provider): a structured announcement proposal was created as
+  `pending_approval`, approved to `executed`, and produced a school-wide
+  announcement with `status=draft` (never published). A mock natural-language
+  instruction parsed into a pending announcement, rejecting without a reason
+  returned `422`, rejecting with a reason returned `rejected`, and the tenant
+  proposal list showed both rows.
+- Frontend `npm run check:i18n` passed with **0 missing Urdu entries**;
+  `npm run build` passed with Vite.
+- Live UI QA against the local QA database with the mock provider: the
+  administrator Assistant screen created a structured announcement proposal,
+  approved it (`Action executed.`, then `Executed` with
+  `status=draft` result), rejected a second proposal with a reason
+  (`Proposal rejected.`), and created a pending proposal through the
+  natural-language box. Status pills render `Pending approval`, `Executed`,
+  `Rejected` and `Failed` labels. The teacher account saw only the
+  `Meeting slot` action, created and approved a slot (`status=available`), and
+  could not see or approve another tenant's proposals. The Urdu toggle
+  translated the assistant screen and switched the document to RTL.
+- Browser console reported **0 errors** across these views.
+- Known limitation: the AI adapter is `disabled` by default in production, so
+  natural-language instructions return `503` there until a provider and key are
+  configured; structured proposals plus human approval work without any
+  provider. Assistant action coverage is intentionally narrow (announcement
+  draft, complaint assignment, meeting slot) and no action executes
+  autonomously.

@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 108 tests:
+The current suite contains 115 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -125,6 +125,14 @@ The current suite contains 108 tests:
   administrator school totals, teacher assigned-class scoping, parent verified
   linked children, student own attendance/homework/exams, accountant finance
   focus, authentication requirement and cross-tenant `X-Tenant-Id` rejection.
+- `test_assistant_actions.py` — permission-controlled chat-to-action proposals:
+  the disabled provider returns `503` without storing a proposal, a structured
+  announcement proposal stays `pending_approval` until approved and then
+  creates a `draft` announcement with no notification fan-out, a teacher is
+  denied announcement requests but can create and approve a `meeting_slot`,
+  complaint assignment records history and notifies the assignee, rejection
+  requires a reason and blocks later approval with `409`, the mock provider
+  parses a natural-language instruction, and proposals are tenant-isolated.
 
 ## Frontend
 
@@ -147,6 +155,16 @@ card/panel links open their module, that the language toggle translates the
 dashboard and switches the document to RTL, and that the console stays error
 free. The signed-out Overview shows a role-dashboard preview instead of empty
 metrics.
+
+Assistant QA is manual: with `AI_PROVIDER=mock` (or with structured forms only),
+open the Assistant screen, prepare an announcement draft, confirm it starts as
+`Pending approval` and that nothing executes until `Approve` is used (approval
+creates a `draft`, never a published announcement); reject a proposal with a
+reason and confirm the `422` when the reason is empty; sign in as a teacher and
+confirm only `Meeting slot` is offered and creating/approving it produces an
+available slot. With the default `disabled` provider, an instruction sent
+through the natural-language box must return `503` rather than a fabricated
+proposal.
 
 Manual English/Urdu verification: toggle the top-bar language button, confirm
 navigation, dashboard, settings, announcements, chatboard and the sign-in dialog

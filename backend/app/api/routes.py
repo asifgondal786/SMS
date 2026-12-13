@@ -50,6 +50,8 @@ from app.schemas import (
     MessageCreate,
     DelegationCreate,
     PaymentCreate,
+    AssistantProposalCreate,
+    AssistantDecision,
     RegisterRequest,
     EmailActionRequest,
     TokenConfirmRequest,
@@ -119,6 +121,13 @@ from app.modules.upgrade_models import (
     Role,
     RolePermission,
     UserRole,
+    AssistantActionProposal,
+)
+from app.modules.assistant_actions import (
+    ACTION_DEFINITIONS,
+    ActionValidationError,
+    action_catalogue,
+    generate_candidate,
 )
 from app.modules.ai_provider import (
     AIProviderError,
@@ -7986,3 +7995,397 @@ def dashboard_summary(
         "cards": cards,
         "panels": panels,
     }
+
+
+def _assistant_requester_names(
+    db: Session, rows: list[AssistantActionProposal]
+) -> dict[str, str]:
+    user_ids = {
+        value
+        for row in rows
+        for value in (row.requested_by, row.reviewed_by)
+        if value
+    }
+    if not user_ids:
+        return {}
+    return {
+        user.id: user.full_name
+        for user in db.query(User).filter(User.id.in_(user_ids)).all()
+    }
+
+
+def _assistant_proposal_data(
+    row: AssistantActionProposal, names: dict[str, str]
+) -> dict:
+    definition = ACTION_DEFINITIONS.get(row.action_type, {})
+    return {
+        "id": row.id,
+        "conversation_id": row.conversation_id,
+        "action_type": row.action_type,
+        "label": definition.get("label", row.action_type),
+        "status": row.status,
+        "provider": row.provider,
+        "model": row.model,
+        "prompt_version": row.prompt_version,
+        "instruction": row.instruction,
+        "parameters": row.payload or {},
+        "summary": row.summary,
+        "safety_flags": row.safety_flags or [],
+        "requested_by": row.requested_by,
+        "requested_by_name": names.get(row.requested_by, ""),
+        "reviewed_by": row.reviewed_by,
+        "reviewed_by_name": names.get(row.reviewed_by or "", ""),
+        "reviewed_at": row.reviewed_at.isoformat() if row.reviewed_at else None,
+        "review_note": row.review_note,
+        "result": row.result,
+        "error": row.error,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+    }
+
+
+@router.get("/assistant/actions")
+def assistant_actions(ctx=Depends(current_context)):
+    return {
+        "provider": ai_status()["provider"],
+        "available": ai_status()["available"],
+        "model": ai_status()["model"],
+        "prompt_version": settings.ai_action_prompt_version,
+        "actions": action_catalogue(ctx["membership"].role),
+    }
+
+
+@router.get("/assistant/proposals")
+def list_assistant_proposals(
+    status: str | None = None,
+    limit: int = 50,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    limit = max(1, min(limit, 100))
+    query = db.query(AssistantActionProposal).filter(
+        AssistantActionProposal.tenant_id == ctx["tenant_id"]
+    )
+    if role not in ("school_admin", "principal"):
+        query = query.filter(
+            AssistantActionProposal.requested_by == ctx["user"].id
+        )
+    if status:
+        query = query.filter(AssistantActionProposal.status == status)
+    rows = query.order_by(
+        AssistantActionProposal.created_at.desc()
+    ).limit(limit).all()
+    names = _assistant_requester_names(db, rows)
+    return {
+        "items": [_assistant_proposal_data(row, names) for row in rows],
+        "total": len(rows),
+    }
+
+
+@router.post("/assistant/proposals")
+def create_assistant_proposal(
+    payload: AssistantProposalCreate,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    role = ctx["membership"].role
+    if payload.conversation_id:
+        member = db.query(ConversationMember).filter(
+            ConversationMember.tenant_id == ctx["tenant_id"],
+            ConversationMember.conversation_id == payload.conversation_id,
+            ConversationMember.user_id == ctx["user"].id,
+            ConversationMember.status == "active",
+        ).first()
+        if not member:
+            raise HTTPException(404, "Conversation not found")
+    if payload.action_type:
+        definition = ACTION_DEFINITIONS.get(payload.action_type)
+        if not definition:
+            raise HTTPException(422, "Unsupported assistant action")
+        if role not in definition["request_roles"]:
+            raise HTTPException(
+                403, "This action is not available for your role"
+            )
+    try:
+        candidate = generate_candidate(
+            payload.instruction,
+            action_type=payload.action_type,
+            parameters=payload.parameters,
+        )
+    except AIUnavailableError:
+        raise HTTPException(503, "AI provider is not configured")
+    except ActionValidationError as exc:
+        raise HTTPException(422, str(exc))
+    except AIProviderError:
+        raise HTTPException(502, "AI provider request failed")
+    definition = ACTION_DEFINITIONS[candidate["action_type"]]
+    if role not in definition["request_roles"]:
+        raise HTTPException(403, "This action is not available for your role")
+    row = AssistantActionProposal(
+        tenant_id=ctx["tenant_id"],
+        conversation_id=payload.conversation_id,
+        action_type=candidate["action_type"],
+        status="pending_approval",
+        provider=candidate["provider"],
+        model=candidate["model"],
+        prompt_version=candidate["prompt_version"],
+        instruction=sanitize_text(payload.instruction or "", 2000),
+        payload=candidate["payload"],
+        summary=candidate["summary"],
+        safety_flags=candidate["safety_flags"],
+        requested_by=ctx["user"].id,
+    )
+    db.add(row)
+    db.flush()
+    _write_audit(
+        db,
+        ctx,
+        "assistant.proposal_created",
+        "assistant_proposal",
+        row.id,
+        {
+            "action_type": row.action_type,
+            "provider": row.provider,
+            "safety_flags": row.safety_flags,
+        },
+    )
+    db.commit()
+    db.refresh(row)
+    names = {ctx["user"].id: ctx["user"].full_name}
+    return _assistant_proposal_data(row, names)
+
+
+def _execute_assistant_action(
+    db: Session, ctx: dict, row: AssistantActionProposal
+) -> dict:
+    role = ctx["membership"].role
+    payload = row.payload or {}
+
+    if row.action_type == "announcement_draft":
+        if role not in ANNOUNCEMENT_SCHOOL_ROLES:
+            raise HTTPException(403, "Only school administrators can approve school-wide announcements")
+        announcement = Announcement(
+            tenant_id=ctx["tenant_id"],
+            class_id=None,
+            title=payload["title"],
+            body=payload["body"],
+            audience="school",
+            priority=payload["priority"],
+            status="draft",
+            created_by=ctx["user"].id,
+        )
+        db.add(announcement)
+        db.flush()
+        _write_audit(
+            db,
+            ctx,
+            "announcement.created",
+            "announcement",
+            announcement.id,
+            {"source": "assistant_proposal", "proposal_id": row.id},
+        )
+        return {
+            "announcement_id": announcement.id,
+            "status": announcement.status,
+        }
+
+    if row.action_type == "complaint_assignment":
+        if role not in COMPLAINT_MANAGER_ROLES:
+            raise HTTPException(403, "Only managers can approve complaint assignments")
+        complaint = db.query(Complaint).filter(
+            Complaint.tenant_id == ctx["tenant_id"],
+            Complaint.tracking_code == payload["tracking_code"],
+        ).first()
+        if not complaint:
+            raise HTTPException(404, "Complaint not found")
+        if complaint.status not in (
+            "submitted",
+            "under_review",
+            "assigned",
+            "reopened",
+        ):
+            raise HTTPException(409, "Complaints can only be assigned before resolution")
+        assignee = db.query(User).filter(
+            User.email == payload["assignee_email"],
+            User.is_active == True,
+        ).first()
+        membership = db.query(Membership).filter(
+            Membership.tenant_id == ctx["tenant_id"],
+            Membership.user_id == assignee.id if assignee else "",
+            Membership.status == "active",
+        ).first() if assignee else None
+        if not assignee or not membership or membership.role not in COMPLAINT_STAFF_ROLES:
+            raise HTTPException(422, "Assignee must be an active staff member in this school")
+        complaint.assigned_to = assignee.id
+        complaint.status = "assigned"
+        db.add(ComplaintHistory(
+            tenant_id=ctx["tenant_id"],
+            complaint_id=complaint.id,
+            actor_id=ctx["user"].id,
+            action="assigned",
+            note=(payload.get("note") or "").strip(),
+        ))
+        _create_notification(
+            db,
+            ctx["tenant_id"],
+            assignee.id,
+            "complaint",
+            "Complaint assigned",
+            f"{complaint.tracking_code}: {complaint.title}",
+            resource_type="complaint",
+            resource_id=complaint.id,
+            dedupe_key=f"assistant-complaint-{row.id}",
+        )
+        _write_audit(
+            db,
+            ctx,
+            "complaint.assigned",
+            "complaint",
+            complaint.id,
+            {
+                "assigned_to": assignee.id,
+                "source": "assistant_proposal",
+                "proposal_id": row.id,
+            },
+        )
+        return {
+            "complaint_id": complaint.id,
+            "assigned_to": assignee.id,
+            "status": complaint.status,
+        }
+
+    if row.action_type == "meeting_slot":
+        require_permission(db, ctx, "meetings.manage_slots")
+        starts_at = datetime.fromisoformat(payload["starts_at"])
+        ends_at = datetime.fromisoformat(payload["ends_at"])
+        if starts_at >= ends_at:
+            raise HTTPException(422, "Meeting end must be after start")
+        if _aware(ends_at) <= datetime.now(timezone.utc):
+            raise HTTPException(422, "Meeting slot must be in the future")
+        slot = MeetingSlot(
+            tenant_id=ctx["tenant_id"],
+            teacher_id=ctx["user"].id,
+            starts_at=starts_at,
+            ends_at=ends_at,
+        )
+        db.add(slot)
+        db.flush()
+        _write_audit(
+            db,
+            ctx,
+            "meeting.slot_created",
+            "meeting_slot",
+            slot.id,
+            {"source": "assistant_proposal", "proposal_id": row.id},
+        )
+        return {
+            "slot_id": slot.id,
+            "starts_at": slot.starts_at.isoformat(),
+            "ends_at": slot.ends_at.isoformat(),
+            "status": slot.status,
+        }
+
+    raise HTTPException(422, "Unsupported assistant action")
+
+
+def _assistant_proposal_or_404(
+    proposal_id: str, ctx: dict, db: Session
+) -> AssistantActionProposal:
+    row = db.query(AssistantActionProposal).filter(
+        AssistantActionProposal.id == proposal_id,
+        AssistantActionProposal.tenant_id == ctx["tenant_id"],
+    ).first()
+    if not row:
+        raise HTTPException(404, "Assistant proposal not found")
+    return row
+
+
+@router.post("/assistant/proposals/{proposal_id}/approve")
+def approve_assistant_proposal(
+    proposal_id: str,
+    payload: AssistantDecision,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _assistant_proposal_or_404(proposal_id, ctx, db)
+    if row.status != "pending_approval":
+        raise HTTPException(409, "Only pending proposals can be approved")
+    definition = ACTION_DEFINITIONS.get(row.action_type)
+    if not definition or ctx["membership"].role not in definition["approve_roles"]:
+        raise HTTPException(403, "This action is not available for your role")
+    try:
+        result = _execute_assistant_action(db, ctx, row)
+    except HTTPException as exc:
+        db.rollback()
+        failed = _assistant_proposal_or_404(proposal_id, ctx, db)
+        failed.status = "failed"
+        failed.error = str(exc.detail)
+        failed.reviewed_by = ctx["user"].id
+        failed.reviewed_at = datetime.now(timezone.utc)
+        failed.review_note = sanitize_text(payload.note, 1000)
+        _write_audit(
+            db,
+            ctx,
+            "assistant.proposal_failed",
+            "assistant_proposal",
+            failed.id,
+            {"action_type": failed.action_type, "error": failed.error},
+        )
+        db.commit()
+        raise
+    row.status = "executed"
+    row.result = result
+    row.error = ""
+    row.reviewed_by = ctx["user"].id
+    row.reviewed_at = datetime.now(timezone.utc)
+    row.review_note = sanitize_text(payload.note, 1000)
+    _write_audit(
+        db,
+        ctx,
+        "assistant.proposal_approved",
+        "assistant_proposal",
+        row.id,
+        {"action_type": row.action_type, "result": result},
+    )
+    db.commit()
+    db.refresh(row)
+    names = _assistant_requester_names(db, [row])
+    return _assistant_proposal_data(row, names)
+
+
+@router.post("/assistant/proposals/{proposal_id}/reject")
+def reject_assistant_proposal(
+    proposal_id: str,
+    payload: AssistantDecision,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    row = _assistant_proposal_or_404(proposal_id, ctx, db)
+    if row.status != "pending_approval":
+        raise HTTPException(409, "Only pending proposals can be rejected")
+    definition = ACTION_DEFINITIONS.get(row.action_type)
+    can_review = ctx["membership"].role in (
+        definition["approve_roles"] if definition else ()
+    )
+    if row.requested_by != ctx["user"].id and not can_review:
+        raise HTTPException(403, "You cannot reject this proposal")
+    note = sanitize_text(payload.note, 1000).strip()
+    if not note:
+        raise HTTPException(422, "A rejection reason is required")
+    row.status = "rejected"
+    row.reviewed_by = ctx["user"].id
+    row.reviewed_at = datetime.now(timezone.utc)
+    row.review_note = note
+    _write_audit(
+        db,
+        ctx,
+        "assistant.proposal_rejected",
+        "assistant_proposal",
+        row.id,
+        {"action_type": row.action_type, "reason": note},
+    )
+    db.commit()
+    db.refresh(row)
+    names = _assistant_requester_names(db, [row])
+    return _assistant_proposal_data(row, names)

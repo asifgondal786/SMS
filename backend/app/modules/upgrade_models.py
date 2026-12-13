@@ -392,6 +392,46 @@ class AIProgressReport(Base):
     )
 
 
+class AssistantActionProposal(Base):
+    """A chat-to-action proposal that never executes without human approval."""
+
+    __tablename__ = "assistant_action_proposals"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id"), index=True)
+    conversation_id: Mapped[str | None] = mapped_column(
+        ForeignKey("conversations.id"), nullable=True
+    )
+    action_type: Mapped[str] = mapped_column(String(60), index=True)
+    status: Mapped[str] = mapped_column(
+        String(30), default="pending_approval", index=True
+    )
+    provider: Mapped[str] = mapped_column(String(60), default="structured")
+    model: Mapped[str] = mapped_column(String(120), default="")
+    prompt_version: Mapped[str] = mapped_column(String(40), default="actions-v1")
+    instruction: Mapped[str] = mapped_column(Text, default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    summary: Mapped[str] = mapped_column(Text, default="")
+    safety_flags: Mapped[list] = mapped_column(JSON, default=list)
+    requested_by: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    reviewed_by: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    review_note: Mapped[str] = mapped_column(Text, default="")
+    result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=now, onupdate=now
+    )
+    __table_args__ = (
+        Index("ix_assistant_proposal_tenant_status", "tenant_id", "status"),
+        Index("ix_assistant_proposal_tenant_requester", "tenant_id", "requested_by"),
+    )
+
+
 class Subject(Base):
     __tablename__ = "subjects"
     __table_args__ = (

@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     ai_timeout_seconds: int = 30
     ai_max_input_chars: int = 12000
     ai_prompt_version: str = "progress-v1"
+    ai_action_prompt_version: str = "actions-v1"
     notification_provider: str = "disabled"
     notification_channels: str = "email"
     notification_from_email: str = "no-reply@unified-school.local"

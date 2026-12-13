@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star, Bot } from 'lucide-react';
 import { STORAGE_KEY, localeOf, translate } from './i18n';
 
 const API = import.meta.env.VITE_API_URL ?? '';
@@ -32,6 +32,7 @@ const nav = [
   ['Homework', BookOpen], ['Exams', ClipboardList], ['Announcements', Megaphone],
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
   ['Feedback', Star],
+  ['Assistant', Bot],
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const allRoles = ['school_admin', 'principal', 'teacher', 'parent', 'student', 'accountant', 'receptionist'];
@@ -55,6 +56,7 @@ const navRoles = {
   Complaints: ['school_admin', 'principal', 'teacher', 'parent'],
   Suggestions: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
   Feedback: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
+  Assistant: ['school_admin', 'principal', 'teacher'],
   Finance: ['school_admin', 'principal', 'accountant'],
   Chatboard: allRoles
 };
@@ -119,6 +121,14 @@ export default function App() {
   const [dashboardBusy, setDashboardBusy] = useState(false);
   const [dashboardError, setDashboardError] = useState('');
   const [dashboardReload, setDashboardReload] = useState(0);
+  const [assistantInfo, setAssistantInfo] = useState(null);
+  const [assistantProposals, setAssistantProposals] = useState([]);
+  const [assistantBusy, setAssistantBusy] = useState(false);
+  const [assistantError, setAssistantError] = useState('');
+  const [assistantNotice, setAssistantNotice] = useState('');
+  const [assistantAction, setAssistantAction] = useState('announcement_draft');
+  const [assistantInstruction, setAssistantInstruction] = useState('');
+  const [assistantParams, setAssistantParams] = useState({});
   const [chats, setChats] = useState([]);
   const [selectedChat, setSelectedChat] = useState(null);
   const [chatMembers, setChatMembers] = useState([]);
@@ -472,6 +482,10 @@ export default function App() {
       .catch(error => { if (!cancelled) { setDashboard(null); setDashboardError(error.message); setDashboardBusy(false); } });
     return () => { cancelled = true; };
   }, [token, me?.role, active, dashboardReload]);
+  useEffect(() => {
+    if (!token || !me?.role || active !== 'Assistant') return;
+    loadAssistant();
+  }, [token, me?.role, active]);
   useEffect(() => {
     if (!token || active !== 'Attendance' || !me?.role) return undefined;
     let cancelled = false;
@@ -3040,6 +3054,99 @@ export default function App() {
       setDraft(''); await loadMessages(selectedChat);
     } catch(e) { alert(e.message); }
   }
+  async function loadAssistant() {
+    if (!token || !me?.role) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    try {
+      const [info, proposals] = await Promise.all([
+        request('/api/v1/assistant/actions'),
+        request('/api/v1/assistant/proposals?limit=50')
+      ]);
+      setAssistantInfo(info);
+      setAssistantProposals(proposals.items || []);
+      const eligible = (info.actions || []).filter(action => action.can_request);
+      setAssistantAction(current => eligible.some(action => action.code === current) ? current : (eligible[0]?.code || ''));
+    } catch (error) {
+      setAssistantError(error.message);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+  function updateAssistantParam(key, value) {
+    setAssistantParams(previous => ({ ...previous, [key]: value }));
+  }
+  async function submitAssistantProposal(event) {
+    event.preventDefault();
+    if (!assistantAction) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    setAssistantNotice('');
+    try {
+      await request('/api/v1/assistant/proposals', {
+        method: 'POST',
+        body: JSON.stringify({ action_type: assistantAction, parameters: assistantParams })
+      });
+      setAssistantParams({});
+      setAssistantNotice('Proposal created. Nothing runs until a reviewer approves it.');
+      await loadAssistant();
+    } catch (error) {
+      setAssistantError(error.message);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+  async function askAssistant(event) {
+    event.preventDefault();
+    if (!assistantInstruction.trim()) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    setAssistantNotice('');
+    try {
+      await request('/api/v1/assistant/proposals', {
+        method: 'POST',
+        body: JSON.stringify({ instruction: assistantInstruction })
+      });
+      setAssistantInstruction('');
+      setAssistantNotice('Proposal created. Nothing runs until a reviewer approves it.');
+      await loadAssistant();
+    } catch (error) {
+      setAssistantError(error.message);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+  async function approveAssistantProposal(item) {
+    if (!window.confirm(t('Approve and execute "{action}"?', { action: t(item.label) }))) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    setAssistantNotice('');
+    try {
+      await request(`/api/v1/assistant/proposals/${item.id}/approve`, { method: 'POST', body: JSON.stringify({}) });
+      setAssistantNotice('Action executed.');
+      await loadAssistant();
+    } catch (error) {
+      setAssistantError(error.message);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
+  async function rejectAssistantProposal(item) {
+    const note = window.prompt(t('Why are you rejecting this proposal?'));
+    if (!note || !note.trim()) return;
+    setAssistantBusy(true);
+    setAssistantError('');
+    setAssistantNotice('');
+    try {
+      await request(`/api/v1/assistant/proposals/${item.id}/reject`, { method: 'POST', body: JSON.stringify({ note }) });
+      setAssistantNotice('Proposal rejected.');
+      await loadAssistant();
+    } catch (error) {
+      setAssistantError(error.message);
+    } finally {
+      setAssistantBusy(false);
+    }
+  }
   async function createChat() {
     const title = prompt('Conversation name?');
     if (!title) return;
@@ -3078,6 +3185,10 @@ export default function App() {
     if (card.key === 'fees_outstanding') return card.count ? t('{count} unpaid invoices', { count: card.count }) : t('No outstanding invoices');
     return t(dashboardCardMeta[card.key]?.hint || '');
   };
+  const assistantActions = assistantInfo?.actions || [];
+  const assistantEligible = assistantActions.filter(action => action.can_request);
+  const assistantCanApprove = code => !!assistantActions.find(action => action.code === code && action.can_approve);
+  const assistantSelected = assistantActions.find(action => action.code === assistantAction);
 
   return <div className={rtl ? 'app rtl' : 'app'}>
     <a className="skip-link" href="#main-content">{t('Skip to main content')}</a>
@@ -3985,8 +4096,69 @@ export default function App() {
             </div>}
           </>}
         </section>}
+        {active==='Assistant'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><Bot size={30}/><b>{t('Sign in to use the assistant.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
+            {assistantError&&<div className="attendance-alert error" role="alert">{assistantError}</div>}
+            {assistantNotice&&<div className="attendance-alert success" role="status">{t(assistantNotice)}</div>}
+            <div className="panel-head"><div><h3>{t('Assistant')}</h3><p>{t('Turn an instruction into an approval-gated action. Nothing runs until a reviewer approves it.')}</p></div><button type="button" className="outline-btn" onClick={()=>loadAssistant()} disabled={assistantBusy}>{t('Refresh')}</button></div>
+            <div className="finance-summary">
+              <div className="finance-stat"><small>{t('AI provider')}</small><b>{assistantInfo?.available?assistantInfo.provider:t('disabled')}</b></div>
+              <div className="finance-stat"><small>{t('Pending approval')}</small><b>{assistantProposals.filter(item=>item.status==='pending_approval').length}</b></div>
+              <div className="finance-stat"><small>{t('Executed')}</small><b>{assistantProposals.filter(item=>item.status==='executed').length}</b></div>
+              <div className="finance-stat"><small>{t('Rejected')}</small><b>{assistantProposals.filter(item=>item.status==='rejected').length}</b></div>
+            </div>
+            {assistantInfo&&!assistantInfo.available&&<div className="attendance-alert" role="status">{t('AI provider is disabled. You can still prepare a structured action; it needs the same human approval.')}</div>}
+            <form className="academic-form" onSubmit={submitAssistantProposal}>
+              <label>{t('Action')}<select value={assistantAction} onChange={event=>{setAssistantAction(event.target.value);setAssistantParams({});}} disabled={assistantBusy||!assistantEligible.length}>{assistantEligible.map(action=><option key={action.code} value={action.code}>{t(action.label)}</option>)}</select></label>
+              {assistantAction==='announcement_draft'&&<>
+                <label>{t('Title')}<input value={assistantParams.title||''} onChange={event=>updateAssistantParam('title',event.target.value)} maxLength={180} placeholder={t('e.g. Parent meeting')} required /></label>
+                <label>{t('Body')}<textarea value={assistantParams.body||''} onChange={event=>updateAssistantParam('body',event.target.value)} rows={3} maxLength={5000} placeholder={t('What should the announcement say?')} required /></label>
+                <label>{t('Priority')}<select value={assistantParams.priority||'normal'} onChange={event=>updateAssistantParam('priority',event.target.value)}><option value="normal">{t('Normal')}</option><option value="urgent">{t('Urgent')}</option></select></label>
+              </>}
+              {assistantAction==='complaint_assignment'&&<>
+                <label>{t('Complaint tracking code')}<input value={assistantParams.tracking_code||''} onChange={event=>updateAssistantParam('tracking_code',event.target.value)} maxLength={40} placeholder="US-XXXXXXXX" required /></label>
+                <label>{t('Assignee email')}<input type="email" value={assistantParams.assignee_email||''} onChange={event=>updateAssistantParam('assignee_email',event.target.value)} maxLength={255} placeholder="teacher@example.com" required /></label>
+                <label>{t('Note')}<textarea value={assistantParams.note||''} onChange={event=>updateAssistantParam('note',event.target.value)} rows={2} maxLength={500} placeholder={t('Optional instructions for the assignee')} /></label>
+              </>}
+              {assistantAction==='meeting_slot'&&<>
+                <label>{t('Starts at')}<input type="datetime-local" value={assistantParams.starts_at||''} onChange={event=>updateAssistantParam('starts_at',event.target.value)} required /></label>
+                <label>{t('Ends at')}<input type="datetime-local" value={assistantParams.ends_at||''} onChange={event=>updateAssistantParam('ends_at',event.target.value)} required /></label>
+              </>}
+              <button className="primary" disabled={assistantBusy||!assistantAction}>{assistantBusy?t('Preparing…'):t('Prepare proposal')}</button>
+            </form>
+            {assistantInfo?.available&&<form className="academic-form" onSubmit={askAssistant}>
+              <label>{t('Ask the assistant')}<textarea value={assistantInstruction} onChange={event=>setAssistantInstruction(event.target.value)} rows={2} maxLength={2000} placeholder={t('e.g. announcement: Sports day | Sports day starts at 9am | urgent')} /></label>
+              <button className="outline-btn" disabled={assistantBusy||!assistantInstruction.trim()}>{t('Ask assistant')}</button>
+            </form>}
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Proposals')}</h3><p>{t('Every proposal needs an eligible reviewer before anything executes.')}</p></div><button type="button" className="text-btn" onClick={()=>loadAssistant()} disabled={assistantBusy}>{t('Refresh')}</button></div>
+              <div className="academic-list">
+                {assistantProposals.map(item=><article className="academic-card" key={item.id}>
+                  <div className="grow">
+                    <b>{t(item.label)} <span className={`status-pill ${item.status}`}>{t({pending_approval:'Pending approval',executed:'Executed',rejected:'Rejected',failed:'Failed'}[item.status]||item.status)}</span></b>
+                    <small>{item.summary}</small>
+                    {item.instruction&&<small>{t('Instruction')}: {item.instruction}</small>}
+                    {item.parameters?.title&&<small>{t('Title')}: {item.parameters.title}</small>}
+                    {item.parameters?.body&&<small>{item.parameters.body}</small>}
+                    {item.parameters?.tracking_code&&<small>{t('Complaint')}: {item.parameters.tracking_code} · {item.parameters.assignee_email}</small>}
+                    {item.parameters?.starts_at&&<small>{new Date(item.parameters.starts_at).toLocaleString(locale)} → {new Date(item.parameters.ends_at).toLocaleString(locale)}</small>}
+                    {item.safety_flags?.length>0&&<small>{t('Safety flags')}: {item.safety_flags.join(', ')}</small>}
+                    {item.result&&<small>{t('Result')}: {Object.entries(item.result).map(([key,value])=>`${key}=${value}`).join(', ')}</small>}
+                    {item.error&&<small>{t('Error')}: {item.error}</small>}
+                    <small>{t('Requested by {name}',{name:item.requested_by_name||t('unknown')})} · {item.created_at?new Date(item.created_at).toLocaleString(locale):''}{item.reviewed_by_name?` · ${t('Reviewed by {name}',{name:item.reviewed_by_name})}`:''}</small>
+                  </div>
+                  {item.status==='pending_approval'&&<div className="guardian-actions">
+                    {assistantCanApprove(item.action_type)&&<button type="button" className="primary" onClick={()=>approveAssistantProposal(item)} disabled={assistantBusy}>{t('Approve')}</button>}
+                    {(assistantCanApprove(item.action_type)||item.requested_by===me?.id)&&<button type="button" className="text-btn danger" onClick={()=>rejectAssistantProposal(item)} disabled={assistantBusy}>{t('Reject')}</button>}
+                  </div>}
+                </article>)}
+                {!assistantProposals.length&&<div className="empty small">{assistantBusy?t('Loading…'):t('No assistant proposals yet.')}</div>}
+              </div>
+            </div>
+          </>}
+        </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>{t('Chatboard')}</h3><p>{t('School conversations')}</p></div><button type="button" className="round-add" aria-label={t('New conversation')} onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} {t('conversation')}</small></div></button>)}{!chats.length&&<div className="empty small">{token?t('No conversations yet. Start one with New conversation.'):t('Sign in to create a conversation.')}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>{t('School workspace conversation')} · {chatLive?t('Live'):t('Polling')}</small></div></div><div className="chat-members"><div className="chat-members-head"><b>{t('Members')}</b><small>{t('{count} active',{count:chatMembers.length})}</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?` · ${t('creator')}`:''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>{t('Remove')}</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">{t('Add a school member…')}</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>{t('Add')}</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString(locale)}</small></div>)}{!messages.length&&<div className="empty">{t('Start the conversation.')}</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={t('Write a message...')} aria-label={t('Message')}/><button className="primary" type="submit" aria-label={t('Send message')}><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>{t('Select a conversation')}</b><span>{t('Or create a new school conversation.')}</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Assistant','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

@@ -271,3 +271,14 @@ class PaymentCreate(BaseModel):
     reference: str = Field(default="", max_length=120)
     note: str = Field(default="", max_length=1000)
     paid_at: datetime | None = None
+
+
+class AssistantProposalCreate(BaseModel):
+    instruction: str = Field(default="", max_length=2000)
+    action_type: str | None = Field(default=None, max_length=60)
+    parameters: dict = Field(default_factory=dict)
+    conversation_id: str | None = Field(default=None, max_length=36)
+
+
+class AssistantDecision(BaseModel):
+    note: str = Field(default="", max_length=1000)

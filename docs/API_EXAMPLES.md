@@ -1003,3 +1003,55 @@ administrators hold by default and can also delegate.
   a non-resolved, non-rejected complaint has passed the SLA window. Rejecting a
   complaint returns 422 when `complaint_rejection_enabled` is false.
 - The default language is applied when a signed-in user loads the workspace.
+
+## Permission-controlled chat-to-action (assistant)
+
+Every request becomes a stored proposal and nothing runs until an eligible
+reviewer approves it. Structured requests do not need an AI provider; the
+optional adapter is `disabled` by default and returns `503` rather than faking
+an action.
+
+- GET `/api/v1/assistant/actions` returns the provider status (`provider`,
+  `available`, `model`), the prompt version and the action catalogue with
+  per-role `can_request`/`can_approve` flags. Actions: `announcement_draft`,
+  `complaint_assignment`, `meeting_slot`.
+- POST `/api/v1/assistant/proposals` with either structured input:
+  ```json
+  {
+    "action_type": "announcement_draft",
+    "parameters": {
+      "title": "Parent meeting",
+      "body": "The parent meeting is on Friday at 10am.",
+      "priority": "normal"
+    }
+  }
+  ```
+  or an instruction for the configured provider:
+  ```json
+  {"instruction": "announcement: Sports day | Sports day starts at 9am | urgent"}
+  ```
+  The response is a proposal with `status=pending_approval`, `provider`
+  (`structured`/`mock`/`openai_compatible`), normalized `parameters`, `summary`
+  and `safety_flags`. Parameters are validated before storage (announcement
+  title/body/priority, complaint tracking code plus active staff email, future
+  meeting window).
+- GET `/api/v1/assistant/proposals?status=pending_approval` lists proposals;
+  administrators/principals see the tenant, other roles see only their own.
+- POST `/api/v1/assistant/proposals/{id}/approve` executes the action for an
+  eligible reviewer: `announcement_draft` creates a school-wide announcement
+  with `status=draft` (never auto-published), `complaint_assignment` assigns the
+  complaint, adds history and notifies the assignee, and `meeting_slot`
+  requires `meetings.manage_slots` and creates an available slot. The executed
+  proposal stores `result`; failures are marked `failed` with `error`.
+- POST `/api/v1/assistant/proposals/{id}/reject` requires a non-empty reason,
+  sets `status=rejected` and blocks later approval with `409`.
+- Approval, rejection and execution are audited as `assistant.proposal_*`
+  events; proposals are tenant-scoped and cross-tenant ids return `404`.
+
+### Provider environment
+
+- `AI_PROVIDER=disabled` (default): natural-language instructions return `503`.
+- `AI_PROVIDER=mock`: deterministic parsing for tests and local QA.
+- `AI_PROVIDER=openai` or `openai_compatible`: uses `AI_API_KEY`, an optional
+  `AI_BASE_URL` and `AI_MODEL`; the response is validated and normalized before
+  it is stored as a proposal.
