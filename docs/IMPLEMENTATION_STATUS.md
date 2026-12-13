@@ -1059,4 +1059,20 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   retry action; there are no customisable widgets, saved layouts or background
   auto-refresh yet.
 
+### Production smoke — 2026-12-13 (Role-based dashboards & navigation)
+
+- The Git push to `main` (`a465113`) auto-deployed both Vercel projects.
+  `/api/v1/health` and `/api/v1/health/ready` return `200`, `/api/docs` returns
+  `404`, and an unauthenticated `GET /api/v1/dashboard` returns `401`, proving
+  the new route is live and protected.
+- The production frontend now serves bundle `index-BTSkIYLy.js` (previously
+  `index-Sv4xoRSS.js`); the role-filtered sidebar, dashboard cards/panels,
+  quick action and Urdu dashboard strings are included.
+- No new environment variables are required: dashboards read existing
+  tenant-scoped tables. Production still has no `REDIS_URL` or malware-scan
+  provider, so those features retain their documented defaults.
+- A signed-in production walkthrough was not run because no production QA
+  credentials are stored; the equivalent role flows were validated locally
+  against the QA database and are covered by the six dashboard tests.
+
 
