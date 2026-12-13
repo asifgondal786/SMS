@@ -1116,3 +1116,24 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   provider. Assistant action coverage is intentionally narrow (announcement
   draft, complaint assignment, meeting slot) and no action executes
   autonomously.
+
+### Production smoke — 2026-12-13 (Permission-controlled chat-to-action & assistant)
+
+- The Git push to `main` (`e8f8cef`) auto-deployed both Vercel projects.
+  `/api/v1/health` and `/api/v1/health/ready` return `200` (database `ok`),
+  `/api/docs` returns `404`, and an unauthenticated
+  `GET /api/v1/assistant/actions` returns `401`, proving the new route is live
+  and protected.
+- Production migration `021` was applied through the Supabase session-mode
+  pooler; `alembic_version` is `021` and `assistant_action_proposals` has all
+  20 expected columns plus its six indexes.
+- The production frontend now serves bundle `index-CEQHlEws.js` (previously
+  `index-BTSkIYLy.js`); the Assistant navigation entry, structured forms,
+  proposal list and Urdu RTL strings are included.
+- Production keeps `AI_PROVIDER=disabled` (the default): the natural-language
+  assistant box is hidden and instructions would return `503` until an
+  administrator configures a provider and key. Structured proposals plus human
+  approval work with no provider, and no action executes without approval.
+- A signed-in production walkthrough was not run because no production QA
+  credentials are stored; the equivalent admin and teacher flows were validated
+  locally against the QA database and are covered by the seven assistant tests.
