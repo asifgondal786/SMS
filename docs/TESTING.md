@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 115 tests:
+The current suite contains 142 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -148,6 +148,17 @@ The current suite contains 115 tests:
   availability, and manifest validation rejects invalid versions, path-like
   migration labels, non-http download URLs and malformed digests. Semver
   ordering and the `min_supported_version` block are unit-tested.
+- `test_analytics.py` — tenant analytics and operational metrics: analytics
+  requires authentication and denies a teacher, administrator responses contain
+  real student/attendance/fee/complaint/homework/message/enrollment aggregates,
+  the attendance series and rate are computed from stored records, fees stay
+  separated per currency with current outstanding balances, `days=1` versus
+  `days=30` filters events correctly, another tenant's rows never leak, `days`
+  outside `1..365` returns `422`, metrics requires authentication and denies a
+  teacher (`403`) while allowing a school administrator, the snapshot reports
+  uptime/requests/status classes/percentiles, route labels use FastAPI templates
+  with no tenant id in unknown-path labels, and responses contain no JWT secret
+  or bearer values.
 
 Operator CLI and scripts are smoke-tested manually:
 
@@ -209,6 +220,17 @@ assign a plan, confirm the tenant Billing view reflects it, create a manual
 invoice, mark it paid, then redefine the plan back to free. Removing the email
 from `PLATFORM_ADMIN_EMAILS` must hide Platform again. Confirm Urdu/RTL on both
 screens and a clean console.
+
+Analytics QA is manual: sign in as an administrator or accountant, open
+Analytics, switch the range between 7, 30 and 90 days, and confirm the cards,
+attendance bars and per-currency fee rows match `GET
+/api/v1/analytics/overview?days=N` for that tenant. A school with no rows must
+show honest empty states rather than demo numbers. Sign in as a teacher, parent
+and student and confirm Analytics is absent from the sidebar and the API returns
+`403`. As a school administrator, fetch `GET /api/v1/system/metrics` and confirm
+route labels are templates (for example `GET /api/v1/students/{student_id}`)
+and contain no tenant ids, user ids or query strings. Confirm the analytics
+screen translates to Urdu, switches to RTL and keeps the console clean.
 
 Manual English/Urdu verification: toggle the top-bar language button, confirm
 navigation, dashboard, settings, announcements, chatboard and the sign-in dialog

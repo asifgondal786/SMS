@@ -43,6 +43,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Permission-controlled chat-to-action and assistant: a stored `AssistantActionProposal` records each requested action with provider/model, prompt version, normalized parameters, summary, safety flags, requester and reviewer; nothing executes until an eligible human reviewer approves it. The first action catalogue covers school-wide `announcement_draft` (creates a draft, never auto-publishes), `complaint_assignment` (manager assignment with history and notification) and `meeting_slot` (permission-gated slot creation). Structured requests work without any AI provider; the optional adapter stays `disabled` by default (returns `503`, no fabricated actions), `mock` is deterministic for tests/local QA, and OpenAI-compatible endpoints are opt-in. Approval/rejection is audited, rejection requires a reason, executed proposals store their result, and the Assistant screen offers structured forms, an optional natural-language instruction box, a proposal list with approve/reject, and bilingual RTL labels. Migration `021` adds `assistant_action_proposals`.
 - P2 SaaS plans and billing: a global plan catalogue seeded with `free`/`starter`/`growth`, one current subscription per tenant with a free-plan fallback, live student/staff usage and remaining counts, opt-in limit enforcement on student creation, staff creation and bulk import, manual platform invoices with open/paid/void lifecycle, an append-only billing event trail, provider-independent checkout (`disabled` by default returns `503`; deterministic `mock` never changes a plan or takes payment), and a platform-admin control plane for plans, tenants, subscriptions and invoices. Platform access is environment-driven through `PLATFORM_ADMIN_EMAILS` so no tenant role can self-upgrade. Migration `022` adds `subscription_plans`, `tenant_subscriptions`, `billing_invoices` and `billing_events`. The tenant Billing screen shows plan/usage/limits/provider/invoices, and the Platform screen appears only for platform administrators with bilingual RTL labels.
 - P2 self-hosted installer and update channel: a production compose stack (`docker-compose.selfhost.yml`) with a build-stage frontend image served by nginx, an API image that includes Alembic and the root `VERSION` file, PostgreSQL and Redis; a standard-library `scripts/selfhost/install.py` that generates `.env` secrets, builds, migrates and runs diagnostics; a read-only update channel (`GET /api/v1/system/version` for any authenticated user, `/system/doctor` and `/system/updates` for platform or school administrators) that validates and compares an operator-hosted JSON manifest without downloading or executing code; an operator CLI (`python -m app.cli.selfhost version|doctor|update-check|upgrade`); and `scripts/selfhost/update.py`, which backs up PostgreSQL, verifies an optional archive checksum, rebuilds the stack and applies Alembic migrations. The doctor never returns secrets. No database migration is required.
+- P2 advanced analytics, observability and enterprise controls: `GET /api/v1/analytics/overview?days=1..365` computes tenant-scoped aggregates from stored rows for `school_admin`, `principal` and `accountant` (teacher/parent/student receive `403`), covering active/new students and students per class, attendance totals plus a daily series and rate, fees grouped by currency (invoiced and collected flows, current outstanding, no cross-currency sums), complaints (open, overdue against the tenant SLA, created/resolved in range), homework assigned/submitted/graded, messages and active enrollments per class. `backend/app/core/observability.py` adds a lock-protected, bounded in-process metrics registry and `MetricsMiddleware`; `GET /api/v1/system/metrics` (platform administrator or active `school_admin`) reports uptime, request totals, in-flight requests, server errors, p50/p95/p99 latency over the last 2,048 requests and per-route counters keyed by FastAPI route templates (never raw IDs, query strings or tenant data). The frontend adds an `Analytics` screen with a 7/30/90-day range selector, real stat cards, an attendance bar chart, per-currency finance cards and bilingual RTL labels. No database migration is required.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -54,6 +55,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Real payment-provider integration for billing (checkout, webhooks, renewals, proration, tax, dunning and receipts are not implemented). The default provider is `disabled`; `mock` only exercises the flow locally. Limit enforcement covers student and staff counts only, and a platform administrator is currently bootstrapped through `PLATFORM_ADMIN_EMAILS` rather than a dedicated platform-user record.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 - Update delivery hardening: the update manifest is fetched over HTTP(S) with an optional bearer token and the archive sha256 is verified only when the operator passes `--archive`; manifests are not cryptographically signed, there is no automatic rollout, no staged/rollback automation and no image-registry digest verification. Applying an update always requires the operator command with `--yes`.
+- Enterprise identity and retention automation: SSO (SAML/OIDC), SCIM provisioning, IP allow-listing, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SSO, SCIM or policy-driven retention must add them before claiming enterprise identity compliance.
 
 ## Important
 Do not deploy this upgrade pack as a production school system until the agent has completed the checklist in `CODING_AGENT_MASTER_PROMPT.md`, generated migrations, run tests and completed a security review.
@@ -1266,3 +1268,29 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   administrator sees the honest `configured: false` response instead of a fake
   update. The SaaS deployment is unaffected by the self-hosted compose stack,
   which is not used by Vercel.
+
+## Validation record — 2026-12-14 (Advanced analytics, observability and enterprise controls)
+
+- Backend pytest: **142 tests passed** (133 existing + 9 analytics/observability
+  tests in `backend/tests/test_analytics.py`). The new tests cover authentication
+  and teacher denial, real aggregate values (students, attendance rate/series,
+  per-currency invoiced/collected/outstanding, complaint open/overdue/created/
+  resolved with the tenant SLA, homework, messages and enrollments), `days=1`
+  versus `days=30` event filtering, cross-tenant isolation, `1..365` query
+  validation, metrics authentication and role checks, the snapshot shape,
+  route-template labels (raw tenant ids never appear) and the absence of the JWT
+  secret or bearer values in the response.
+- Local API smoke on the QA database: `/api/v1/analytics/overview` and
+  `/api/v1/system/metrics` return `401` without a token; an authenticated school
+  administrator receives real tenant aggregates and a metrics snapshot with
+  route labels such as `GET /api/v1/analytics/overview`.
+- `frontend` `npm run check:i18n` passed with **0 missing Urdu entries** and
+  `npm run build` passed. The new Analytics nav is limited to
+  `school_admin`/`principal`/`accountant`; teacher, parent and student do not see
+  it.
+- No database migration was added. Aggregates read existing tables and the
+  metrics registry keeps everything in process memory.
+- Known limitations: metrics are per-process and reset on restart, latency
+  percentiles cover only the most recent 2,048 requests, multi-instance
+  deployments must aggregate snapshots externally, and SSO/SCIM/IP allow-listing
+  and automated retention remain out of scope as documented above.

@@ -17,6 +17,7 @@ from app.core.http_hardening import (
 from app.database import Base, SessionLocal, engine
 from app.models import models  # noqa: F401
 from app.modules import upgrade_models  # noqa: F401
+from app.core.observability import MetricsMiddleware
 from app.api.routes import (
     router,
     start_chat_backplane,
@@ -66,6 +67,7 @@ def create_app(app_env: str | None = None) -> FastAPI:
         enable_hsts=production,
     )
     application.add_middleware(RequestIDMiddleware)
+    application.add_middleware(MetricsMiddleware)
     application.include_router(router)
 
     @application.exception_handler(Exception)

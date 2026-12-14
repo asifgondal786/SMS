@@ -189,6 +189,8 @@ from app.modules.selfhost import (
     is_system_admin,
     system_metadata,
 )
+from app.modules.analytics import ANALYTICS_ROLES, tenant_overview
+from app.core.observability import metrics_snapshot
 from datetime import date, datetime, time, timedelta, timezone
 import secrets
 from zoneinfo import ZoneInfo
@@ -8850,3 +8852,24 @@ def system_updates(
     except UpdateManifestError as exc:
         return {**base, "configured": True, "error": str(exc)}
     return {**base, **evaluate_update(manifest, current=base["version"])}
+
+
+@router.get("/system/metrics")
+def system_metrics(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    _require_system_admin(user, db)
+    return metrics_snapshot()
+
+
+@router.get("/analytics/overview")
+def analytics_overview(
+    days: int = Query(default=30, ge=1, le=365),
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    if ctx["membership"].role not in ANALYTICS_ROLES:
+        raise HTTPException(
+            403, "Analytics access requires school administration or finance access"
+        )
+    return tenant_overview(db, ctx["tenant_id"], days)

@@ -1160,3 +1160,49 @@ Environment:
 - `UPDATE_CHECK_TIMEOUT_SECONDS` (default `10`).
 - `APP_VERSION` (optional override of the root `VERSION` file).
 - `APP_COMMIT` (optional deployed commit label).
+
+## Analytics overview
+
+- GET `/api/v1/analytics/overview?days=30` requires a bearer token and an
+  active membership in `school_admin`, `principal` or `accountant`. The optional
+  `days` query is an integer from `1` to `365` (default `30`) and is interpreted
+  in the school timezone. Example response (values depend on stored rows):
+  ```json
+  {
+    "range": {"days": 30, "since": "2026-11-15", "until": "2026-12-14", "timezone": "Asia/Karachi"},
+    "students": {"active": 42, "new": 3, "by_class": [{"class_id": "...", "class_label": "Grade 5 · A", "count": 18}]},
+    "attendance": {"recorded": 780, "present": 690, "late": 22, "absent": 58, "excused": 10, "rate": 91.3, "series": [{"date": "2026-11-15", "recorded": 26, "present": 24, "late": 1, "absent": 1, "excused": 0, "rate": 96.2}]},
+    "fees": {"by_currency": [{"currency": "PKR", "invoiced": 500000, "collected": 320000, "outstanding": 180000, "invoice_count": 42}]},
+    "complaints": {"open": 4, "overdue": 1, "created": 3, "resolved": 5, "sla_hours": 48},
+    "homework": {"assigned": 12, "submissions": 210, "graded": 180},
+    "messages": {"count": 340},
+    "enrollments": {"active": 42, "by_class": [{"class_id": "...", "class_label": "Grade 5 · A", "count": 18}]}
+  }
+  ```
+- `students.active`, `enrollments.*`, `complaints.open` and fee `outstanding` are
+  current snapshots; the other counters cover the selected range. Fees are
+  grouped by currency and never summed across currencies. `complaints.resolved`
+  means the complaint currently has `status=resolved` and its `updated_at` falls
+  inside the range (there is no `resolved_at` column). An empty `by_currency` or
+  `by_class` list means there are no matching rows, not zero-filled demo data.
+
+## Operational metrics
+
+- GET `/api/v1/system/metrics` requires a platform administrator or an active
+  `school_admin`; unauthenticated calls return `401` and other roles `403`. The
+  snapshot never includes headers, bodies, query strings, user ids or tenant ids:
+  ```json
+  {
+    "service": "unified-school-api",
+    "started_at": "2026-12-14T09:00:00+00:00",
+    "uptime_seconds": 4321.2,
+    "requests": {"total": 9120, "in_flight": 1, "server_errors": 2},
+    "latency_ms": {"samples": 2048, "p50": 14.2, "p95": 48.7, "p99": 121.4},
+    "routes": [{"route": "GET /api/v1/students/{student_id}", "count": 210, "server_errors": 0, "avg_ms": 18.4, "status_classes": {"2xx": 205, "3xx": 0, "4xx": 5, "5xx": 0}}],
+    "limitations": ["Per-process counters reset when the API instance restarts"]
+  }
+  ```
+- Counters are per process and reset on restart. The latency reservoir holds the
+  most recent 2,048 requests. Multi-instance deployments must scrape and
+  aggregate each instance's snapshot externally. The scrape endpoint itself is
+  excluded from the counters to avoid self-noise.

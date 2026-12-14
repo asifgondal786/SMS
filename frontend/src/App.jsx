@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star, Bot, CreditCard, Landmark } from 'lucide-react';
+import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star, Bot, CreditCard, Landmark, BarChart3 } from 'lucide-react';
 import { STORAGE_KEY, localeOf, translate } from './i18n';
 
 const API = import.meta.env.VITE_API_URL ?? '';
@@ -33,7 +33,7 @@ const nav = [
   ['Complaints', AlertTriangle], ['Suggestions', Lightbulb],
   ['Feedback', Star],
   ['Assistant', Bot],
-  ['Billing', CreditCard], ['Platform', Landmark],
+  ['Billing', CreditCard], ['Analytics', BarChart3], ['Platform', Landmark],
   ['Finance', Wallet], ['Chatboard', MessageSquare]
 ];
 const allRoles = ['school_admin', 'principal', 'teacher', 'parent', 'student', 'accountant', 'receptionist'];
@@ -59,6 +59,7 @@ const navRoles = {
   Feedback: ['school_admin', 'principal', 'teacher', 'parent', 'student'],
   Assistant: ['school_admin', 'principal', 'teacher'],
   Billing: ['school_admin', 'principal', 'accountant'],
+  Analytics: ['school_admin', 'principal', 'accountant'],
   Platform: allRoles,
   Finance: ['school_admin', 'principal', 'accountant'],
   Chatboard: allRoles
@@ -138,6 +139,10 @@ export default function App() {
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState('');
   const [billingNotice, setBillingNotice] = useState('');
+  const [analyticsOverview, setAnalyticsOverview] = useState(null);
+  const [analyticsBusy, setAnalyticsBusy] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState('');
+  const [analyticsDays, setAnalyticsDays] = useState(30);
   const [platformTenants, setPlatformTenants] = useState([]);
   const [platformPlans, setPlatformPlans] = useState([]);
   const [platformInvoices, setPlatformInvoices] = useState([]);
@@ -510,6 +515,10 @@ export default function App() {
     if (!token || !me?.role || active !== 'Billing') return;
     loadBilling();
   }, [token, me?.role, active]);
+  useEffect(() => {
+    if (!token || !me?.role || active !== 'Analytics') return;
+    loadAnalytics();
+  }, [token, me?.role, active, analyticsDays]);
   useEffect(() => {
     if (!token || !me?.role || active !== 'Platform' || !me.is_platform_admin) return;
     loadPlatform();
@@ -3120,6 +3129,19 @@ export default function App() {
       setBillingBusy(false);
     }
   }
+  async function loadAnalytics() {
+    if (!token || !me?.role) return;
+    setAnalyticsBusy(true);
+    setAnalyticsError('');
+    try {
+      const overview = await request(`/api/v1/analytics/overview?days=${analyticsDays}`);
+      setAnalyticsOverview(overview);
+    } catch (error) {
+      setAnalyticsError(error.message);
+    } finally {
+      setAnalyticsBusy(false);
+    }
+  }
   async function startBillingCheckout(planCode) {
     setBillingBusy(true);
     setBillingError('');
@@ -4374,6 +4396,84 @@ export default function App() {
             </div>
           </>}
         </section>}
+        {active==='Analytics'&&<section className="panel academic-panel">
+          {!token?<div className="empty"><BarChart3 size={30}/><b>{t('Sign in to view analytics.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:<>
+            {analyticsError&&<div className="attendance-alert error" role="alert">{analyticsError}</div>}
+            <div className="panel-head">
+              <div><h3>{t('Analytics')}</h3><p>{t('Attendance, finance, complaints and workload computed from stored school records.')}</p></div>
+              <div className="analytics-controls">
+                <label>{t('Range')}<select value={analyticsDays} onChange={event=>setAnalyticsDays(Number(event.target.value))} disabled={analyticsBusy}>
+                  <option value={7}>{t('Last 7 days')}</option>
+                  <option value={30}>{t('Last 30 days')}</option>
+                  <option value={90}>{t('Last 90 days')}</option>
+                </select></label>
+                <button type="button" className="outline-btn" onClick={()=>loadAnalytics()} disabled={analyticsBusy}>{t('Refresh')}</button>
+              </div>
+            </div>
+            {analyticsOverview?<>
+              <div className="finance-summary">
+                <div className="finance-stat"><small>{t('Active students')}</small><b>{analyticsOverview.students.active}</b></div>
+                <div className="finance-stat"><small>{t('New students')}</small><b>{analyticsOverview.students.new}</b></div>
+                <div className="finance-stat"><small>{t('Attendance rate')}</small><b>{analyticsOverview.attendance.rate}%</b></div>
+                <div className="finance-stat"><small>{t('Open complaints')}</small><b>{analyticsOverview.complaints.open}</b></div>
+                <div className="finance-stat"><small>{t('Overdue complaints')}</small><b>{analyticsOverview.complaints.overdue}</b></div>
+                <div className="finance-stat"><small>{t('Active enrollments')}</small><b>{analyticsOverview.enrollments.active}</b></div>
+              </div>
+              <small className="analytics-range">{t('Range')}: {analyticsOverview.range.since} → {analyticsOverview.range.until} ({analyticsOverview.range.timezone})</small>
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>{t('Attendance trend')}</h3><p>{t('Daily attendance rate in the selected range.')}</p></div></div>
+                <div className="analytics-chart" role="img" aria-label={t('Daily attendance rate')}>
+                  {analyticsOverview.attendance.series.map(day=><div className="analytics-bar" key={day.date} title={`${day.date} · ${day.rate}% · ${t('{count} records',{count:day.recorded})}`}><div className="analytics-bar-fill" style={{height:`${Math.max(day.rate, day.recorded?2:0)}%`}}/></div>)}
+                </div>
+                <small className="analytics-range">{t('Recorded records')}: {analyticsOverview.attendance.recorded} · {t('Present')}: {analyticsOverview.attendance.present} · {t('Late')}: {analyticsOverview.attendance.late} · {t('Absent')}: {analyticsOverview.attendance.absent} · {t('Excused')}: {analyticsOverview.attendance.excused}</small>
+              </div>
+              <div className="academic-subpanel">
+                <div className="panel-head"><div><h3>{t('Fees by currency')}</h3><p>{t('Invoiced and collected in the selected range. Outstanding is the current balance. Currencies are never combined.')}</p></div></div>
+                <div className="academic-list">
+                  {analyticsOverview.fees.by_currency.map(row=><article className="academic-card" key={row.currency}><div className="grow"><b>{row.currency}</b><small>{t('Invoiced')}: {formatMoney(row.invoiced,row.currency)} · {t('Collected')}: {formatMoney(row.collected,row.currency)}</small><small>{t('Outstanding')}: {formatMoney(row.outstanding,row.currency)}</small></div></article>)}
+                  {!analyticsOverview.fees.by_currency.length&&<div className="empty small">{t('No invoices yet.')}</div>}
+                </div>
+              </div>
+              <div className="analytics-grid">
+                <div className="academic-subpanel">
+                  <div className="panel-head"><div><h3>{t('Students by class')}</h3><p>{t('Active students grouped by class.')}</p></div></div>
+                  <div className="academic-list">
+                    {analyticsOverview.students.by_class.map(row=><article className="academic-card" key={row.class_id||'unassigned'}><div className="grow"><b>{row.class_label||t('Unassigned')}</b><small>{t('{count} students',{count:row.count})}</small></div></article>)}
+                    {!analyticsOverview.students.by_class.length&&<div className="empty small">{t('No active students yet.')}</div>}
+                  </div>
+                </div>
+                <div className="academic-subpanel">
+                  <div className="panel-head"><div><h3>{t('Enrollments by class')}</h3><p>{t('Active enrollments grouped by class.')}</p></div></div>
+                  <div className="academic-list">
+                    {analyticsOverview.enrollments.by_class.map(row=><article className="academic-card" key={row.class_id}><div className="grow"><b>{row.class_label||t('Unassigned')}</b><small>{t('{count} enrollments',{count:row.count})}</small></div></article>)}
+                    {!analyticsOverview.enrollments.by_class.length&&<div className="empty small">{t('No active enrollments yet.')}</div>}
+                  </div>
+                </div>
+              </div>
+              <div className="analytics-grid">
+                <div className="academic-subpanel">
+                  <div className="panel-head"><div><h3>{t('Complaints')}</h3><p>{t('Open workload against the school complaint SLA.')}</p></div></div>
+                  <div className="finance-summary">
+                    <div className="finance-stat"><small>{t('Open')}</small><b>{analyticsOverview.complaints.open}</b></div>
+                    <div className="finance-stat"><small>{t('Overdue')}</small><b>{analyticsOverview.complaints.overdue}</b></div>
+                    <div className="finance-stat"><small>{t('Created in range')}</small><b>{analyticsOverview.complaints.created}</b></div>
+                    <div className="finance-stat"><small>{t('Resolved in range')}</small><b>{analyticsOverview.complaints.resolved}</b></div>
+                    <div className="finance-stat"><small>{t('SLA')}</small><b>{t('{hours} hours',{hours:analyticsOverview.complaints.sla_hours})}</b></div>
+                  </div>
+                </div>
+                <div className="academic-subpanel">
+                  <div className="panel-head"><div><h3>{t('Workload in range')}</h3><p>{t('Homework, grading and messages recorded in the selected range.')}</p></div></div>
+                  <div className="finance-summary">
+                    <div className="finance-stat"><small>{t('Homework assigned')}</small><b>{analyticsOverview.homework.assigned}</b></div>
+                    <div className="finance-stat"><small>{t('Submissions')}</small><b>{analyticsOverview.homework.submissions}</b></div>
+                    <div className="finance-stat"><small>{t('Graded')}</small><b>{analyticsOverview.homework.graded}</b></div>
+                    <div className="finance-stat"><small>{t('Messages')}</small><b>{analyticsOverview.messages.count}</b></div>
+                  </div>
+                </div>
+              </div>
+            </>:<div className="empty small">{analyticsBusy?t('Loading…'):t('No analytics yet.')}</div>}
+          </>}
+        </section>}
         {active==='Platform'&&<section className="panel academic-panel">
           {!token?<div className="empty"><Landmark size={30}/><b>{t('Sign in to view the platform control plane.')}</b><button className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></div>:!me?.is_platform_admin?<div className="empty"><Landmark size={30}/><b>{t('Platform administration is restricted to platform administrators.')}</b></div>:<>
             {platformError&&<div className="attendance-alert error" role="alert">{platformError}</div>}
@@ -4432,7 +4532,7 @@ export default function App() {
           </>}
         </section>}
         {active==='Chatboard'&&<div className="chat-layout"><section className="panel chat-list"><div className="panel-head"><div><h3>{t('Chatboard')}</h3><p>{t('School conversations')}</p></div><button type="button" className="round-add" aria-label={t('New conversation')} onClick={createChat}><Plus size={17} aria-hidden="true"/></button></div>{chats.map(c=><button className={`chat-choice ${selectedChat?.id===c.id?'chosen':''}`} onClick={()=>loadMessages(c)} key={c.id}><div className="chat-avatar">{c.title.slice(0,1)}</div><div><b>{c.title}</b><small>{c.kind} {t('conversation')}</small></div></button>)}{!chats.length&&<div className="empty small">{token?t('No conversations yet. Start one with New conversation.'):t('Sign in to create a conversation.')}</div>}</section><section className="panel chat-window">{selectedChat?<><div className="chat-head"><div className="chat-avatar">{selectedChat.title.slice(0,1)}</div><div><b>{selectedChat.title}</b><small>{t('School workspace conversation')} · {chatLive?t('Live'):t('Polling')}</small></div></div><div className="chat-members"><div className="chat-members-head"><b>{t('Members')}</b><small>{t('{count} active',{count:chatMembers.length})}</small></div>{chatMemberError&&<div className="attendance-alert error" role="alert">{chatMemberError}</div>}<div className="chat-member-list">{chatMembers.map(member=><div className="chat-member" key={member.id}><div><b>{member.full_name}{member.is_creator?` · ${t('creator')}`:''}</b><small>{member.role_in_group}</small></div>{!member.is_creator&&(selectedChat.created_by===me?.id||me?.role==='school_admin')&&<button type="button" className="text-btn danger" disabled={chatMemberBusy} onClick={()=>removeChatMember(member.user_id)}>{t('Remove')}</button>}</div>)}</div>{me?.role==='school_admin'&&selectedChat.created_by===me?.id&&<div className="chat-member-add"><select value={chatMemberChoice} onChange={e=>setChatMemberChoice(e.target.value)}><option value="">{t('Add a school member…')}</option>{userList.filter(u=>u.status==='active'&&!chatMembers.some(m=>m.user_id===u.id)).map(u=><option key={u.id} value={u.id}>{u.full_name} · {u.role}</option>)}</select><button type="button" className="outline-btn" disabled={chatMemberBusy||!chatMemberChoice} onClick={addChatMember}>{t('Add')}</button></div>}</div><div className="messages">{messages.map(m=><div className="message" key={m.id}><p>{m.content}</p><small>{new Date(m.created_at).toLocaleString(locale)}</small></div>)}{!messages.length&&<div className="empty">{t('Start the conversation.')}</div>}</div><form className="composer" onSubmit={sendMessage}><input value={draft} onChange={e=>setDraft(e.target.value)} placeholder={t('Write a message...')} aria-label={t('Message')}/><button className="primary" type="submit" aria-label={t('Send message')}><Send size={17} aria-hidden="true"/></button></form></>:<div className="empty"><MessageSquare size={30}/><b>{t('Select a conversation')}</b><span>{t('Or create a new school conversation.')}</span></div>}</section></div>}
-        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Assistant','Billing','Platform','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
+        {!['Overview','Students','Chatboard','Attendance','Meetings','Timeline','AI Reports','Homework','Exams','Announcements','Complaints','Suggestions','Feedback','Assistant','Billing','Analytics','Platform','Finance','Academics','Guardians','Teachers','Users','Audit Log','Delegations','Roles','Settings'].includes(active)&&<section className="panel coming"><div className="assistant-icon"><CheckCircle2/></div><h3>{active} module foundation</h3><p>This module is included in the product architecture and will be implemented in the next development phase.</p></section>}
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>

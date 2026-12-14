@@ -449,3 +449,24 @@ the doctor. If migration fails, restore the backup printed in the previous step.
 The installed version comes from the root `VERSION` file; `APP_VERSION`
 overrides it and `APP_COMMIT` records the deployed commit. Roll back by
 checking out the previous release, restoring its database backup and rebuilding.
+
+## Analytics and operational metrics
+
+`GET /api/v1/analytics/overview?days=N` is read-only and available to
+`school_admin`, `principal` and `accountant`; it computes tenant aggregates from
+live rows and needs no extra service or migration. The frontend Analytics screen
+uses the same endpoint with a 7/30/90-day selector.
+
+`GET /api/v1/system/metrics` is protected for platform administrators and active
+`school_admin` users. It reports per-process request counters, status classes,
+in-flight requests and p50/p95/p99 latency for the latest 2,048 requests. The
+registry lives in memory: counters reset when the instance restarts, and each
+instance only reports its own traffic. For a multi-instance deployment scrape
+every instance (for example with a sidecar or load-balancer endpoint list) and
+aggregate externally instead of expecting one global snapshot. The endpoint
+excludes headers, bodies, query strings and tenant/user identifiers.
+
+```powershell
+curl -H "Authorization: Bearer $TOKEN" https://school.example.com/api/v1/system/metrics
+```
+
