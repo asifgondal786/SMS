@@ -1122,3 +1122,41 @@ Environment:
 - `BILLING_PROVIDER` (`disabled` default; `mock` for tests/local QA).
 - `BILLING_CURRENCY` (default `USD`; display/default currency metadata).
 - `PLATFORM_ADMIN_EMAILS` (comma-separated platform administrator emails).
+
+## Self-hosted version, doctor and update channel
+
+- GET `/api/v1/system/version` requires any authenticated user and returns the
+  installed version, commit, channel, environment and Alembic revision:
+  ```json
+  {
+    "version": "0.2.0",
+    "commit": "",
+    "channel": "stable",
+    "environment": "production",
+    "migration_revision": "022"
+  }
+  ```
+- GET `/api/v1/system/doctor` requires a platform administrator or an active
+  `school_admin`. It returns `status` (`ok`/`degraded`), failure and warning
+  counts, and checks for `database`, `migration_revision`, `jwt_secret`,
+  `environment`, `update_channel` and `database_backend`. Detail strings report
+  lengths and labels, never secret values.
+- GET `/api/v1/system/updates` (same administrators) reports
+  `configured: false` and a detail message while `UPDATE_MANIFEST_URL` is unset.
+  When configured it fetches and validates the manifest and returns
+  `configured`, `current_version`, `latest_version`, `update_available`,
+  `blocked`, `min_supported_version`, notes, migration labels, `download_url`
+  and `sha256`. An unreachable or invalid channel returns `configured: true`
+  with an `error` string instead of guessing.
+- The channel never downloads or executes release code. Operators apply
+  updates with `python scripts/selfhost/update.py --yes`, which backs up the
+  database, rebuilds the stack and runs
+  `python -m app.cli.selfhost upgrade --yes` (Alembic head).
+
+Environment:
+- `UPDATE_CHANNEL` (default `stable`).
+- `UPDATE_MANIFEST_URL` (blank disables checks honestly).
+- `UPDATE_CHANNEL_TOKEN` (optional bearer token for the manifest host).
+- `UPDATE_CHECK_TIMEOUT_SECONDS` (default `10`).
+- `APP_VERSION` (optional override of the root `VERSION` file).
+- `APP_COMMIT` (optional deployed commit label).

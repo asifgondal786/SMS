@@ -1,0 +1,15 @@
+.git
+.gitignore
+.vercel
+.pytest_cache
+.venv
+venv
+__pycache__
+*.py[cod]
+node_modules
+frontend/dist
+frontend/node_modules
+backups
+.env
+.env.*
+*.db

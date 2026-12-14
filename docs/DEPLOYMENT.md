@@ -320,3 +320,132 @@ Supabase project has been confirmed.
 Vercel Authentication is currently disabled for this project, so production
 and preview deployment URLs are publicly accessible. Re-enable protection in
 the Vercel project settings if access should be restricted.
+
+## Self-hosted Docker installation
+
+The same application code runs as a multi-tenant SaaS or a single-school
+self-hosted install. The self-hosted stack is defined by
+`docker-compose.selfhost.yml` (PostgreSQL, Redis, API and an nginx-served
+frontend) plus `backend/Dockerfile.prod` and `frontend/Dockerfile.prod`.
+
+Prerequisites: Docker Engine with the Compose plugin, a host name / IP, and
+ports `80` (or `HTTP_PORT`) open. For the internet, terminate TLS in front of
+the stack with a reverse proxy such as Caddy, Traefik or nginx and forward to
+this host; set `CORS_ORIGINS` to the public origin.
+
+```powershell
+python scripts/selfhost/install.py --dry-run   # show the plan
+python scripts/selfhost/install.py             # generate .env, build, migrate, doctor
+```
+
+`install.py` uses only the Python standard library. It creates `.env` from
+`.env.example` with generated `POSTGRES_PASSWORD` and `JWT_SECRET` (never
+overwrites an existing `.env` without `--force-env`), sets `APP_ENV=production`,
+starts `docker compose -f docker-compose.selfhost.yml up -d --build`, applies
+`alembic upgrade head` through the backend container and prints the doctor
+report. The frontend is served at `/` and proxies `/api/*` to the backend, so
+`VITE_API_URL` can stay empty for a same-origin install. The production build
+reads `SELFHOST_VITE_API_URL` (not the development `VITE_API_URL`), so a copied
+development `.env` cannot bake `http://localhost:8000` into the served bundle.
+Set it only when the API lives on a different public origin.
+
+After the stack is healthy, open the site, create the first school account and
+use that school administrator to configure the school. From then on:
+
+```powershell
+docker compose -f docker-compose.selfhost.yml exec backend python -m app.cli.selfhost version
+docker compose -f docker-compose.selfhost.yml exec backend python -m app.cli.selfhost doctor
+```
+
+`GET /api/v1/system/version` is available to any authenticated user;
+`GET /api/v1/system/doctor` and `GET /api/v1/system/updates` require a platform
+administrator or an active school administrator. The doctor reports database
+connectivity, migration revision, JWT secret length, environment, update
+channel and database backend, and never returns secrets.
+
+## Backup and restore
+
+Back up PostgreSQL before every update and on a schedule (for example a daily
+`pg_dump` to off-host storage). `scripts/selfhost/update.py` takes a custom
+format dump into `backups/` automatically before it changes an installation.
+
+Manual backup:
+
+```powershell
+docker compose -f docker-compose.selfhost.yml exec -T db `
+  pg_dump -U school_app -d unified_school --format=custom > backups/manual.dump
+```
+
+Manual restore (stop writers first):
+
+```powershell
+docker compose -f docker-compose.selfhost.yml stop backend frontend
+docker compose -f docker-compose.selfhost.yml exec -T db `
+  dropdb -U school_app --if-exists unified_school
+docker compose -f docker-compose.selfhost.yml exec -T db `
+  createdb -U school_app unified_school
+docker compose -f docker-compose.selfhost.yml exec -T db `
+  pg_restore -U school_app -d unified_school --clean --if-exists < backups/manual.dump
+docker compose -f docker-compose.selfhost.yml start backend frontend
+docker compose -f docker-compose.selfhost.yml exec backend python -m app.cli.selfhost doctor
+```
+
+Test a restore into a scratch database or a staging host at least once before
+relying on backups; the doctor must report the expected migration revision and
+the sign-in flow must work. Keep dumps private: they contain personal data and
+password hashes.
+
+## Update channel
+
+The update channel is **read-only by design**. The API and CLI can fetch a
+release manifest from an operator-configured URL and compare versions; they
+never download or execute a release archive. Applying an update is always an
+explicit operator action.
+
+Configure the installation in `.env`:
+
+```dotenv
+UPDATE_CHANNEL=stable
+UPDATE_MANIFEST_URL=https://updates.example.com/unified-school/stable.json
+UPDATE_CHANNEL_TOKEN=optional-bearer-token
+UPDATE_CHECK_TIMEOUT_SECONDS=10
+```
+
+The manifest is a JSON object:
+
+```json
+{
+  "channel": "stable",
+  "version": "0.3.0",
+  "min_supported_version": "0.2.0",
+  "published_at": "2026-12-20T00:00:00Z",
+  "notes": ["Security fixes", "New reports"],
+  "migrations": ["023"],
+  "download_url": "https://updates.example.com/unified-school-0.3.0.tar.gz",
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+}
+```
+
+`GET /api/v1/system/updates` returns `configured: false` when no URL is set. A
+configured channel reports `current_version`, `latest_version`,
+`update_available`, `blocked` (installed version older than
+`min_supported_version`), notes, migration labels and the archive checksum. The
+`download_url` is informational only.
+
+Operator update flow:
+
+```powershell
+python scripts/selfhost/update.py                 # check only
+python scripts/selfhost/update.py --yes           # back up, rebuild, migrate
+python scripts/selfhost/update.py --archive release.tar.gz --yes
+```
+
+`update.py` validates the manifest (semantic version, migration labels, http(s)
+URLs, sha256), refuses to continue when the installation is below
+`min_supported_version`, takes the database backup first, optionally verifies a
+release archive against the manifest sha256, runs `git pull --ff-only` in a git
+checkout, rebuilds the stack, applies `alembic upgrade head` and finishes with
+the doctor. If migration fails, restore the backup printed in the previous step.
+The installed version comes from the root `VERSION` file; `APP_VERSION`
+overrides it and `APP_COMMIT` records the deployed commit. Roll back by
+checking out the previous release, restoring its database backup and rebuilding.

@@ -47,6 +47,26 @@ The first user can register through the API docs:
 ```
 This creates a tenant and an administrator membership.
 
+## Self-hosted production install
+
+The development compose above runs Vite and exposes the API directly. For a
+production-style single-school installation use the self-hosted stack and
+installer:
+
+```bash
+python scripts/selfhost/install.py --dry-run
+python scripts/selfhost/install.py
+```
+
+It generates `.env` secrets, builds `docker-compose.selfhost.yml` (nginx
+frontend proxy, API, PostgreSQL, Redis), applies Alembic migrations and runs the
+doctor report. The site is served on port `80` (`HTTP_PORT`), while
+`/api/v1/system/doctor` and `/api/v1/system/updates` expose diagnostics to a
+school or platform administrator. Updates are checked against an optional
+read-only manifest (`UPDATE_MANIFEST_URL`) and applied explicitly with
+`python scripts/selfhost/update.py --yes`, which backs up the database first.
+See `docs/DEPLOYMENT.md` for backup, restore and update details.
+
 Then login using `POST /api/v1/auth/login` with form fields `username` (email) and `password`. Use the returned access token as `Authorization: Bearer <token>`.
 
 ## Local development

@@ -181,6 +181,14 @@ from app.modules.attachment_scan import (
     get_scan_provider,
     scanning_status,
 )
+from app.modules.selfhost import (
+    UpdateManifestError,
+    doctor_report,
+    evaluate_update,
+    fetch_update_manifest,
+    is_system_admin,
+    system_metadata,
+)
 from datetime import date, datetime, time, timedelta, timezone
 import secrets
 from zoneinfo import ZoneInfo
@@ -8802,3 +8810,43 @@ def platform_void_invoice(
     db.commit()
     db.refresh(row)
     return invoice_data(row)
+
+
+@router.get("/system/version")
+def system_version(ctx=Depends(current_context), db: Session = Depends(get_db)):
+    return system_metadata(db)
+
+
+def _require_system_admin(user: User, db: Session) -> None:
+    if not is_system_admin(user, db):
+        raise HTTPException(403, "System administrator access required")
+
+
+@router.get("/system/doctor")
+def system_doctor(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    _require_system_admin(user, db)
+    return doctor_report(db)
+
+
+@router.get("/system/updates")
+def system_updates(
+    user: User = Depends(current_user), db: Session = Depends(get_db)
+):
+    _require_system_admin(user, db)
+    base = system_metadata(db)
+    manifest_url = (settings.update_manifest_url or "").strip()
+    if not manifest_url:
+        return {
+            **base,
+            "configured": False,
+            "detail": "Update channel is not configured on this installation",
+        }
+    try:
+        manifest = fetch_update_manifest(
+            manifest_url, token=settings.update_channel_token or ""
+        )
+    except UpdateManifestError as exc:
+        return {**base, "configured": True, "error": str(exc)}
+    return {**base, **evaluate_update(manifest, current=base["version"])}

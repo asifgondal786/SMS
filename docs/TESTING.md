@@ -140,6 +140,31 @@ The current suite contains 115 tests:
   invoice create/mark-paid/void lifecycle with tenant scoping, checkout `503`
   when disabled and deterministic `mock` behaviour without changing the plan,
   platform usage/remaining reporting, and the no-self-upgrade guard.
+- `test_selfhost.py` — self-hosted version, doctor and update channel:
+  `/system/version` requires authentication and reports the installed version
+  without secrets, `/system/doctor` and `/system/updates` return `403` for a
+  teacher and `200` for a school administrator, an unconfigured channel reports
+  `configured: false`, a mocked manifest reports the latest version and
+  availability, and manifest validation rejects invalid versions, path-like
+  migration labels, non-http download URLs and malformed digests. Semver
+  ordering and the `min_supported_version` block are unit-tested.
+
+Operator CLI and scripts are smoke-tested manually:
+
+```powershell
+cd backend
+python -m app.cli.selfhost version
+python -m app.cli.selfhost doctor
+python -m app.cli.selfhost update-check
+cd ..
+python scripts/selfhost/update.py --dry-run
+python scripts/selfhost/install.py --dry-run --skip-start
+```
+
+`version` must print the root `VERSION` value and the current Alembic revision,
+`doctor` must exit `0` only when no check fails, and `update-check` with no
+`UPDATE_MANIFEST_URL` must print `configured: false` and exit `0`. The installer
+dry-run must not rewrite an existing `.env`.
 
 ## Frontend
 

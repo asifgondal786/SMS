@@ -42,6 +42,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Role-based dashboards and navigation: a tenant-scoped `GET /api/v1/dashboard` endpoint returns role-appropriate metric cards and compact panels (`school_admin`/`principal` school operations, `accountant` finance, `teacher` assigned classes and workload, `parent` verified linked children, `student` own attendance/homework/exams/fees, `receptionist` front desk, and a minimal fallback) computed from real tenant data with no invented values; the frontend filters navigation by role, uses a role-specific quick action, renders live cards/panels with links to their modules, and shows loading/error/retry states plus a signed-out preview. Dashboard cards, hints and panels are bilingual with RTL support.
 - Permission-controlled chat-to-action and assistant: a stored `AssistantActionProposal` records each requested action with provider/model, prompt version, normalized parameters, summary, safety flags, requester and reviewer; nothing executes until an eligible human reviewer approves it. The first action catalogue covers school-wide `announcement_draft` (creates a draft, never auto-publishes), `complaint_assignment` (manager assignment with history and notification) and `meeting_slot` (permission-gated slot creation). Structured requests work without any AI provider; the optional adapter stays `disabled` by default (returns `503`, no fabricated actions), `mock` is deterministic for tests/local QA, and OpenAI-compatible endpoints are opt-in. Approval/rejection is audited, rejection requires a reason, executed proposals store their result, and the Assistant screen offers structured forms, an optional natural-language instruction box, a proposal list with approve/reject, and bilingual RTL labels. Migration `021` adds `assistant_action_proposals`.
 - P2 SaaS plans and billing: a global plan catalogue seeded with `free`/`starter`/`growth`, one current subscription per tenant with a free-plan fallback, live student/staff usage and remaining counts, opt-in limit enforcement on student creation, staff creation and bulk import, manual platform invoices with open/paid/void lifecycle, an append-only billing event trail, provider-independent checkout (`disabled` by default returns `503`; deterministic `mock` never changes a plan or takes payment), and a platform-admin control plane for plans, tenants, subscriptions and invoices. Platform access is environment-driven through `PLATFORM_ADMIN_EMAILS` so no tenant role can self-upgrade. Migration `022` adds `subscription_plans`, `tenant_subscriptions`, `billing_invoices` and `billing_events`. The tenant Billing screen shows plan/usage/limits/provider/invoices, and the Platform screen appears only for platform administrators with bilingual RTL labels.
+- P2 self-hosted installer and update channel: a production compose stack (`docker-compose.selfhost.yml`) with a build-stage frontend image served by nginx, an API image that includes Alembic and the root `VERSION` file, PostgreSQL and Redis; a standard-library `scripts/selfhost/install.py` that generates `.env` secrets, builds, migrates and runs diagnostics; a read-only update channel (`GET /api/v1/system/version` for any authenticated user, `/system/doctor` and `/system/updates` for platform or school administrators) that validates and compares an operator-hosted JSON manifest without downloading or executing code; an operator CLI (`python -m app.cli.selfhost version|doctor|update-check|upgrade`); and `scripts/selfhost/update.py`, which backs up PostgreSQL, verifies an optional archive checksum, rebuilds the stack and applies Alembic migrations. The doctor never returns secrets. No database migration is required.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -52,6 +53,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Real AI provider credentials and configuration. Subject/homework/exam data is now modelled, but the AI report builder does not yet consume exam results for subject trends; that enrichment and the background AI job/retry worker remain outstanding.
 - Real payment-provider integration for billing (checkout, webhooks, renewals, proration, tax, dunning and receipts are not implemented). The default provider is `disabled`; `mock` only exercises the flow locally. Limit enforcement covers student and staff counts only, and a platform administrator is currently bootstrapped through `PLATFORM_ADMIN_EMAILS` rather than a dedicated platform-user record.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
+- Update delivery hardening: the update manifest is fetched over HTTP(S) with an optional bearer token and the archive sha256 is verified only when the operator passes `--archive`; manifests are not cryptographically signed, there is no automatic rollout, no staged/rollback automation and no image-registry digest verification. Applying an update always requires the operator command with `--yes`.
 
 ## Important
 Do not deploy this upgrade pack as a production school system until the agent has completed the checklist in `CODING_AGENT_MASTER_PROMPT.md`, generated migrations, run tests and completed a security review.
@@ -1203,3 +1205,48 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   credentials are stored; the equivalent administrator, platform and teacher
   flows were validated locally against the QA database and are covered by the
   eleven billing tests.
+
+## Validation record — 2026-12-13 (Self-hosted installer and update channel)
+
+- Backend pytest: **133 tests passed** (126 existing + 7 self-host tests in
+  `backend/tests/test_selfhost.py`). The new tests cover the authenticated
+  `/system/version` response (installed version, revision, environment, no
+  secret fields), `403` for a teacher and `200` for a school administrator on
+  `/system/doctor` and `/system/updates`, the honest `configured: false` state
+  when `UPDATE_MANIFEST_URL` is unset, a mocked manifest reporting
+  `latest_version`/`update_available`/migrations, rejection of invalid
+  versions, path-like migration labels, non-http download URLs and malformed
+  sha256 values, and semver ordering including prerelease and the
+  `min_supported_version` block.
+- No migration was added: the installed version comes from the new root
+  `VERSION` file (`0.2.0`), the production image copies it next to the Alembic
+  files, and `/system/version` reports the existing `022` revision.
+- Local API smoke against the QA database: authenticated
+  `GET /api/v1/system/version` returned `0.2.0` with `migration_revision: 022`;
+  `/system/doctor` returned `status: ok` with checks for database, revision,
+  JWT secret length, environment, update channel and database backend;
+  `/system/updates` returned `configured: false` without a manifest URL; the
+  same route without a token returned `401`.
+- CLI smoke with `PYTHONPATH=backend`: `python -m app.cli.selfhost version`
+  printed version `0.2.0` and revision `022`; `doctor` printed the same checks
+  and exited `0`; `update-check` printed `configured: false` and exited `0`.
+  `scripts/selfhost/update.py --dry-run` reported the unconfigured channel
+  without changing files, and `scripts/selfhost/install.py --dry-run
+  --skip-start` reused the existing `.env` instead of rewriting it.
+- `frontend` `npm run check:i18n` passed with **0 missing Urdu entries** and
+  `npm run build` passed. This slice adds no new UI screen.
+- Production compose stack validation: `docker compose -f
+  docker-compose.selfhost.yml build` built both the backend image (Python 3.12,
+  requirements, Alembic files and `/app/VERSION`) and the staged frontend image
+  (Vite production bundle served by nginx). The stack was started on
+  `HTTP_PORT=8090`: PostgreSQL and Redis became healthy, the backend healthcheck
+  passed, nginx served `/` (`200`) and proxied `GET /api/v1/health` to the API
+  (`200`, `{"status":"ok"}`). With an empty PostgreSQL database,
+  `python -m app.cli.selfhost upgrade --yes` inside the container applied
+  migrations `001`→`022`, and the image CLI reported version `0.2.0`,
+  `environment: production` and revision `022`. Unauthenticated
+  `/api/v1/system/version` and `/api/v1/system/doctor` through nginx returned
+  `401`. The test stack was stopped afterwards.
+- Known limitations: the manifest is not signed, automatic rollout/rollback and
+  registry digest verification are not implemented, and TLS termination must be
+  supplied by an operator-managed reverse proxy in front of the stack.

@@ -46,6 +46,12 @@ class Settings(BaseSettings):
     billing_provider: str = "disabled"
     billing_currency: str = "USD"
     platform_admin_emails: str = ""
+    app_version: str = ""
+    app_commit: str = ""
+    update_channel: str = "stable"
+    update_manifest_url: str = ""
+    update_channel_token: str = ""
+    update_check_timeout_seconds: int = 10
     email_verification_ttl_minutes: int = 1440
     password_reset_ttl_minutes: int = 30
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
