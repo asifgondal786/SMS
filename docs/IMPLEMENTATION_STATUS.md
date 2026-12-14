@@ -1250,3 +1250,19 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - Known limitations: the manifest is not signed, automatic rollout/rollback and
   registry digest verification are not implemented, and TLS termination must be
   supplied by an operator-managed reverse proxy in front of the stack.
+
+### Production smoke — 2026-12-14 (Self-hosted installer and update channel)
+
+- The push `ce9bce5` auto-deployed the Git-connected Vercel projects.
+  `/api/v1/health` and `/api/v1/health/ready` return `200`, `/api/docs` returns
+  `404`, and the new unauthenticated routes `GET /api/v1/system/version`,
+  `/api/v1/system/doctor` and `/api/v1/system/updates` all return `401`, proving
+  they are live and protected. Existing `/api/v1/billing/plan` and
+  `/api/v1/platform/tenants` still return `401`, and the frontend returns `200`.
+- No database migration was required by this slice; production remains at
+  revision `022`. The production bundle is unchanged (`index-tfKWMn-4.js`)
+  because this slice adds operator/API plumbing and no screen.
+- Production does not set `UPDATE_MANIFEST_URL`, so an authenticated
+  administrator sees the honest `configured: false` response instead of a fake
+  update. The SaaS deployment is unaffected by the self-hosted compose stack,
+  which is not used by Vercel.
