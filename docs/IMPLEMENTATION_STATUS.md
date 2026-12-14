@@ -1294,3 +1294,20 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   percentiles cover only the most recent 2,048 requests, multi-instance
   deployments must aggregate snapshots externally, and SSO/SCIM/IP allow-listing
   and automated retention remain out of scope as documented above.
+
+### Production smoke — 2026-12-14 (Advanced analytics, observability and enterprise controls)
+
+- The push `c9459b5` auto-deployed the Git-connected Vercel projects. The
+  frontend serves the new bundle `assets/index-F7QyEt-k.js`, and the Analytics
+  navigation entry renders in the signed-out shell with a clean console.
+- `/api/v1/health` and `/api/v1/health/ready` return `200`, `/api/docs` returns
+  `404`, and both new routes are live and protected without a token:
+  `GET /api/v1/analytics/overview` and `GET /api/v1/system/metrics` return `401`.
+  The existing `/api/v1/system/version`, `/api/v1/system/doctor`,
+  `/api/v1/billing/plan` and `/api/v1/platform/tenants` still return `401`.
+- Production carried no database migration for this slice and remains at
+  revision `022`. Production has a single tenant with no analytics activity, so
+  authenticated production screens show honest empty/zero states rather than
+  demo data; the full aggregate path was exercised against the local QA database
+  where real students, attendance, invoices, complaints, homework and messages
+  exist.
