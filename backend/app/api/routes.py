@@ -11,6 +11,7 @@ from fastapi import (
     Header,
     HTTPException,
     Query,
+    Request,
     Response,
     UploadFile,
     WebSocket,
@@ -19,11 +20,11 @@ from fastapi import (
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, insert, or_, select
 from starlette.concurrency import run_in_threadpool
 from urllib.parse import quote
 from app.database import get_db, SessionLocal
-from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message, AuthToken
+from app.models.models import Tenant, TenantSettings, User, Membership, Student, SchoolClass, Conversation, ConversationMember, Message, AuthToken, uid
 from app.schemas import (
     AcademicSessionCreate,
     AIReportReviewRequest,
@@ -62,6 +63,7 @@ from app.schemas import (
     TokenConfirmRequest,
     PasswordResetConfirmRequest,
     SchoolSettingsUpdate,
+    IpAllowlistUpdate,
     SchoolUserCreate,
     SchoolUserImport,
     SchoolUserUpdate,
@@ -148,6 +150,16 @@ from app.modules.billing import (
     tenant_or_404,
 )
 from app.core.platform import is_platform_admin
+from app.core.ip_access import (
+    MAX_ENTRIES,
+    dump_ip_entries,
+    ip_matches,
+    load_policy_row,
+    normalize_ip_entries,
+    request_client_ip,
+    stored_ip_entries,
+    websocket_ip_allowed,
+)
 from app.modules.assistant_actions import (
     ACTION_DEFINITIONS,
     ActionValidationError,
@@ -909,9 +921,25 @@ def _settings_row(
 ) -> TenantSettings | None:
     row = db.query(TenantSettings).filter_by(tenant_id=tenant_id).first()
     if row is None and create:
-        row = TenantSettings(tenant_id=tenant_id)
-        db.add(row)
+        # A plain core insert keeps the statement limited to the columns of the
+        # base settings table. The ORM insert would also write the IP allow-list
+        # columns added in migration 023, which breaks deployments that have not
+        # applied that migration yet (the feature then reports `available:
+        # false` instead of failing the whole settings screen).
+        db.execute(
+            insert(TenantSettings.__table__).values(
+                id=uid(),
+                tenant_id=tenant_id,
+                timezone="UTC",
+                default_language="en",
+                attendance_allow_future=False,
+                complaint_sla_hours=48,
+                complaint_rejection_enabled=True,
+                created_at=datetime.now(timezone.utc),
+            )
+        )
         db.flush()
+        row = db.query(TenantSettings).filter_by(tenant_id=tenant_id).first()
     return row
 
 
@@ -1008,6 +1036,111 @@ def update_school_settings(
     db.commit()
     db.refresh(row)
     return _settings_data(row)
+
+
+def _ip_allowlist_data(row: TenantSettings | None, request: Request) -> dict:
+    entries = stored_ip_entries(row)
+    enabled = bool(row.ip_allowlist_enabled) if row is not None else False
+    client_ip = request_client_ip(request)
+    return {
+        "available": True,
+        "enabled": enabled,
+        "entries": entries,
+        "client_ip": client_ip,
+        "client_ip_allowed": (not enabled) or ip_matches(client_ip, entries),
+        "trust_proxy_headers": settings.trust_proxy_headers,
+        "max_entries": MAX_ENTRIES,
+        "updated_by": row.updated_by if row is not None else None,
+        "updated_at": (
+            row.updated_at.isoformat()
+            if row is not None and row.updated_at
+            else None
+        ),
+    }
+
+
+@router.get("/security/ip-allowlist")
+def get_ip_allowlist(
+    request: Request,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    """Read the school IP allow-list. Administrators only."""
+
+    require_permission(db, ctx, "school.settings.update")
+    row, ready = load_policy_row(db, ctx["tenant_id"])
+    data = _ip_allowlist_data(row, request)
+    data["available"] = ready
+    return data
+
+
+@router.put("/security/ip-allowlist")
+def update_ip_allowlist(
+    payload: IpAllowlistUpdate,
+    request: Request,
+    ctx=Depends(current_context),
+    db: Session = Depends(get_db),
+):
+    """Replace the school IP allow-list.
+
+    Enabling the rule requires the caller's own address to be included, so a
+    policy change cannot lock out the administrator who made it. Disabling is
+    always allowed.
+    """
+
+    require_permission(db, ctx, "school.settings.update")
+    _, ready = load_policy_row(db, ctx["tenant_id"])
+    if not ready:
+        raise HTTPException(
+            503,
+            "The IP allow-list is unavailable until database migration 023 "
+            "is applied",
+        )
+    try:
+        entries = normalize_ip_entries(payload.entries)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from None
+
+    client_ip = request_client_ip(request)
+    if payload.enabled:
+        if not client_ip:
+            raise HTTPException(
+                422,
+                "The client IP address cannot be determined; add a trusted "
+                "proxy configuration before enabling the allow-list",
+            )
+        if not ip_matches(client_ip, entries):
+            raise HTTPException(
+                422,
+                f"Your current IP ({client_ip}) must be included in the "
+                "allow-list before it can be enabled",
+            )
+
+    row, _ = load_policy_row(db, ctx["tenant_id"])
+    if row is None:
+        row = _settings_row(db, ctx["tenant_id"], create=True)
+    changes = {}
+    entries_json = dump_ip_entries(entries)
+    if bool(row.ip_allowlist_enabled) != payload.enabled:
+        row.ip_allowlist_enabled = payload.enabled
+        changes["ip_allowlist_enabled"] = payload.enabled
+    if (row.ip_allowlist_json or "") != entries_json:
+        row.ip_allowlist_json = entries_json
+        changes["ip_allowlist_entries"] = len(entries)
+    if changes:
+        row.updated_by = ctx["user"].id
+        _write_audit(
+            db,
+            ctx,
+            "security.ip_allowlist_updated",
+            "settings",
+            row.id,
+            {**changes, "client_ip": client_ip},
+        )
+    db.commit()
+    db.refresh(row)
+    loaded, _ = load_policy_row(db, ctx["tenant_id"])
+    return _ip_allowlist_data(loaded or row, request)
 
 
 def _role_permission_codes(db: Session, role_id: str) -> list[str]:
@@ -2485,6 +2618,20 @@ async def chat_conversation_websocket(
     )
     if rejection:
         await websocket.close(code=rejection[0], reason=rejection[1])
+        return
+
+    ip_allowed = await run_in_threadpool(
+        websocket_ip_allowed,
+        db,
+        effective_tenant,
+        websocket.client.host if websocket.client else None,
+        websocket.headers.get("x-forwarded-for"),
+        websocket.headers.get("x-real-ip"),
+    )
+    if not ip_allowed:
+        await websocket.close(
+            code=4403, reason="Access restricted by school IP allow-list"
+        )
         return
 
     connection = ChatConnection(

@@ -427,6 +427,11 @@ export default function App() {
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [settingsError, setSettingsError] = useState('');
   const [settingsNotice, setSettingsNotice] = useState('');
+  const [ipPolicy, setIpPolicy] = useState(null);
+  const [ipDraft, setIpDraft] = useState({enabled: false, entries: ''});
+  const [ipBusy, setIpBusy] = useState(false);
+  const [ipError, setIpError] = useState('');
+  const [ipNotice, setIpNotice] = useState('');
   const [roles, setRoles] = useState([]);
   const [rolePermissionCodes, setRolePermissionCodes] = useState([]);
   const [roleEdits, setRoleEdits] = useState({});
@@ -2897,10 +2902,46 @@ export default function App() {
         complaint_sla_hours: String(data.complaint_sla_hours),
         complaint_rejection_enabled: data.complaint_rejection_enabled,
       });
+      if (me?.role === 'school_admin') {
+        try {
+          applyIpPolicy(await request('/api/v1/security/ip-allowlist'));
+        } catch (error) {
+          setIpError(error.message);
+        }
+      }
     } catch (error) {
       setSettingsError(error.message);
     } finally {
       setSettingsBusy(false);
+    }
+  }
+  function applyIpPolicy(policy) {
+    setIpPolicy(policy);
+    setIpDraft({
+      enabled: Boolean(policy.enabled),
+      entries: (policy.entries || []).join('\n'),
+    });
+  }
+  async function saveIpPolicy(event) {
+    event.preventDefault();
+    setIpBusy(true);
+    setIpError('');
+    setIpNotice('');
+    try {
+      const entries = ipDraft.entries
+        .split(/[\n,]+/)
+        .map(value => value.trim())
+        .filter(Boolean);
+      const data = await request('/api/v1/security/ip-allowlist', {
+        method: 'PUT',
+        body: JSON.stringify({enabled: ipDraft.enabled, entries}),
+      });
+      applyIpPolicy(data);
+      setIpNotice(t('IP allow-list saved.'));
+    } catch (error) {
+      setIpError(error.message);
+    } finally {
+      setIpBusy(false);
     }
   }
   async function saveSettings(event) {
@@ -3857,6 +3898,20 @@ export default function App() {
             <div className="academic-subpanel">
               <div className="panel-head"><div><h3>{t('How these rules are enforced')}</h3><p>{t('The API blocks future attendance unless allowed, marks complaints overdue after the SLA window, and removes the rejected complaint option when rejection is disabled. The default language is applied on sign-in; timezone is used for attendance-day calculations.')}</p></div></div>
             </div>
+            {me?.role==='school_admin'&&<div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('IP allow-list')}</h3><p>{t('Restrict school access to approved IP addresses. Disabled by default.')}</p></div></div>
+              {ipError&&<div className="attendance-alert error" role="alert">{ipError}</div>}
+              {ipNotice&&<div className="attendance-alert success" role="status">{ipNotice}</div>}
+              {ipPolicy?.available===false&&<div className="attendance-alert error" role="status">{t('IP allow-list is unavailable until database migration 023 is applied.')}</div>}
+              <form className="academic-form" onSubmit={saveIpPolicy}>
+                <label className="checkbox-field"><input type="checkbox" checked={ipDraft.enabled} onChange={event=>setIpDraft({...ipDraft, enabled:event.target.checked})} disabled={ipBusy||ipPolicy?.available===false}/> {t('Require an approved IP address')}</label>
+                <label className="wide">{t('Approved IP addresses or ranges')}<textarea rows={4} value={ipDraft.entries} onChange={event=>setIpDraft({...ipDraft, entries:event.target.value})} placeholder={"203.0.113.0/24\n198.51.100.10"} disabled={ipBusy||ipPolicy?.available===false}/></label>
+                <p className="form-hint">{t('One address or CIDR range per line. Your current IP must be included before you can enable the allow-list.')}</p>
+                <p className="form-hint">{ipPolicy?.client_ip?`${t('Your current IP:')} ${ipPolicy.client_ip}${ipPolicy.enabled?` · ${ipPolicy.client_ip_allowed?t('Allowed'):t('Blocked')}`:''}`:t('Your current IP could not be determined.')}</p>
+                {ipPolicy&&!ipPolicy.trust_proxy_headers&&<p className="form-hint">{t('Behind a reverse proxy or platform edge, enable TRUST_PROXY_HEADERS on the server so client addresses resolve correctly.')}</p>}
+                <button className="primary" disabled={ipBusy||ipPolicy?.available===false}>{ipBusy?t('Saving…'):t('Save IP allow-list')}</button>
+              </form>
+            </div>}
           </>}
         </section>}
         {active==='Homework'&&<section className="panel academic-panel">

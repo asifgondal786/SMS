@@ -108,6 +108,34 @@ reference, so the cache does not grow with each release. API, health and worker
 requests are never cached; a navigation that cannot reach the network, or that
 receives a 5xx from a proxy or edge layer, is answered with the cached shell.
 
+## School IP allow-list and proxy headers
+
+The school IP allow-list is off until an administrator enables it under
+Settings. Enforcement uses the direct socket peer unless `TRUST_PROXY_HEADERS` is
+set:
+
+- On Vercel (or any managed edge) the app only sees the proxy address, so set
+  `TRUST_PROXY_HEADERS=true` in the API project so the first valid
+  `X-Forwarded-For` address is used. Vercel overwrites that header, so it is not
+  client-spoofable there.
+- On a self-hosted nginx/TLS proxy, set `TRUST_PROXY_HEADERS=true` as well, but
+  make sure nginx overwrites `X-Forwarded-For` (`proxy_set_header
+  X-Forwarded-For $proxy_add_x_forwarded_for;` is already present in
+  `frontend/nginx.conf`) and that the API is not reachable directly.
+- Never enable it when clients can connect to the API without a proxy; the
+  header would then be attacker-controlled.
+
+Enabling requires the administrator's current address to be in the list, and a
+blocked address cannot read or change the policy. Recovery from a bad policy is a
+database change (`tenant_settings.ip_allowlist_enabled = false`) or a request
+from an allowed address.
+
+Deploy code before running migration `023`: the API is compatible with a
+database still at revision `022`. Until the migration runs, the feature reports
+`available: false` and `PUT` returns `503`; every other tenant route keeps
+working because the columns are ORM-deferred with server defaults and the
+settings insert only writes base columns.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
@@ -132,13 +160,19 @@ Supabase dashboard; do not put this migration URL in Vercel's runtime
 `DATABASE_URL`. Production startup does not call `create_all()`.
 
 ```powershell
-cd backend
+# Point DATABASE_URL at the direct Supabase connection before running either form
 $env:DATABASE_URL = "<direct Supabase SQLAlchemy URL>"
-alembic upgrade head
-alembic heads
+
+# Self-hosted API container (WORKDIR /app already holds app/, alembic/ and alembic.ini)
+docker compose -f docker-compose.selfhost.yml run --rm api alembic upgrade head
+
+# From the repository checkout (alembic.ini lives at the repository root)
+$env:PYTHONPATH = "$PWD\backend"
+python -m alembic -c alembic.ini upgrade head
+python -m alembic -c alembic.ini heads
 ```
 
-The current head is `020`. Migration `004` adds `attendance_corrections` and
+The current head is `023`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -168,7 +202,11 @@ lifecycle (`role_in_group`, `added_by`, `joined_at`, `status`, `removed_at`,
 `removed_by`); migration `019` adds `notification_deliveries.next_attempt_at`
 and its index for the retry scheduler; migration `020` adds
 `complaint_attachments.scan_engine`, `scan_detail` and `scanned_at` for the
-attachment malware scanner.
+attachment malware scanner; migration `021` adds `assistant_action_proposals`
+for the human-approved chat-to-action queue; migration `022` adds
+`subscription_plans`, `tenant_subscriptions`, `billing_invoices` and
+`billing_events`; migration `023` adds `tenant_settings.ip_allowlist_enabled` and
+`ip_allowlist_json` for the school IP allow-list.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 

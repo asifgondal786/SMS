@@ -19,6 +19,7 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Role/tenant-aware API structure
 - Responsive dashboard/chat UI
 - Installable PWA shell with cached assets and an offline shell fallback (production builds)
+- Tenant-scoped IP allow-list for school access (IPv4/IPv6/CIDR, off by default)
 - English/Urdu language toggle with RTL layout
 - Opt-in attachment malware scanning (`disabled`/`mock`/`clamav`)
 - Database initialization and Docker deployment

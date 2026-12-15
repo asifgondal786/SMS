@@ -193,7 +193,11 @@ Core relationships:
   `default_language`, `attendance_allow_future`, `complaint_sla_hours` (1-720),
   `complaint_rejection_enabled`, `updated_by` and `updated_at`. Defaults are UTC,
   English, future attendance blocked, a 48-hour complaint SLA and rejection
-  enabled.
+  enabled. Migration `023` adds `ip_allowlist_enabled` (default false) and
+  `ip_allowlist_json` (a JSON array of canonical IP addresses/CIDR ranges,
+  default `[]`); the allow-list is empty and inactive until an administrator
+  enables it. Both columns are ORM-deferred with server defaults, so an
+  installation at revision `022` still inserts and reads settings rows.
 - `roles` holds the tenant's seeded system roles plus custom roles; `permissions`
   is the global permission-code catalogue, `role_permissions` maps codes to
   roles and `user_roles` assigns roles to tenant members (unique per

@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, Integer, UniqueConstraint, Index
+from sqlalchemy import String, Boolean, DateTime, ForeignKey, Text, Integer, UniqueConstraint, Index, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
@@ -26,6 +26,12 @@ class TenantSettings(Base):
     attendance_allow_future: Mapped[bool] = mapped_column(Boolean, default=False)
     complaint_sla_hours: Mapped[int] = mapped_column(Integer, default=48)
     complaint_rejection_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    ip_allowlist_enabled: Mapped[bool] = mapped_column(
+        Boolean, server_default=false(), deferred=True
+    )
+    ip_allowlist_json: Mapped[str] = mapped_column(
+        Text, server_default="[]", deferred=True
+    )
     updated_by: Mapped[str | None] = mapped_column(
         ForeignKey("users.id"), nullable=True
     )

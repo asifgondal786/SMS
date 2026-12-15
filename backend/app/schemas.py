@@ -182,6 +182,11 @@ class SchoolSettingsUpdate(BaseModel):
     complaint_rejection_enabled: bool | None = None
 
 
+class IpAllowlistUpdate(BaseModel):
+    enabled: bool
+    entries: list[str] = Field(default_factory=list, max_length=100)
+
+
 class FeedbackSurveyCreate(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     description: str = Field(default="", max_length=2000)

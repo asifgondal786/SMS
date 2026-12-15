@@ -62,6 +62,35 @@ The frontend ships an installable app shell. `frontend/public/manifest.webmanife
 
 Navigations are network-first. A successful same-origin response refreshes the cached `/` and is returned unchanged; when the network is unreachable, or when a hosting/edge layer answers with a 5xx, the cached shell is served instead so the UI can render its own offline or error state. A minimal built-in offline page is used only when no shell has ever been cached. Cached responses are rebuilt on read with a reduced header set (`Content-Type`/`Content-Length`) because hosts may answer with `Vary: Origin` and `Content-Encoding`; module scripts are requested in CORS mode with an `Origin` header and would otherwise miss the cache or fail to decode. `/sw.js` is served with `Cache-Control: max-age=0, must-revalidate`, and the manifest as `application/manifest+json` on both Vercel (`vercel.json`) and nginx (`frontend/nginx.conf`). The worker adds no database tables or backend routes.
 
+## Enterprise access control
+
+The first enterprise control is a tenant-scoped IP allow-list. `GET` and `PUT
+/api/v1/security/ip-allowlist` require the `school.settings.update` permission
+(school administrators and explicit delegates); every other role receives `403`.
+Entries are validated with Python's `ipaddress` module, canonicalised (`/32` and
+`/128` for single addresses), deduplicated and capped at 100, and stored in
+`tenant_settings.ip_allowlist_json` (migration `023`). The rule is disabled by
+default, so existing installations and every tenant without a policy keep
+working.
+
+Enforcement runs in `current_context` after the token and active membership are
+resolved, so it applies to every authenticated tenant HTTP route; the chat
+WebSocket handshake performs the same check before accepting a socket. Sign-in
+stays reachable from any address because the policy is tenant data. The client
+address is the socket peer by default; `TRUST_PROXY_HEADERS=true` makes the first
+valid `X-Forwarded-For` address (or `X-Real-IP`) authoritative behind a trusted
+proxy or platform edge, and must stay off when clients can reach the app
+directly. Enabling the rule requires the caller's own resolved address to be in
+the submitted list, which prevents an immediate self-lockout; every change is
+audited as `security.ip_allowlist_updated` with the enabled flag, entry count and
+caller address. A blocked administrator is recovered by disabling the row in the
+database; changing or disabling the rule through the API requires an allowed
+address. The columns are ORM-deferred with server defaults and the settings row
+insert only writes base columns, so a deployment that has not applied migration
+`023` keeps serving normally: enforcement treats the missing schema as "no
+policy", the policy endpoint reports `available: false` and updates return `503`.
+SSO, SCIM and automated retention remain the outstanding enterprise items.
+
 ## Tenancy
 Shared database/schema with tenant_id on tenant-owned rows. All queries must scope to tenant. Production should add PostgreSQL Row-Level Security, composite tenant-aware foreign keys and automated isolation tests.
 

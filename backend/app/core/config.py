@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     billing_provider: str = "disabled"
     billing_currency: str = "USD"
     platform_admin_emails: str = ""
+    trust_proxy_headers: bool = False
     app_version: str = ""
     app_commit: str = ""
     update_channel: str = "stable"

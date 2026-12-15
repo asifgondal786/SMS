@@ -1,8 +1,9 @@
-from fastapi import Depends, HTTPException, Header
+from fastapi import Depends, HTTPException, Header, Request
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.core.security import decode_access_token
+from app.core.ip_access import enforce_tenant_ip_allowlist
 from app.models.models import User, Membership
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -36,6 +37,7 @@ def current_user(
 
 
 def current_context(
+    request: Request,
     token: str = Depends(oauth2_scheme),
     db: Session = Depends(get_db),
     x_tenant_id: str | None = Header(default=None, alias="X-Tenant-Id"),
@@ -49,4 +51,7 @@ def current_context(
     membership = membership_query.first()
     if not membership:
         raise HTTPException(status_code=403, detail="No active school membership")
+    # School IP allow-list: enforced only after the tenant is known, so sign-in
+    # itself stays reachable (and rate-limited) from any address.
+    enforce_tenant_ip_allowlist(db, membership.tenant_id, request)
     return {"user": user, "membership": membership, "tenant_id": membership.tenant_id}

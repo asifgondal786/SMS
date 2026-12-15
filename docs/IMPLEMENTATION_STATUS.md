@@ -45,6 +45,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P2 self-hosted installer and update channel: a production compose stack (`docker-compose.selfhost.yml`) with a build-stage frontend image served by nginx, an API image that includes Alembic and the root `VERSION` file, PostgreSQL and Redis; a standard-library `scripts/selfhost/install.py` that generates `.env` secrets, builds, migrates and runs diagnostics; a read-only update channel (`GET /api/v1/system/version` for any authenticated user, `/system/doctor` and `/system/updates` for platform or school administrators) that validates and compares an operator-hosted JSON manifest without downloading or executing code; an operator CLI (`python -m app.cli.selfhost version|doctor|update-check|upgrade`); and `scripts/selfhost/update.py`, which backs up PostgreSQL, verifies an optional archive checksum, rebuilds the stack and applies Alembic migrations. The doctor never returns secrets. No database migration is required.
 - P2 advanced analytics, observability and enterprise controls: `GET /api/v1/analytics/overview?days=1..365` computes tenant-scoped aggregates from stored rows for `school_admin`, `principal` and `accountant` (teacher/parent/student receive `403`), covering active/new students and students per class, attendance totals plus a daily series and rate, fees grouped by currency (invoiced and collected flows, current outstanding, no cross-currency sums), complaints (open, overdue against the tenant SLA, created/resolved in range), homework assigned/submitted/graded, messages and active enrollments per class. `backend/app/core/observability.py` adds a lock-protected, bounded in-process metrics registry and `MetricsMiddleware`; `GET /api/v1/system/metrics` (platform administrator or active `school_admin`) reports uptime, request totals, in-flight requests, server errors, p50/p95/p99 latency over the last 2,048 requests and per-route counters keyed by FastAPI route templates (never raw IDs, query strings or tenant data). The frontend adds an `Analytics` screen with a 7/30/90-day range selector, real stat cards, an attendance bar chart, per-currency finance cards and bilingual RTL labels. No database migration is required.
 - P0 installable PWA: `frontend/public/manifest.webmanifest` declares name, standalone display, theme/background colours, `start_url`/scope `/` and 192/512/maskable icons; `index.html` links the manifest, 192px icon and apple-touch icon, and `frontend/src/main.jsx` registers `frontend/public/sw.js` only in production builds. The service worker precaches the shell HTML plus the hashed `/assets/` script/style files referenced by it (plus the manifest and icons) during install, deletes `/assets/` entries from older builds, serves hashed assets cache-first, and never caches `/api/*`, `/health`, `/sw.js` or cross-origin traffic. Navigations are network-first with the cached shell as the fallback for network failures and hosting/edge 5xx responses, and a minimal offline page is used only when no shell exists. Cached responses are rebuilt with a reduced header set so `Vary: Origin` and `Content-Encoding` metadata from the host cannot break CORS module requests. `vercel.json` and `frontend/nginx.conf` serve `/sw.js` with `max-age=0, must-revalidate` and `Service-Worker-Allowed: /`, and the manifest as `application/manifest+json`. No database migration is required.
+- P2 enterprise access control (IP allow-list): tenant-scoped `GET`/`PUT /api/v1/security/ip-allowlist` behind the existing `school.settings.update` permission, validated and canonicalised IP/CIDR entries (IPv4 and IPv6, deduplicated, max 100) stored in `tenant_settings.ip_allowlist_json` (migration `023`). The rule is disabled by default. When enabled, `current_context` rejects any authenticated tenant request from an address outside the list with `403`, and the chat WebSocket handshake closes before accepting the socket. Enabling requires the caller's own resolved address to be listed, preventing immediate self-lockout; blocked callers cannot read or change the policy. The client address comes from the socket peer, or from `X-Forwarded-For`/`X-Real-IP` only when `TRUST_PROXY_HEADERS=true` (documented as a trusted-proxy-only setting). Changes are audited as `security.ip_allowlist_updated`, and the Settings screen shows the toggle, entries, current IP and allowed/blocked state with Urdu/RTL labels. Migration `023` is required to enable it; before it runs the endpoint reports `available: false` and updates return `503` while every other tenant route keeps working.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -56,7 +57,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Real payment-provider integration for billing (checkout, webhooks, renewals, proration, tax, dunning and receipts are not implemented). The default provider is `disabled`; `mock` only exercises the flow locally. Limit enforcement covers student and staff counts only, and a platform administrator is currently bootstrapped through `PLATFORM_ADMIN_EMAILS` rather than a dedicated platform-user record.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 - Update delivery hardening: the update manifest is fetched over HTTP(S) with an optional bearer token and the archive sha256 is verified only when the operator passes `--archive`; manifests are not cryptographically signed, there is no automatic rollout, no staged/rollback automation and no image-registry digest verification. Applying an update always requires the operator command with `--yes`.
-- Enterprise identity and retention automation: SSO (SAML/OIDC), SCIM provisioning, IP allow-listing, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SSO, SCIM or policy-driven retention must add them before claiming enterprise identity compliance.
+- Enterprise identity and retention automation: SSO (SAML/OIDC), SCIM provisioning, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Tenant IP allow-listing is implemented (see the P2 enterprise access control entry) and requires `TRUST_PROXY_HEADERS` behind a trusted proxy. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SSO, SCIM or policy-driven retention must add them before claiming enterprise identity compliance.
 - PWA delivery beyond the app shell: install/offline verification is manual (no browser E2E runner), there is no Web Push or background-sync integration, and the worker caches only the public shell — authenticated screens and tenant data still require a connection.
 
 ## Important
@@ -1366,3 +1367,48 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - `GET /api/v1/health` still returns `200`, and protected API routes such as
   `/api/v1/analytics/overview` still return `401` without a token; the worker
   never caches API traffic. No backend deploy or database migration was needed.
+
+### Validation record - 2026-12-15 (Enterprise access control: IP allow-list)
+
+- Backend pytest: **148 tests passed** (142 existing + 6 in
+  `backend/tests/test_ip_allowlist.py`). The new tests cover default-off
+  behaviour, administrator-only read/update (`403` for teachers), canonical
+  IPv4/IPv6/CIDR storage and deduplication, invalid entries and the 100-entry
+  cap, the enabling guard that requires the caller's current address, enforcement
+  (`403`) for addresses outside the list, blocked callers being unable to read or
+  disable the policy, tenant isolation, audit rows, the WebSocket helper (peer
+  address, trusted forwarded address, IPv6 miss), and the pre-migration
+  compatibility path (`available: false`, settings still `200`, update `503`,
+  no insert of the missing columns).
+- Alembic head is `023`; `023_tenant_ip_allowlist` adds
+  `ip_allowlist_enabled`/`ip_allowlist_json` and was applied to the local QA
+  database. The migration and model use the same defaults, so existing rows stay
+  disabled with an empty list.
+- Deploy safety before the migration: the API keeps serving a database at
+  revision `022`. The columns are ORM-deferred and created with server defaults,
+  so the plain `tenant_settings` insert no longer writes the missing columns
+  (`GET /settings` still works for a tenant without a settings row), enforcement
+  treats a missing schema as "no policy", `GET
+  /api/v1/security/ip-allowlist` returns `200` with `available: false`, and `PUT`
+  returns `503` naming migration `023`. The Settings panel disables the form and
+  shows the same message until the migration is applied.
+- Local API QA on the QA tenant with `TRUST_PROXY_HEADERS=true`: default GET
+  returns disabled with `client_ip` `127.0.0.1`; a teacher gets `403`; enabling
+  with `127.0.0.1` succeeds and stores `127.0.0.1/32`; `/settings` succeeds from
+  the allowed peer and returns the allow-list `403` for `X-Forwarded-For:
+  192.0.2.44`; the blocked address cannot read or disable the policy; enabling
+  with a list that omits the caller returns `422` naming the address; disabling
+  restores the blocked address immediately. Two audit rows record the enabled
+  flag and caller address.
+- Frontend: `npm run check:i18n` passed with 296 static literals and **0 missing
+  Urdu entries**; `npm run build` passed. In the local UI the Settings panel shows
+  the toggle, entries, `Your current IP: 127.0.0.1` and `Allowed` state; saving
+  shows a success notice, the enabling guard surfaces the API `422` as an alert,
+  disabling persists, the panel translates to Urdu with RTL, and the console has
+  no application errors.
+- Known limitations: sign-in itself is not blocked (the policy is tenant data and
+  is enforced after authentication), a blocked administrator needs a database
+  edit or an allowed address to recover, and the allow-list is checked per
+  request with one indexed settings lookup (no caching). Production Supabase is
+  still at revision `022`; the feature stays `available: false` until migration
+  `023` is applied there (commands in `docs/DEPLOYMENT.md`).

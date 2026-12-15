@@ -175,6 +175,18 @@ const URDU = {
   'Allow complaint rejection': 'شکایت مسترد کرنے کی اجازت دیں',
   'Saving…': 'محفوظ ہو رہا ہے…',
   'Save settings': 'ترتیبات محفوظ کریں',
+  // Enterprise access control
+  'IP allow-list': 'آئی پی اجازت فہرست',
+  'Restrict school access to approved IP addresses. Disabled by default.': 'اسکول تک رسائی صرف منظور شدہ آئی پی پتوں تک محدود کریں۔ یہ بطور ڈیفالٹ غیر فعال ہے۔',
+  'Require an approved IP address': 'منظور شدہ آئی پی پتہ لازمی کریں',
+  'Approved IP addresses or ranges': 'منظور شدہ آئی پی پتے یا رینج',
+  'One address or CIDR range per line. Your current IP must be included before you can enable the allow-list.': 'ہر سطر میں ایک پتہ یا CIDR رینج لکھیں۔ اجازت فہرست فعال کرنے سے پہلے آپ کا موجودہ آئی پی شامل ہونا ضروری ہے۔',
+  'Your current IP:': 'آپ کا موجودہ آئی پی:',
+  'Your current IP could not be determined.': 'آپ کا موجودہ آئی پی معلوم نہیں ہو سکا۔',
+  'Save IP allow-list': 'آئی پی اجازت فہرست محفوظ کریں',
+  'IP allow-list saved.': 'آئی پی اجازت فہرست محفوظ ہو گئی۔',
+  'IP allow-list is unavailable until database migration 023 is applied.': 'ڈیٹا بیس مائیگریشن 023 لاگو ہونے تک آئی پی اجازت فہرست دستیاب نہیں ہے۔',
+  'Behind a reverse proxy or platform edge, enable TRUST_PROXY_HEADERS on the server so client addresses resolve correctly.': 'ریورس پراکسی یا پلیٹ فارم ایج کے پیچھے سرور پر TRUST_PROXY_HEADERS فعال کریں تاکہ کلائنٹ کے پتے درست طریقے سے معلوم ہو سکیں۔',
   'School settings saved.': 'اسکول کی ترتیبات محفوظ ہو گئیں۔',
   'How these rules are enforced': 'یہ قواعد کیسے نافذ ہوتے ہیں',
   'The API blocks future attendance unless allowed, marks complaints overdue after the SLA window, and removes the rejected complaint option when rejection is disabled. The default language is applied on sign-in; timezone is used for attendance-day calculations.':

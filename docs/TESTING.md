@@ -232,6 +232,20 @@ route labels are templates (for example `GET /api/v1/students/{student_id}`)
 and contain no tenant ids, user ids or query strings. Confirm the analytics
 screen translates to Urdu, switches to RTL and keeps the console clean.
 
+School IP allow-list QA is manual and needs a proxy header in local QA:
+start the API with `TRUST_PROXY_HEADERS=true`, sign in as a school
+administrator, open Settings and confirm the allow-list is disabled with an
+empty entry box and a visible current-IP value. Enabling without your current IP
+must fail with a readable error; adding it and saving (also as a CIDR such as
+`203.0.113.0/24`) must succeed, show `Allowed`, and write an audit row. Repeat a
+protected request with a different `X-Forwarded-For` value and confirm the API
+returns `403` while the allowed address still works. Disable the list and confirm
+the blocked address recovers. Teachers and receptionists must not see or call the
+endpoint (`403`), and a second tenant must stay unaffected. Urdu/RTL and a clean
+console are required. Compatibility path: against a database at revision `022`
+the Settings panel shows `available: false` with the form disabled, every other
+Settings field still works, and `PUT /security/ip-allowlist` returns `503`.
+
 PWA QA is manual and uses the production build, never the Vite dev server
 (development intentionally registers no worker):
 
