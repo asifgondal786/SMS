@@ -232,6 +232,25 @@ route labels are templates (for example `GET /api/v1/students/{student_id}`)
 and contain no tenant ids, user ids or query strings. Confirm the analytics
 screen translates to Urdu, switches to RTL and keeps the console clean.
 
+PWA QA is manual and uses the production build, never the Vite dev server
+(development intentionally registers no worker):
+
+```powershell
+cd frontend
+npm run build
+npm run preview -- --port 4173 --host 127.0.0.1
+```
+
+Open `http://127.0.0.1:4173/` and confirm in DevTools that
+`link[rel=manifest]` and the icon link resolve, the worker is `activated` at
+scope `/`, and the cache `unified-school-shell-v2` contains `/`,
+`/manifest.webmanifest`, the icons and the hashed `/assets/*.js`/`*.css` files
+from the current `index.html`. No `/api/*` entry may appear. Then stop the
+preview server and reload: the app shell must still render (the signed-out
+shell is enough), the script and stylesheet requests must be served from the
+cache, and the console must stay free of errors. Reloading once online after a
+new build must replace the cached assets rather than accumulate them.
+
 Manual English/Urdu verification: toggle the top-bar language button, confirm
 navigation, dashboard, settings, announcements, chatboard and the sign-in dialog
 switch language, that `document.documentElement.dir` becomes `rtl`, that the

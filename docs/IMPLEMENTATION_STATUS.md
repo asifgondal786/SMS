@@ -44,6 +44,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - P2 SaaS plans and billing: a global plan catalogue seeded with `free`/`starter`/`growth`, one current subscription per tenant with a free-plan fallback, live student/staff usage and remaining counts, opt-in limit enforcement on student creation, staff creation and bulk import, manual platform invoices with open/paid/void lifecycle, an append-only billing event trail, provider-independent checkout (`disabled` by default returns `503`; deterministic `mock` never changes a plan or takes payment), and a platform-admin control plane for plans, tenants, subscriptions and invoices. Platform access is environment-driven through `PLATFORM_ADMIN_EMAILS` so no tenant role can self-upgrade. Migration `022` adds `subscription_plans`, `tenant_subscriptions`, `billing_invoices` and `billing_events`. The tenant Billing screen shows plan/usage/limits/provider/invoices, and the Platform screen appears only for platform administrators with bilingual RTL labels.
 - P2 self-hosted installer and update channel: a production compose stack (`docker-compose.selfhost.yml`) with a build-stage frontend image served by nginx, an API image that includes Alembic and the root `VERSION` file, PostgreSQL and Redis; a standard-library `scripts/selfhost/install.py` that generates `.env` secrets, builds, migrates and runs diagnostics; a read-only update channel (`GET /api/v1/system/version` for any authenticated user, `/system/doctor` and `/system/updates` for platform or school administrators) that validates and compares an operator-hosted JSON manifest without downloading or executing code; an operator CLI (`python -m app.cli.selfhost version|doctor|update-check|upgrade`); and `scripts/selfhost/update.py`, which backs up PostgreSQL, verifies an optional archive checksum, rebuilds the stack and applies Alembic migrations. The doctor never returns secrets. No database migration is required.
 - P2 advanced analytics, observability and enterprise controls: `GET /api/v1/analytics/overview?days=1..365` computes tenant-scoped aggregates from stored rows for `school_admin`, `principal` and `accountant` (teacher/parent/student receive `403`), covering active/new students and students per class, attendance totals plus a daily series and rate, fees grouped by currency (invoiced and collected flows, current outstanding, no cross-currency sums), complaints (open, overdue against the tenant SLA, created/resolved in range), homework assigned/submitted/graded, messages and active enrollments per class. `backend/app/core/observability.py` adds a lock-protected, bounded in-process metrics registry and `MetricsMiddleware`; `GET /api/v1/system/metrics` (platform administrator or active `school_admin`) reports uptime, request totals, in-flight requests, server errors, p50/p95/p99 latency over the last 2,048 requests and per-route counters keyed by FastAPI route templates (never raw IDs, query strings or tenant data). The frontend adds an `Analytics` screen with a 7/30/90-day range selector, real stat cards, an attendance bar chart, per-currency finance cards and bilingual RTL labels. No database migration is required.
+- P0 installable PWA: `frontend/public/manifest.webmanifest` declares name, standalone display, theme/background colours, `start_url`/scope `/` and 192/512/maskable icons; `index.html` links the manifest, 192px icon and apple-touch icon, and `frontend/src/main.jsx` registers `frontend/public/sw.js` only in production builds. The service worker precaches the shell HTML plus the hashed `/assets/` script/style files referenced by it (plus the manifest and icons) during install, deletes `/assets/` entries from older builds, serves hashed assets cache-first, and never caches `/api/*`, `/health`, `/sw.js` or cross-origin traffic. Navigations are network-first with the cached shell as the fallback for network failures and hosting/edge 5xx responses, and a minimal offline page is used only when no shell exists. Cached responses are rebuilt with a reduced header set so `Vary: Origin` and `Content-Encoding` metadata from the host cannot break CORS module requests. `vercel.json` and `frontend/nginx.conf` serve `/sw.js` with `max-age=0, must-revalidate` and `Service-Worker-Allowed: /`, and the manifest as `application/manifest+json`. No database migration is required.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -56,6 +57,7 @@ This archive is an **upgrade-ready source package and agent handoff**, not a cla
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 - Update delivery hardening: the update manifest is fetched over HTTP(S) with an optional bearer token and the archive sha256 is verified only when the operator passes `--archive`; manifests are not cryptographically signed, there is no automatic rollout, no staged/rollback automation and no image-registry digest verification. Applying an update always requires the operator command with `--yes`.
 - Enterprise identity and retention automation: SSO (SAML/OIDC), SCIM provisioning, IP allow-listing, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SSO, SCIM or policy-driven retention must add them before claiming enterprise identity compliance.
+- PWA delivery beyond the app shell: install/offline verification is manual (no browser E2E runner), there is no Web Push or background-sync integration, and the worker caches only the public shell — authenticated screens and tenant data still require a connection.
 
 ## Important
 Do not deploy this upgrade pack as a production school system until the agent has completed the checklist in `CODING_AGENT_MASTER_PROMPT.md`, generated migrations, run tests and completed a security review.
@@ -1311,3 +1313,34 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   demo data; the full aggregate path was exercised against the local QA database
   where real students, attendance, invoices, complaints, homework and messages
   exist.
+
+### Validation record - 2026-12-15 (Installable PWA)
+
+- `frontend` `npm run check:i18n` passed with **0 missing Urdu entries** and
+  `npm run build` passed. `frontend/dist` contains `manifest.webmanifest`,
+  `sw.js`, `icons/` (192, 512, maskable 512 and apple-touch) and the current
+  hashed bundle; no PWA code is generated at runtime.
+- Icons are generated once by a Pillow script kept outside the repository, so no
+  image library is added to the frontend or backend dependencies.
+- Preview QA on `http://127.0.0.1:4173/` (production build, Vite preview): the
+  page links `/manifest.webmanifest` and `/icons/icon-192.png`, the worker
+  registers only in the production build, reaches `activated` at scope `/`, and
+  the `unified-school-shell-v2` cache contains `/`, the manifest, the three
+  icons and the hashed `assets/index-*.js`/`*.css` files referenced by the cached
+  shell. No `/api/*` entry is cached.
+- Offline QA: after stopping the preview server, navigating to `127.0.0.1:4173`
+  served the cached shell (`200`), the hashed script and stylesheet loaded from
+  the worker cache instead of the network, the signed-out app shell rendered, and
+  the console had **0 errors**. API requests were not served from the cache.
+- A real defect was found and fixed during this QA: preview/hosting responses
+  carry `Vary: Origin`, while module scripts are fetched in CORS mode with an
+  `Origin` header, so `caches.match(request)` missed. The worker now matches with
+  `ignoreVary` and rebuilds cached responses with a reduced header set, which also
+  drops `Content-Encoding` metadata for decoded bodies. Navigation fallback was
+  additionally extended to hosting/edge `5xx` responses and the missing-asset
+  path now returns `504` instead of an undefined response.
+- Headers: `vercel.json` serves `/sw.js` with `Cache-Control: public, max-age=0,
+  must-revalidate` and `Service-Worker-Allowed: /`, and the manifest as
+  `application/manifest+json`; `frontend/nginx.conf` mirrors this with
+  exact-match locations and `expires` so inherited security headers stay intact.
+- No backend change and no database migration were added for this slice.

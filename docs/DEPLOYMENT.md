@@ -88,6 +88,26 @@ The frontend CSP allows same-origin API calls and the existing Google Fonts
 import. Keep `VITE_API_URL` unset (same-origin) in production; a cross-origin API
 URL would be blocked by `connect-src 'self'` until the CSP is updated.
 
+## PWA assets and service-worker headers
+
+`frontend/public/manifest.webmanifest`, `frontend/public/sw.js` and
+`frontend/public/icons/*` are copied verbatim into `frontend/dist` by Vite.
+
+- `vercel.json` serves `/sw.js` with `Cache-Control: public, max-age=0,
+  must-revalidate` and `Service-Worker-Allowed: /`, and serves
+  `/manifest.webmanifest` as `application/manifest+json` with a one-hour cache.
+- `frontend/nginx.conf` (self-hosted frontend image) sets the same behaviour with
+  exact-match locations, using `expires` so the inherited security headers from
+  the shared server block are not replaced.
+
+Deploy order matters: a new build changes the hashed `/assets/` names, so the
+browser downloads the new shell HTML first and the new worker precaches the new
+assets on its next install. The worker calls `skipWaiting()` and
+`clients.claim()`, and deletes `/assets/` entries that the current shell does not
+reference, so the cache does not grow with each release. API, health and worker
+requests are never cached; a navigation that cannot reach the network, or that
+receives a 5xx from a proxy or edge layer, is answered with the cached shell.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
