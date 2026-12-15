@@ -1344,3 +1344,25 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   `application/manifest+json`; `frontend/nginx.conf` mirrors this with
   exact-match locations and `expires` so inherited security headers stay intact.
 - No backend change and no database migration were added for this slice.
+
+### Production smoke - 2026-12-15 (Installable PWA)
+
+- The push `f38035a` auto-deployed the Git-connected Vercel frontend. The
+  production document now references `assets/index--Fkrub0X.js`, plus
+  `rel="manifest"`, the 192px icon and the apple-touch icon, and carries the
+  updated theme colour and description.
+- `/manifest.webmanifest` returns `200` as
+  `application/manifest+json; charset=utf-8` with a valid name, standalone
+  display and three icons; `/sw.js` returns `200` as
+  `application/javascript; charset=utf-8` with
+  `Cache-Control: public, max-age=0, must-revalidate` and
+  `Service-Worker-Allowed: /`.
+- All four icons (`icon-192`, `icon-512`, `maskable-512`,
+  `apple-touch-icon`) return `200 image/png`.
+- In the production browser tab the worker installs, activates at site scope,
+  controls the page and precaches `/`, the manifest, the icons and the current
+  hashed JS/CSS into `unified-school-shell-v2`. A reload is served through the
+  active worker with the signed-out shell rendered and **0 console errors**.
+- `GET /api/v1/health` still returns `200`, and protected API routes such as
+  `/api/v1/analytics/overview` still return `401` without a token; the worker
+  never caches API traffic. No backend deploy or database migration was needed.

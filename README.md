@@ -18,6 +18,7 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Class-based attendance with teacher/admin marking and parent/student read-only views
 - Role/tenant-aware API structure
 - Responsive dashboard/chat UI
+- Installable PWA shell with cached assets and an offline shell fallback (production builds)
 - English/Urdu language toggle with RTL layout
 - Opt-in attachment malware scanning (`disabled`/`mock`/`clamav`)
 - Database initialization and Docker deployment
