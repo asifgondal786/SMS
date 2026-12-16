@@ -2,12 +2,16 @@
 
 Last updated: **2026-12-16**
 Repository: `github.com/asifgondal786/SMS` (branch `main`)
-Latest commit at handover: `8052af3` — *docs: record IP allow-list production smoke*
+Feature state: commit `89ab289` plus the documentation commits that follow it
 
 This document is the single entry point for a new maintainer or coding agent. It
 summarises what is built, what is deployed, what is pending, how to verify
 changes, and the conventions that must be followed. Detailed per-slice records
 live in `docs/IMPLEMENTATION_STATUS.md`; this file is the map and the runbook.
+
+The feature state described here corresponds to commit `89ab289` (the IP
+allow-list slice) plus the documentation commits after it; use `git log` for the
+exact tip.
 
 ---
 
@@ -196,6 +200,7 @@ production; verify after every push (health, bundle hash, key routes).
 
 | Commit | Summary |
 | --- | --- |
+| `6a12164` | docs: add handover guide and refresh all project docs |
 | `8052af3` | docs: record IP allow-list production smoke |
 | `89ab289` | feat: add tenant IP allow-list with deploy-safe migration guard |
 | `7fc233e` | docs: record PWA build, offline and production validation |
