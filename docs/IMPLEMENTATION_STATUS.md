@@ -1412,3 +1412,17 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   request with one indexed settings lookup (no caching). Production Supabase is
   still at revision `022`; the feature stays `available: false` until migration
   `023` is applied there (commands in `docs/DEPLOYMENT.md`).
+
+### Production smoke - 2026-12-16 (IP allow-list)
+
+- The push `89ab289` auto-deployed the Git-connected Vercel frontend, which now
+  serves bundle `assets/index-IWcSIyW6.js`.
+- The API project serves the new route: unauthenticated
+  `GET`/`PUT /api/v1/security/ip-allowlist` return `401 application/json`
+  (a route that was not deployed would return `404`), `/api/v1/health` returns
+  `200`, and `/api/v1/settings` and `/api/v1/auth/me` still return `401` without
+  a token instead of `500`, so the deploy did not break existing routes.
+- The production database is still at revision `022`, so the compatibility path
+  is active there: the feature reports `available: false` and updates return
+  `503` until migration `023` is applied. Signing in and enabling the allow-list
+  is pending that migration.
