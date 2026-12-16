@@ -1,5 +1,12 @@
 # Current Code Audit
 
+> **Historical snapshot.** This audit describes the original MVP before the
+> upgrade pack was implemented. Many findings below are already resolved (for
+> example tenant switching, migrations, audit logging, uploads, tests and the
+> placeholder screens). For the current state use `docs/HANDOVER.md` and
+> `docs/IMPLEMENTATION_STATUS.md`; keep this file only as the starting-point
+> record.
+
 ## Repository and runtime
 
 Unified School is a small monolithic MVP:

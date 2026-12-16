@@ -1004,6 +1004,40 @@ administrators hold by default and can also delegate.
   complaint returns 422 when `complaint_rejection_enabled` is false.
 - The default language is applied when a signed-in user loads the workspace.
 
+## Tenant IP allow-list
+
+The school IP allow-list is tenant-scoped, off by default and managed by
+`school.settings.update` (school administrators and explicit delegates). Every
+other role receives `403`.
+
+- GET `/api/v1/security/ip-allowlist` returns `available`, `enabled`,
+  `entries` (canonical CIDR strings), `client_ip`, `client_ip_allowed`,
+  `trust_proxy_headers`, `max_entries` and `updated_by`/`updated_at`.
+  `available` is `false` when the database has not applied migration `023`;
+  the rule is then treated as disabled and the rest of the API keeps working.
+- PUT `/api/v1/security/ip-allowlist` replaces the whole rule:
+
+  ```json
+  {"enabled": true, "entries": ["203.0.113.10", "198.51.100.0/24", "2001:db8::/32"]}
+  ```
+
+  Entries are validated with `ipaddress`, canonicalised (`/32` and `/128` for
+  single addresses), deduplicated and capped at 100. Invalid entries return
+  `422`. Enabling requires the caller's resolved IP to be covered by the
+  submitted list, otherwise the request returns `422` and names the address;
+  submitting an empty list while enabling also returns `422`. Disabling is
+  always allowed. Changes are audited as `security.ip_allowlist_updated` and
+  the response carries `available: true`.
+- When enabled, every authenticated tenant request from an address outside the
+  list returns `403` with a message pointing to the school administrator, and
+  the chat WebSocket handshake closes with `4403` before the socket is
+  accepted. A blocked address cannot read or change the policy.
+- Sign-in is not blocked: the policy is tenant data and is enforced after the
+  token and active membership resolve.
+- Behind Vercel or nginx, set `TRUST_PROXY_HEADERS=true` so
+  `X-Forwarded-For`/`X-Real-IP` is used; keep it off when clients can reach the
+  API directly.
+
 ## Permission-controlled chat-to-action (assistant)
 
 Every request becomes a stored proposal and nothing runs until an eligible

@@ -2,6 +2,14 @@
 
 This archive is an **upgrade-ready source package and agent handoff**, not a claim that every production feature is already finished.
 
+**Maintenance rule:** every completed change updates the Markdown documentation
+in the same commit. At minimum add a feature bullet and a dated
+`### Validation record` here, and update `docs/ARCHITECTURE.md`,
+`docs/DATABASE_SCHEMA.md`, `docs/DEPLOYMENT.md`, `docs/TESTING.md` and
+`docs/ROADMAP.md` when the change touches them. After a production deploy, add a
+`### Production smoke - <date>` entry. `docs/HANDOVER.md` holds the short
+summary, pending list and per-change checklist.
+
 ## Included now
 - Original runnable MVP source (React/Vite, FastAPI, SQLAlchemy, PostgreSQL, Docker Compose).
 - Locked architecture and migration blueprint.

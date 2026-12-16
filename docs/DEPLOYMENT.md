@@ -35,6 +35,7 @@ if desired):
 - `BILLING_PROVIDER` (optional; default `disabled`; `mock` only for tests/local QA)
 - `BILLING_CURRENCY` (optional; default `USD`)
 - `PLATFORM_ADMIN_EMAILS` (optional; comma-separated cross-tenant platform administrators; leave blank to keep the Platform control plane unavailable)
+- `TRUST_PROXY_HEADERS` (optional; default `false`; set `true` only behind a trusted proxy or managed edge so the IP allow-list sees the real client address)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -310,6 +311,18 @@ vercel curl https://<production-domain>/api/v1/auth/register -- `
 
 Use test identities and non-production data for smoke tests. Do not print or
 commit access tokens, passwords, database URLs, or other environment values.
+
+For the enterprise IP allow-list slice, the unauthenticated smoke is:
+
+```powershell
+vercel curl https://<production-domain>/api/v1/health
+vercel curl https://<production-domain>/api/v1/security/ip-allowlist   # expect 401, not 404
+```
+
+A `401` proves the route is deployed; a `404` means the API deployment is stale.
+Signed-in verification requires migration `023` (see the enterprise access
+control section above) and must be recorded as a production smoke entry in
+`docs/IMPLEMENTATION_STATUS.md`.
 
 The school administrator endpoint `POST /api/v1/users` creates a teacher,
 parent, student, accountant, or receptionist in the administrator's active

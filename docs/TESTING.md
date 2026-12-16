@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 142 tests:
+The current suite contains 148 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -159,6 +159,16 @@ The current suite contains 142 tests:
   uptime/requests/status classes/percentiles, route labels use FastAPI templates
   with no tenant id in unknown-path labels, and responses contain no JWT secret
   or bearer values.
+- `test_ip_allowlist.py` — tenant IP allow-list: default-off state and
+  administrator-only read/update (`403` for teachers), IPv4/IPv6/CIDR
+  canonicalisation and deduplication, invalid entries and the 100-entry cap,
+  the enabling guard that requires the caller's current address, enforcement
+  (`403`) for addresses outside the list, blocked callers unable to read or
+  disable the policy, tenant isolation, audit rows, the WebSocket IP helper
+  (peer address, trusted forwarded address, IPv6 miss), and the pre-migration
+  compatibility path (`available: false`, settings still `200`, update `503`).
+
+Manual school IP allow-list QA is described below.
 
 Operator CLI and scripts are smoke-tested manually:
 

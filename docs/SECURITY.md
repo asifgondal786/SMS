@@ -58,6 +58,13 @@
   dispatch endpoint is token-guarded (`X-Internal-Token`), returns `404` when no
   worker token is configured and `401` for a missing or wrong token. No recipient
   is ever written to logs.
+- Tenant IP allow-list (off by default): administrator-managed IPv4/IPv6/CIDR
+  entries, enforced after authentication on every tenant HTTP route and on the
+  chat WebSocket handshake. Enabling requires the caller's own address, a blocked
+  caller cannot read or change the policy, and changes are audited. The client
+  address is the socket peer unless `TRUST_PROXY_HEADERS=true` is set behind a
+  trusted proxy/edge, because those headers are spoofable when clients connect
+  directly.
 
 ## Remaining before production hardening is complete
 
@@ -71,12 +78,16 @@
 - Run multiple API instances with a shared realtime backplane (Redis/pub-sub) if
   WebSockets are enabled; the current hub is in-process, and Vercel serverless
   deployments use REST polling because they cannot host long-lived sockets.
-- Add audit logs for all sensitive actions.
-- Add malware scanning to complaint attachments (type/size/extension validation,
-  private storage and signed URLs are implemented).
+- Add audit logs for actions that are not yet covered (the append-only audit
+  system, filters and CSV export are implemented).
+- Configure a real malware-scanning engine (the adapter, fail-closed behaviour,
+  rescan flow and signed downloads are implemented; deployments default to
+  `ATTACHMENT_SCAN_PROVIDER=disabled`).
 - Add dependency scanning, SAST, container scanning, CSP reporting and an
   external penetration test.
 - Implement backup encryption, retention and restore drills.
-- Establish student-data retention, guardian consent and deletion workflows.
+- Establish student-data retention, guardian consent and deletion workflows
+  (enterprise retention automation is pending).
+- Add SSO (OIDC/SAML) and SCIM provisioning for enterprise identity management.
 - Do not allow LLMs direct database access; execute typed tools through
   authorized services.

@@ -24,7 +24,7 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Opt-in attachment malware scanning (`disabled`/`mock`/`clamav`)
 - Database initialization and Docker deployment
 
-Not yet implemented: production-grade billing, payment gateway, exam/fee workflows, configured malware-scanning engine in production, push/SMS/WhatsApp delivery, advanced AI action execution, and complete audit/compliance workflows. These should be added incrementally with tests before production use.
+Not yet implemented: a real payment gateway, provider-configured AI/notifications, a production malware-scanning engine, enterprise SSO/SCIM/retention, push/SMS/WhatsApp delivery, MFA and full browser E2E automation. These should be added incrementally with tests before production use. See `docs/HANDOVER.md` for the complete pending list and the operating runbook.
 
 ## Quick start (Docker)
 1. Install Docker Desktop.
@@ -100,6 +100,25 @@ npm run dev
 ```
 Set `VITE_API_URL=http://localhost:8000` if needed.
 
+## Documentation
+
+Start with [docs/HANDOVER.md](docs/HANDOVER.md) — it summarises what is built,
+what is deployed, what is pending and the per-change checklist. Then:
+
+- [docs/ROADMAP.md](docs/ROADMAP.md) — roadmap status by phase
+- [docs/IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) — feature
+  inventory and dated validation/production records
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — components and boundaries
+- [docs/API_EXAMPLES.md](docs/API_EXAMPLES.md) — endpoint examples
+- [docs/DATABASE_SCHEMA.md](docs/DATABASE_SCHEMA.md) — tables and migrations
+- [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) — Supabase, Vercel, migrations, smoke
+  tests
+- [docs/TESTING.md](docs/TESTING.md) — automated and manual QA
+- [docs/SECURITY.md](docs/SECURITY.md) — security model and headers
+
+Documentation is part of the definition of done: every completed change updates
+these files in the same commit (see the table in `docs/HANDOVER.md`).
+
 ## Deployment
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Supabase pooler setup,
@@ -122,5 +141,8 @@ students can only read linked-child or self attendance.
 - Configure trusted origins explicitly with `CORS_ORIGINS`.
 - Registration and login are rate limited; new passwords require at least one letter and one digit.
 - Use `/api/v1/health` for liveness and `/api/v1/health/ready` for database readiness.
+- The tenant IP allow-list is off by default; when enabling it, set
+  `TRUST_PROXY_HEADERS=true` only behind a trusted proxy/edge and include your
+  current address first (the API rejects an enable that would lock you out).
 - Still required before public launch: MFA, backup/restore drills, a configured clamd endpoint for malware scanning (the adapter and fail-closed flow are implemented but default to `disabled`), and an external security review.
 - The starter uses tenant-scoped queries in service functions. Extend this consistently to every new endpoint.
