@@ -1,16 +1,16 @@
 # Handover and operating guide
 
-Last updated: **2026-12-16**
+Last updated: **2026-12-17**
 Repository: `github.com/asifgondal786/SMS` (branch `main`)
-Feature state: commit `89ab289` plus the documentation commits that follow it
+Feature state: OIDC single sign-on slice plus the documentation commits that follow it
 
 This document is the single entry point for a new maintainer or coding agent. It
 summarises what is built, what is deployed, what is pending, how to verify
 changes, and the conventions that must be followed. Detailed per-slice records
 live in `docs/IMPLEMENTATION_STATUS.md`; this file is the map and the runbook.
 
-The feature state described here corresponds to commit `89ab289` (the IP
-allow-list slice) plus the documentation commits after it; use `git log` for the
+The feature state described here corresponds to the OIDC single sign-on slice
+(migration `024`) plus the documentation commits after it; use `git log` for the
 exact tip.
 
 ---
@@ -70,11 +70,11 @@ Deployment: `docs/DEPLOYMENT.md`. Tests: `docs/TESTING.md`.
 | P2 SaaS plans and billing | Done manually | Plan catalogue, subscriptions, manual invoices, platform control plane; payment gateway pending |
 | P2 self-hosted installer and update channel | Done | Compose stack, installer, read-only update manifest; signature/rollout hardening pending |
 | P2 advanced analytics and observability | Done | Tenant aggregates, per-process metrics, no tenant data in metrics |
-| P2 enterprise controls | **Partial** | IP allow-list implemented (migration `023`); SSO, SCIM, retention/SIEM pending |
-| Production database | **Revision `022`** | Migration `023` not yet applied; feature reports `available: false` until then |
+| P2 enterprise controls | **Partial** | IP allow-list (migration `023`) and OIDC SSO (migration `024`) implemented; SCIM and retention/SIEM pending; production migrations `023`/`024` pending |
+| Production database | **Revision `022`** | Migrations `023` and `024` not yet applied; allow-list and SSO report `available: false` until then |
 
-Current numbers: **148 backend tests passing**, frontend build passing,
-`check:i18n` at **296 static literals with 0 missing Urdu entries**.
+Current numbers: **154 backend tests passing**, frontend build passing,
+`check:i18n` at **321 static literals with 0 missing Urdu entries**.
 
 ---
 
@@ -139,7 +139,7 @@ Current numbers: **148 backend tests passing**, frontend build passing,
   Cached responses are rebuilt with `ignoreVary` and a reduced header set so
   `Vary: Origin` / `Content-Encoding` cannot break CORS module requests.
 
-### 4.4 Latest slice — tenant IP allow-list (migration `023`)
+### 4.4 Tenant IP allow-list (migration `023`)
 
 - `backend/app/core/ip_access.py`: IPv4/IPv6/CIDR parsing and canonicalisation
   (`/32`, `/128`), deduplication, 100-entry cap, client-IP resolution, policy
@@ -163,8 +163,37 @@ Current numbers: **148 backend tests passing**, frontend build passing,
   `503` until the migration is applied.
 - Settings UI: admin-only panel with toggle, entries textarea, current IP and
   allowed/blocked state, save, success/error notices, Urdu/RTL labels.
-- Validation: 6 tests in `backend/tests/test_ip_allowlist.py`, full suite 148,
-  local API and UI QA, production smoke recorded in
+- Validation: 6 tests in `backend/tests/test_ip_allowlist.py`, full suite 148
+  at the time, local API and UI QA, production smoke recorded in
+  `docs/IMPLEMENTATION_STATUS.md`.
+
+### 4.5 Latest slice — tenant OIDC single sign-on (migration `024`)
+
+- `backend/app/core/sso.py`: OIDC helpers (discovery/JWKS caches, PKCE, token
+  exchange, asymmetric ID-token validation with `iss`/`aud`/`exp`/`nonce`,
+  Fernet secret encryption derived from `JWT_SECRET`, domain/issuer/scope
+  validation, `mock://local` outside production) and the schema-compatibility
+  loader (`load_sso_config`).
+- `backend/app/api/sso_routes.py`: admin `GET`/`PUT /api/v1/security/sso`
+  (`school.settings.update`, secret never returned) and public
+  `GET /auth/sso/{slug}`, `POST /auth/sso/{slug}/start`,
+  `GET /auth/sso/callback`, `POST /auth/sso/exchange` (rate-limited start and
+  exchange).
+- `backend/app/models/sso_models.py`: `tenant_sso_configs`,
+  `sso_login_states`, `sso_exchange_codes` — migration `024`.
+- Flow: authorization-code + PKCE, single-use hashed state and nonce, JWKS
+  validation, mandatory allowed email domains, JIT off by default and never
+  `school_admin`, inactive users/memberships rejected, single-use exchange code
+  traded for the normal JWT. Audit rows: `auth.sso_login`,
+  `auth.sso_jit_provisioned`, `security.sso_updated`.
+- Frontend: login school-slug SSO entry, `?sso_code`/`?sso_error` handling
+  (StrictMode-safe single consumption), Settings SSO panel with Urdu/RTL labels;
+  46 new Urdu entries (321 literals, 0 missing).
+- Deploy-safe compatibility: before migration `024` the config endpoint reports
+  `available: false`, `PUT` and start return `503` naming migration `024`, and
+  all existing routes keep working.
+- Validation: 6 tests in `backend/tests/test_sso.py`, full suite **154 passed**,
+  local API and browser QA, production smoke recorded in
   `docs/IMPLEMENTATION_STATUS.md`.
 
 ---
@@ -177,7 +206,7 @@ Current numbers: **148 backend tests passing**, frontend build passing,
 | API (Vercel) | `https://unified-school-two.vercel.app` |
 | Production frontend bundle at handover | `assets/index-IWcSIyW6.js` |
 | Supabase project ref | `lzfeguvzajqttqzqzrrv` |
-| Production DB revision | `022` (migration `023` pending) |
+| Production DB revision | `022` (migrations `023` and `024` pending) |
 | Local CI | GitHub Actions `ci.yml`: backend pytest, frontend i18n + build |
 
 Both Vercel projects auto-deploy from `main`. A push therefore changes
@@ -193,13 +222,20 @@ production; verify after every push (health, bundle hash, key routes).
   required for a meaningful IP allow-list there (Vercel overwrites
   `X-Forwarded-For`).
 - Production sign-in credentials are not stored in this repository or in this
-  document. The production database is at revision `022`, so the allow-list is
-  not yet usable in production.
+  document. The production database is at revision `022`, so the allow-list and
+  SSO are not yet usable in production.
+- OIDC SSO needs `SSO_CALLBACK_BASE_URL`/`SSO_FRONTEND_URL` only when the public
+  origins differ from the request base/first `CORS_ORIGINS`; the production
+  frontend and API origins are different hosts, so set `SSO_FRONTEND_URL` to the
+  frontend origin before enabling a real provider. Rotating `JWT_SECRET`
+  invalidates stored SSO client secrets.
 
 ### Recent commits
 
 | Commit | Summary |
 | --- | --- |
+| `05bd2b3` | docs: describe enterprise controls as incremental |
+| `c014576` | docs: finalize handover commit references |
 | `6a12164` | docs: add handover guide and refresh all project docs |
 | `8052af3` | docs: record IP allow-list production smoke |
 | `89ab289` | feat: add tenant IP allow-list with deploy-safe migration guard |
@@ -263,10 +299,11 @@ local-only QA database. Do not commit credentials, tokens or `.env` files.
 
 ## 7. Pending work
 
-### 7.1 Immediate production step — apply migration `023`
+### 7.1 Immediate production step — apply migrations `023` and `024`
 
-The feature is deployed but inert until the production database knows the two
-columns.
+The features are deployed but inert until the production database has the
+migration `023` columns and the migration `024` tables. Running
+`upgrade head` applies both in order.
 
 **Preferred — Alembic against the Supabase session pooler (port `5432`):**
 
@@ -280,49 +317,52 @@ The direct host `db.<project-ref>.supabase.co` may not resolve (some projects
 disable direct IPv4); use the session pooler shown in the Supabase dashboard.
 Never use the transaction pooler (port `6543`) for schema changes.
 
-**Alternative — Supabase SQL editor (only if Alembic is unavailable).** The
-migration is idempotent and equivalent to:
+**Alternative — Supabase SQL editor (only if Alembic is unavailable).** Both
+migrations are idempotent. Migration `023` is equivalent to:
 
 ```sql
 ALTER TABLE tenant_settings
   ADD COLUMN IF NOT EXISTS ip_allowlist_enabled boolean NOT NULL DEFAULT false;
 ALTER TABLE tenant_settings
   ADD COLUMN IF NOT EXISTS ip_allowlist_json text NOT NULL DEFAULT '[]';
-UPDATE alembic_version SET version_num = '023' WHERE version_num = '022';
 ```
 
-Only run the `UPDATE` if the two columns were actually created by that
-statement, so Alembic history stays truthful.
+Migration `024` creates `tenant_sso_configs`, `sso_login_states` and
+`sso_exchange_codes` with their indexes (see
+`alembic/versions/024_tenant_oidc_sso.py` for the exact DDL), then
+`UPDATE alembic_version SET version_num = '024' WHERE version_num = '023';`.
 
-**After the migration:**
+Only run the `UPDATE` if the objects were actually created by those statements,
+so Alembic history stays truthful.
 
-1. Ensure the API project has `TRUST_PROXY_HEADERS=true` and redeploy if the
-   environment changed.
+**After the migrations:**
+
+1. Ensure the API project has `TRUST_PROXY_HEADERS=true` and
+   `SSO_FRONTEND_URL=<production frontend origin>` (the frontend and API are on
+   different Vercel hosts), and redeploy if the environment changed.
 2. Sign in as a school administrator, open Settings → IP allow-list. It must
    report `available: true` and the current IP.
 3. Enable with the current IP included; confirm `Allowed`, a success notice and
    an audit entry. Test a different `X-Forwarded-For` value → `403`; blocked
    callers cannot read or disable the policy. Disable afterwards.
-4. Confirm `/api/v1/health` and normal tenant screens still work.
-5. Record a `### Production smoke - <date>` entry in
+4. Open Settings → Single sign-on (OIDC). It must report available, disabled by
+   default, with the callback URL. Do not enable the mock provider in
+   production; configure a real provider once its details are supplied (or
+   confirm the panel and validation paths only).
+5. Confirm `/api/v1/health` and normal tenant screens still work.
+6. Record a `### Production smoke - <date>` entry in
    `docs/IMPLEMENTATION_STATUS.md` and commit/push it.
 
 ### 7.2 P2 enterprise controls (next roadmap items)
 
 Choose one slice at a time and follow the documentation discipline above.
 
-**A. OIDC single sign-on (recommended next)**
-- Tenant identity settings (issuer, client id, client secret reference, allowed
-  email domains, default role, JIT provisioning on/off) with admin UI and audit.
-- `/auth/sso/start` + `/auth/sso/callback` with state, nonce, PKCE and strict
-  redirect allow-listing; validate `iss`/`aud`/`exp`/`nonce`; map the user to a
-  tenant by configured domain; issue the existing JWT.
-- Reject or require approval for unknown domains; never auto-join a tenant
-  without an explicit rule. Tests: state mismatch, expired token, wrong
-  audience, unknown domain, tenant isolation, disabled SSO. SAML is a later
-  option.
+**A. OIDC single sign-on — implemented (migration `024`).** Pending only real
+provider details (issuer, client ID/secret, allowed domains, default role,
+`SSO_FRONTEND_URL`) and production migration `024`. SAML remains a later
+option.
 
-**B. SCIM 2.0 provisioning**
+**B. SCIM 2.0 provisioning (recommended next)**
 - Per-tenant bearer token (hashed at rest, rotate/revoke), `/scim/v2/Users` and
   `/scim/v2/Groups` with `filter`, `startIndex/count`, `PATCH`, `DELETE` =
   deactivate (never hard-delete history).
@@ -362,15 +402,15 @@ Choose one slice at a time and follow the documentation discipline above.
 
 ### 7.4 Decisions needed from the product owner
 
-1. Confirm the enterprise sequence after the IP allow-list: OIDC SSO first
-   (recommended), then SCIM, then retention/SIEM.
-2. Provide the identity provider details (issuer, client id/secret storage,
-   allowed email domains, default role) and decide whether unknown-domain users
-   are rejected or require admin approval.
+1. Confirm the enterprise sequence after OIDC SSO: SCIM next (recommended), then
+   retention/SIEM.
+2. Provide the identity provider details (issuer, client id/secret, allowed
+   email domains, default role) for the first real OIDC integration and confirm
+   whether JIT provisioning is wanted for that provider.
 3. Decide retention windows per data class (audit logs, notifications, messages,
    attachments, attendance) and whether a legal hold is required.
-4. Confirm the production migration window for `023` and whether
-   `TRUST_PROXY_HEADERS=true` should be set on the API project now.
+4. Confirm the production migration window for `023` and `024` and whether
+   `TRUST_PROXY_HEADERS=true` and `SSO_FRONTEND_URL` are set on the API project.
 5. Confirm the first real providers to configure: AI, email/SMTP, payment
    gateway, malware scanning.
 
@@ -401,8 +441,11 @@ Choose one slice at a time and follow the documentation discipline above.
 
 ## 9. Risks and limitations worth knowing
 
-- **Production DB at `022`**: the allow-list is inert until migration `023`;
-  the compatibility path is intentionally conservative.
+- **Production DB at `022`**: the allow-list and SSO are inert until migrations
+  `023` and `024`; the compatibility paths are intentionally conservative.
+- **SSO secret key**: client secrets are encrypted with a key derived from
+  `JWT_SECRET`; rotating it requires re-entering stored secrets. SSO is off
+  until an administrator configures and enables it.
 - **Per-request policy lookup**: enforcement adds one settings query per
   authenticated request; consider a short-lived cache if load becomes an issue.
 - **Self-lockout recovery**: a blocked administrator needs an allowed network or
@@ -426,12 +469,14 @@ Choose one slice at a time and follow the documentation discipline above.
 | Path | Purpose |
 | --- | --- |
 | `backend/app/api/routes.py` | Most HTTP/WebSocket routes (large file; follow existing patterns) |
-| `backend/app/core/` | Config, security, authorization, IP access, platform helpers |
+| `backend/app/core/` | Config, security, authorization, IP access, SSO helpers, platform helpers |
+| `backend/app/api/sso_routes.py` | OIDC SSO admin and public routes |
+| `backend/app/models/sso_models.py` | SSO tables (migration `024`) |
 | `backend/app/modules/` | Feature modules, upgrade models, notification/attachment/selfhost logic |
 | `backend/app/models/models.py` | Core ORM models (tenant settings, users, roles, students, chat) |
 | `backend/app/schemas.py` | Pydantic request/response models |
 | `backend/app/dependencies.py` | Auth context, tenant membership, IP enforcement |
-| `alembic/versions/` | Migrations `001`–`023` (head `023`) |
+| `alembic/versions/` | Migrations `001`–`024` (head `024`) |
 | `frontend/src/App.jsx` | Main SPA (views, state, API calls) |
 | `frontend/src/i18n.js`, `frontend/scripts/check-i18n.mjs` | Urdu dictionary and literal check |
 | `frontend/public/` | Manifest, service worker, icons |
@@ -446,10 +491,11 @@ Choose one slice at a time and follow the documentation discipline above.
 
 1. Read this file, `docs/IMPLEMENTATION_STATUS.md` (latest validation records)
    and `docs/ROADMAP.md`.
-2. Run the backend suite and the frontend checks locally; confirm 148 tests and
-   a clean build.
-3. Apply migration `023` in production, set `TRUST_PROXY_HEADERS=true`, verify
-   the allow-list end to end, and record the smoke entry.
-4. Pick the next enterprise slice (SSO recommended), confirm the sequence with
+2. Run the backend suite and the frontend checks locally; confirm **154 tests**
+   and a clean build.
+3. Apply migrations `023` and `024` in production, set `TRUST_PROXY_HEADERS=true`
+   and `SSO_FRONTEND_URL`, verify the allow-list and SSO panels end to end, and
+   record the smoke entry.
+4. Pick the next enterprise slice (SCIM recommended), confirm the sequence with
    the product owner, then implement one slice at a time with the checklist in
    section 8.

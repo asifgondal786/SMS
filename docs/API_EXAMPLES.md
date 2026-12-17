@@ -1038,6 +1038,60 @@ other role receives `403`.
   `X-Forwarded-For`/`X-Real-IP` is used; keep it off when clients can reach the
   API directly.
 
+## Tenant OIDC single sign-on
+
+Single sign-on is tenant-scoped, off by default and managed by
+`school.settings.update`. The client secret is stored encrypted and never
+returned; responses expose only `has_client_secret`.
+
+- GET `/api/v1/security/sso` returns `available`, `enabled`, `provider_label`,
+  `issuer`, `client_id`, `has_client_secret`, `scopes`, `allowed_domains`,
+  `default_role`, `jit_provisioning`, `callback_url`, `mock_provider_allowed`,
+  `allowed_roles` and `updated_by`/`updated_at`. `available` is `false` when the
+  database has not applied migration `024`.
+- PUT `/api/v1/security/sso` creates or replaces the configuration:
+
+  ```json
+  {
+    "enabled": true,
+    "provider_label": "School IdP",
+    "issuer": "https://idp.example.com",
+    "client_id": "school-client",
+    "client_secret": "replace-me",
+    "scopes": "openid email profile",
+    "allowed_domains": ["school.edu.pk"],
+    "default_role": "student",
+    "jit_provisioning": false
+  }
+  ```
+
+  Omitting `client_secret` keeps the stored secret; an empty string clears it.
+  Enabling requires an issuer, client ID, at least one valid email domain and a
+  client secret for non-mock issuers. `default_role` is one of `student`,
+  `teacher`, `parent`, `accountant` or `receptionist` (never `school_admin`).
+  `mock://local` is accepted only outside production. Changes are audited as
+  `security.sso_updated`.
+- GET `/api/v1/auth/sso/{slug}` returns `{available, enabled, provider_label}`
+  for the sign-in screen (`404` for an unknown school).
+- POST `/api/v1/auth/sso/{slug}/start` with an optional
+  `{"login_hint": "user@school.edu.pk"}` creates a single-use state row and
+  returns `{authorization_url, expires_in}`. It returns `404` when SSO is not
+  enabled, `503` before migration `024` or when the mock provider is disabled in
+  production, and `403` for an inactive school.
+- GET `/api/v1/auth/sso/callback` is the provider redirect target. It consumes
+  the state, exchanges the authorization code at the token endpoint, validates
+  the ID token (asymmetric signature via JWKS, `iss`, `aud`, `exp`, `nonce`,
+  `sub`), requires the email domain to be allowed, resolves or provisions the
+  membership, audits `auth.sso_login` (and `auth.sso_jit_provisioned` when a
+  new user/membership was created) and redirects to the frontend with
+  `?sso_code=<code>` or `?sso_error=<code>`.
+- POST `/api/v1/auth/sso/exchange` with `{"code": "<sso_code>"}` returns the
+  normal `access_token`, `token_type` and `tenant_id`; the code is single use
+  and short-lived. Invalid, expired or reused codes return `400`.
+- Errors are reported as stable codes such as `invalid_state`,
+  `invalid_id_token`, `invalid_nonce`, `domain_not_allowed`, `not_provisioned`,
+  `membership_inactive` and `sso_disabled`.
+
 ## Permission-controlled chat-to-action (assistant)
 
 Every request becomes a stored proposal and nothing runs until an eligible

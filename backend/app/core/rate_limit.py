@@ -17,6 +17,8 @@ AUTH_RATE_LIMITS = {
     "login": (10, 15 * 60),
     "email_verification": (5, 60 * 60),
     "password_reset": (5, 60 * 60),
+    "sso_start": (20, 15 * 60),
+    "sso_exchange": (20, 15 * 60),
 }
 
 

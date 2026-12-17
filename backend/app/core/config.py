@@ -41,6 +41,11 @@ class Settings(BaseSettings):
     attachment_scan_port: int = 3310
     attachment_scan_timeout_seconds: int = 10
     attachment_scan_fail_closed: bool = True
+    sso_frontend_url: str = ""
+    sso_callback_base_url: str = ""
+    sso_state_ttl_minutes: int = 10
+    sso_exchange_ttl_seconds: int = 120
+    sso_http_timeout_seconds: int = 10
     redis_url: str = ""
     billing_enforcement: bool = True
     billing_provider: str = "disabled"

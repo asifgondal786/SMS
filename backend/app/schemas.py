@@ -187,6 +187,30 @@ class IpAllowlistUpdate(BaseModel):
     entries: list[str] = Field(default_factory=list, max_length=100)
 
 
+class SsoConfigUpdate(BaseModel):
+    enabled: bool = False
+    provider_label: str = Field(default="", max_length=120)
+    issuer: str = Field(default="", max_length=500)
+    client_id: str = Field(default="", max_length=255)
+    # None keeps the stored secret, an empty string clears it, any other value
+    # replaces it. The plain secret is never returned by the API.
+    client_secret: str | None = Field(default=None, max_length=1024)
+    scopes: str = Field(default="openid email profile", max_length=255)
+    allowed_domains: list[str] = Field(default_factory=list, max_length=50)
+    default_role: Literal[
+        "student", "teacher", "parent", "accountant", "receptionist"
+    ] = "student"
+    jit_provisioning: bool = False
+
+
+class SsoStartRequest(BaseModel):
+    login_hint: str | None = Field(default=None, max_length=255)
+
+
+class SsoExchangeRequest(BaseModel):
+    code: str = Field(min_length=10, max_length=256)
+
+
 class FeedbackSurveyCreate(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     description: str = Field(default="", max_length=2000)

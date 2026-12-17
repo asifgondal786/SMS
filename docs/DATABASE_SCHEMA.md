@@ -198,6 +198,19 @@ Core relationships:
   default `[]`); the allow-list is empty and inactive until an administrator
   enables it. Both columns are ORM-deferred with server defaults, so an
   installation at revision `022` still inserts and reads settings rows.
+- `tenant_sso_configs` (migration `024`) stores one row per tenant: `enabled`
+  (default false), `provider_label`, `issuer`, `client_id`,
+  `client_secret_encrypted` (Fernet ciphertext derived from `JWT_SECRET`),
+  `scopes` (default `openid email profile`), `allowed_domains_json` (JSON array,
+  default `[]`), `default_role` (default `student`, never `school_admin`),
+  `jit_provisioning` (default false), `updated_by` and `updated_at`.
+- `sso_login_states` (migration `024`) holds single-use sign-in requests:
+  hashed `state_hash` (unique), `nonce`, encrypted PKCE `code_verifier`,
+  `redirect_uri`, optional development-only `mock_email`, `expires_at` and
+  `used_at`.
+- `sso_exchange_codes` (migration `024`) holds hashed single-use codes that the
+  frontend exchanges for the API JWT: `tenant_id`, `user_id`, `code_hash`
+  (unique), `expires_at` and `used_at`.
 - `roles` holds the tenant's seeded system roles plus custom roles; `permissions`
   is the global permission-code catalogue, `role_permissions` maps codes to
   roles and `user_roles` assigns roles to tenant members (unique per

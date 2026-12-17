@@ -36,6 +36,10 @@ if desired):
 - `BILLING_CURRENCY` (optional; default `USD`)
 - `PLATFORM_ADMIN_EMAILS` (optional; comma-separated cross-tenant platform administrators; leave blank to keep the Platform control plane unavailable)
 - `TRUST_PROXY_HEADERS` (optional; default `false`; set `true` only behind a trusted proxy or managed edge so the IP allow-list sees the real client address)
+- `SSO_FRONTEND_URL` (optional; frontend origin where the OIDC callback redirects with `?sso_code`; defaults to the first `CORS_ORIGINS` entry)
+- `SSO_CALLBACK_BASE_URL` (optional; public API base URL used to build the OIDC `redirect_uri`; defaults to the request base URL)
+- `SSO_STATE_TTL_MINUTES` (optional; default `10`) and `SSO_EXCHANGE_TTL_SECONDS` (optional; default `120`; minimum 30)
+- `SSO_HTTP_TIMEOUT_SECONDS` (optional; default `10`; timeout for discovery, JWKS and token requests)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -137,6 +141,33 @@ database still at revision `022`. Until the migration runs, the feature reports
 working because the columns are ORM-deferred with server defaults and the
 settings insert only writes base columns.
 
+## School single sign-on (OIDC)
+
+Each school can configure one OIDC identity provider under Settings → Single
+sign-on (OIDC). The configuration stores the issuer, client ID, encrypted client
+secret, scopes, allowed email domains, default role and JIT toggle (off by
+default). Deploy code before running migration `024`: without the SSO tables the
+config endpoint reports `available: false`, `PUT` and start return `503` naming
+migration `024`, and every other route keeps working.
+
+- Register the API callback URL shown in the Settings panel
+  (`<API_BASE>/api/v1/auth/sso/callback`) with the identity provider. Set
+  `SSO_CALLBACK_BASE_URL` when the public API origin differs from the internal
+  request URL, and `SSO_FRONTEND_URL` when the frontend origin is not the first
+  `CORS_ORIGINS` entry.
+- The client secret is stored encrypted with a key derived from `JWT_SECRET`.
+  Rotating `JWT_SECRET` invalidates stored SSO client secrets; the administrator
+  must re-enter the secret after a rotation.
+- `mock://local` is accepted as the issuer only when `APP_ENV` is not
+  `production`; production rejects it so a test provider can never be enabled
+  there.
+- Sign-in itself is not blocked by the tenant IP allow-list (the flow is
+  pre-authentication); the issued JWT is still subject to the allow-list on
+  subsequent tenant requests.
+- Unknown email domains are always rejected. Users without a school membership
+  are rejected unless JIT provisioning is enabled, and JIT never assigns
+  `school_admin`.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
@@ -173,7 +204,7 @@ python -m alembic -c alembic.ini upgrade head
 python -m alembic -c alembic.ini heads
 ```
 
-The current head is `023`. Migration `004` adds `attendance_corrections` and
+The current head is `024`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -207,7 +238,9 @@ attachment malware scanner; migration `021` adds `assistant_action_proposals`
 for the human-approved chat-to-action queue; migration `022` adds
 `subscription_plans`, `tenant_subscriptions`, `billing_invoices` and
 `billing_events`; migration `023` adds `tenant_settings.ip_allowlist_enabled` and
-`ip_allowlist_json` for the school IP allow-list.
+`ip_allowlist_json` for the school IP allow-list; migration `024` adds
+`tenant_sso_configs`, `sso_login_states` and `sso_exchange_codes` for tenant
+OIDC single sign-on.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 
@@ -317,12 +350,14 @@ For the enterprise IP allow-list slice, the unauthenticated smoke is:
 ```powershell
 vercel curl https://<production-domain>/api/v1/health
 vercel curl https://<production-domain>/api/v1/security/ip-allowlist   # expect 401, not 404
+vercel curl https://<production-domain>/api/v1/security/sso            # expect 401, not 404
+vercel curl https://<production-domain>/api/v1/auth/sso/some-school    # expect 404 (school not found), not 500
 ```
 
 A `401` proves the route is deployed; a `404` means the API deployment is stale.
 Signed-in verification requires migration `023` (see the enterprise access
-control section above) and must be recorded as a production smoke entry in
-`docs/IMPLEMENTATION_STATUS.md`.
+control section above) and `024` for SSO, and must be recorded as a production
+smoke entry in `docs/IMPLEMENTATION_STATUS.md`.
 
 The school administrator endpoint `POST /api/v1/users` creates a teacher,
 parent, student, accountant, or receptionist in the administrator's active

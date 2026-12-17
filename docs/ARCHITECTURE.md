@@ -52,7 +52,7 @@ Platform routes (`/api/v1/platform/*`) use the authenticated user without requir
 
 ## Observability
 
-`backend/app/core/observability.py` keeps a bounded, lock-protected in-process registry and installs `MetricsMiddleware` last in `create_app`, so every request except the scrape endpoint is timed. Route labels come from the matched FastAPI route template (`GET /api/v1/students/{student_id}`), with a `MAX_ROUTES` guard and an `unmatched` bucket for unknown paths, so raw IDs, query strings, headers and bodies never enter the snapshot. `GET /api/v1/system/metrics` requires a platform administrator or active `school_admin` and reports service name, start time, uptime, request totals, in-flight requests, server-error count, p50/p95/p99 latency over the most recent 2,048 requests, and per-route counts/status classes/average latency. The registry is deliberately not a Prometheus replacement: counters reset with the process, the sample is bounded and multi-instance deployments must aggregate per-instance snapshots (for example by scraping each instance behind the load balancer). Enterprise identity/retention controls are delivered incrementally: tenant IP allow-listing is implemented (see the enterprise access control section), while SSO, SCIM and automated retention are still outstanding; existing RBAC, delegated permissions, audit records, rate limits and security headers remain the enforced controls.
+`backend/app/core/observability.py` keeps a bounded, lock-protected in-process registry and installs `MetricsMiddleware` last in `create_app`, so every request except the scrape endpoint is timed. Route labels come from the matched FastAPI route template (`GET /api/v1/students/{student_id}`), with a `MAX_ROUTES` guard and an `unmatched` bucket for unknown paths, so raw IDs, query strings, headers and bodies never enter the snapshot. `GET /api/v1/system/metrics` requires a platform administrator or active `school_admin` and reports service name, start time, uptime, request totals, in-flight requests, server-error count, p50/p95/p99 latency over the most recent 2,048 requests, and per-route counts/status classes/average latency. The registry is deliberately not a Prometheus replacement: counters reset with the process, the sample is bounded and multi-instance deployments must aggregate per-instance snapshots (for example by scraping each instance behind the load balancer). Enterprise identity/retention controls are delivered incrementally: tenant IP allow-listing and tenant OIDC single sign-on are implemented (see the enterprise access control section), while SCIM and automated retention are still outstanding; existing RBAC, delegated permissions, audit records, rate limits and security headers remain the enforced controls.
 
 ## Installable PWA
 
@@ -89,7 +89,43 @@ address. The columns are ORM-deferred with server defaults and the settings row
 insert only writes base columns, so a deployment that has not applied migration
 `023` keeps serving normally: enforcement treats the missing schema as "no
 policy", the policy endpoint reports `available: false` and updates return `503`.
-SSO, SCIM and automated retention remain the outstanding enterprise items.
+SSO is implemented as a second enterprise control (see the enterprise identity
+section). The remaining enterprise items are SCIM provisioning and automated
+retention/SIEM export.
+
+## Enterprise identity (OIDC single sign-on)
+
+`backend/app/core/sso.py` holds the provider-independent OIDC helpers and
+`backend/app/api/sso_routes.py` exposes the routes; tables live in
+`backend/app/models/sso_models.py` (migration `024`). Administrators manage one
+configuration per tenant through `GET`/`PUT /api/v1/security/sso`
+(`school.settings.update`): provider label, issuer, client ID, client secret,
+scopes, allowed email domains, default role (`student`, `teacher`, `parent`,
+`accountant` or `receptionist` — never `school_admin`) and a JIT provisioning
+toggle (off by default). The client secret is encrypted with Fernet using a key
+derived from `JWT_SECRET` and is only ever returned as `has_client_secret`.
+
+Sign-in is authorization-code + PKCE with a single-use state row and nonce:
+`POST /api/v1/auth/sso/{slug}/start` stores a hashed state, nonce and encrypted
+code verifier and returns the provider authorization URL;
+`GET /api/v1/auth/sso/callback` consumes the state, exchanges the code at the
+provider token endpoint, validates the ID token against the provider JWKS
+(asymmetric algorithms only, `iss`, `aud`, `exp`, `nonce`, `sub`), requires the
+email domain to be in the tenant's allowed list and resolves the user and active
+membership. Unknown users or memberships are rejected unless JIT is enabled; an
+inactive user or membership is never reactivated. The callback then issues a
+short-lived single-use exchange code and redirects to the frontend with
+`?sso_code=...` (or `?sso_error=<code>`); the frontend posts the code to
+`POST /api/v1/auth/sso/exchange` to receive the normal API JWT. Sign-ins and JIT
+provisioning are audited (`auth.sso_login`, `auth.sso_jit_provisioned`). A
+`mock://local` issuer is accepted only outside production so the flow can be
+exercised locally and in tests without an external provider.
+
+The frontend adds a school-slug SSO entry to the sign-in modal, consumes
+`?sso_code`/`?sso_error` on load (single-use, StrictMode-safe) and shows an
+admin SSO panel in Settings with Urdu/RTL labels. Before migration `024` is
+applied the SSO endpoints report `available: false` and refuse updates/start
+with `503`, while all existing routes keep working.
 
 ## Tenancy
 Shared database/schema with tenant_id on tenant-owned rows. All queries must scope to tenant. Production should add PostgreSQL Row-Level Security, composite tenant-aware foreign keys and automated isolation tests.

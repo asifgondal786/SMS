@@ -33,7 +33,7 @@ instructions and the full pending list live in `docs/HANDOVER.md`.
   - [x] Installable PWA shell (offline app shell; Web Push/background sync
     pending)
   - [x] Tenant IP allow-list (migration `023`; production migration pending)
-  - [ ] OIDC/SAML single sign-on
+  - [x] OIDC single sign-on (migration `024`; production migration pending; SAML not implemented)
   - [ ] SCIM 2.0 provisioning
   - [ ] Automated retention/deletion policies and SIEM export
 

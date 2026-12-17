@@ -65,6 +65,19 @@
   address is the socket peer unless `TRUST_PROXY_HEADERS=true` is set behind a
   trusted proxy/edge, because those headers are spoofable when clients connect
   directly.
+- Tenant OIDC single sign-on (off by default): authorization-code + PKCE flow
+  with a single-use hashed state row and nonce; ID tokens are verified against
+  the provider JWKS using asymmetric algorithms only (`iss`, `aud`, `exp`,
+  `nonce`, `sub`). Allowed email domains are mandatory, unknown users and
+  memberships are rejected unless JIT provisioning is explicitly enabled, and
+  JIT can never assign `school_admin`. The client secret is encrypted with
+  Fernet using a key derived from `JWT_SECRET` and is never returned or audited;
+  rotating `JWT_SECRET` requires re-entering stored SSO secrets. The callback
+  issues a short-lived single-use exchange code that the frontend trades for the
+  normal JWT. Failures redirect with safe codes; sign-ins and JIT provisioning
+  are audited. `mock://local` is accepted only outside production, and a
+  pre-migration database reports `available: false` without affecting other
+  routes. SAML is not implemented.
 
 ## Remaining before production hardening is complete
 
@@ -88,6 +101,7 @@
 - Implement backup encryption, retention and restore drills.
 - Establish student-data retention, guardian consent and deletion workflows
   (enterprise retention automation is pending).
-- Add SSO (OIDC/SAML) and SCIM provisioning for enterprise identity management.
+- Add SAML and SCIM provisioning for enterprise identity management (OIDC
+  single sign-on is implemented).
 - Do not allow LLMs direct database access; execute typed tools through
   authorized services.

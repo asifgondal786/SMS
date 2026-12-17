@@ -24,6 +24,24 @@ const complaintTransitions = {
 };
 const suggestionStatuses = ['under_review', 'planned', 'in_progress', 'implemented', 'declined'];
 const manageableRoles = ['teacher', 'parent', 'student', 'accountant', 'receptionist'];
+const ssoErrorMessages = {
+  provider_error: 'The identity provider cancelled or rejected the sign-in.',
+  invalid_request: 'The single sign-on response was incomplete.',
+  invalid_state: 'The single sign-on request expired or was already used. Please try again.',
+  school_unavailable: 'This school is not available.',
+  sso_disabled: 'Single sign-on is not enabled for this school.',
+  domain_not_allowed: 'This email domain is not allowed for school single sign-on.',
+  not_provisioned: 'No account exists for this email. Contact your school administrator.',
+  membership_inactive: 'Your school membership is not active.',
+  user_inactive: 'Your account is inactive.',
+  email_unverified: 'The identity provider has not verified this email address.',
+  missing_email: 'The identity provider did not share an email address.',
+  invalid_nonce: 'The sign-in response could not be verified. Please try again.',
+  invalid_id_token: 'The sign-in response could not be verified.',
+  discovery_failed: 'The identity provider could not be reached.',
+  token_exchange_failed: 'The identity provider could not complete the sign-in.',
+  sso_error: 'Single sign-on failed. Please try again or contact your school administrator.',
+};
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
   ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog],
@@ -432,6 +450,13 @@ export default function App() {
   const [ipBusy, setIpBusy] = useState(false);
   const [ipError, setIpError] = useState('');
   const [ipNotice, setIpNotice] = useState('');
+  const [ssoPolicy, setSsoPolicy] = useState(null);
+  const [ssoDraft, setSsoDraft] = useState({enabled: false, provider_label: '', issuer: '', client_id: '', client_secret: '', scopes: 'openid email profile', allowed_domains: '', default_role: 'student', jit_provisioning: false, clear_secret: false});
+  const [ssoBusy, setSsoBusy] = useState(false);
+  const [ssoError, setSsoError] = useState('');
+  const [ssoNotice, setSsoNotice] = useState('');
+  const [ssoSlug, setSsoSlug] = useState('');
+  const [ssoLoginError, setSsoLoginError] = useState('');
   const [roles, setRoles] = useState([]);
   const [rolePermissionCodes, setRolePermissionCodes] = useState([]);
   const [roleEdits, setRoleEdits] = useState({});
@@ -445,6 +470,7 @@ export default function App() {
   const [roleError, setRoleError] = useState('');
   const [roleNotice, setRoleNotice] = useState('');
   const loginEmailRef = useRef(null);
+  const ssoHandledRef = useRef(false);
 
   useEffect(() => {
     const isRtl = lang === 'UR';
@@ -492,6 +518,43 @@ export default function App() {
     }     catch { setToken(''); sessionStorage.removeItem('us_token'); }
   }
   useEffect(() => { refresh(); }, [token]);
+  useEffect(() => {
+    if (ssoHandledRef.current) return;
+    const params = new URLSearchParams(window.location.search);
+    const ssoCode = params.get('sso_code');
+    const ssoError = params.get('sso_error');
+    if (!ssoCode && !ssoError) return;
+    // The exchange code is single use, so consume it exactly once even when
+    // React StrictMode double-invokes effects in development.
+    ssoHandledRef.current = true;
+    params.delete('sso_code');
+    params.delete('sso_error');
+    const rest = params.toString();
+    window.history.replaceState({}, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+    if (ssoError) {
+      setSsoLoginError(ssoErrorMessages[ssoError] || ssoErrorMessages.sso_error);
+      setAuthMode('login');
+      setShowLogin(true);
+      return;
+    }
+    (async () => {
+      setAuthBusy(true);
+      try {
+        const res = await fetch(`${API}/api/v1/auth/sso/exchange`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: ssoCode})});
+        const data = await res.json().catch(() => ({detail: 'Request failed'}));
+        if (!res.ok) throw new Error(data.detail || 'Single sign-on failed');
+        sessionStorage.setItem('us_token', data.access_token);
+        setToken(data.access_token);
+        setShowLogin(false);
+      } catch (error) {
+        setSsoLoginError(error.message);
+        setAuthMode('login');
+        setShowLogin(true);
+      } finally {
+        setAuthBusy(false);
+      }
+    })();
+  }, []);
   useEffect(() => {
     if (!token || !me?.role) return;
     if (active !== 'Settings') {
@@ -2908,6 +2971,11 @@ export default function App() {
         } catch (error) {
           setIpError(error.message);
         }
+        try {
+          applySsoPolicy(await request('/api/v1/security/sso'));
+        } catch (error) {
+          setSsoError(error.message);
+        }
       }
     } catch (error) {
       setSettingsError(error.message);
@@ -2942,6 +3010,67 @@ export default function App() {
       setIpError(error.message);
     } finally {
       setIpBusy(false);
+    }
+  }
+  function applySsoPolicy(policy) {
+    setSsoPolicy(policy);
+    setSsoDraft({
+      enabled: Boolean(policy.enabled),
+      provider_label: policy.provider_label || '',
+      issuer: policy.issuer || '',
+      client_id: policy.client_id || '',
+      client_secret: '',
+      scopes: policy.scopes || 'openid email profile',
+      allowed_domains: (policy.allowed_domains || []).join('\n'),
+      default_role: policy.default_role || 'student',
+      jit_provisioning: Boolean(policy.jit_provisioning),
+      clear_secret: false,
+    });
+  }
+  async function saveSso(event) {
+    event.preventDefault();
+    setSsoBusy(true);
+    setSsoError('');
+    setSsoNotice('');
+    try {
+      const body = {
+        enabled: ssoDraft.enabled,
+        provider_label: ssoDraft.provider_label.trim(),
+        issuer: ssoDraft.issuer.trim(),
+        client_id: ssoDraft.client_id.trim(),
+        scopes: ssoDraft.scopes.trim(),
+        allowed_domains: ssoDraft.allowed_domains.split(/[\n,]+/).map(value => value.trim()).filter(Boolean),
+        default_role: ssoDraft.default_role,
+        jit_provisioning: ssoDraft.jit_provisioning,
+      };
+      if (ssoDraft.clear_secret) body.client_secret = '';
+      else if (ssoDraft.client_secret.trim()) body.client_secret = ssoDraft.client_secret.trim();
+      const data = await request('/api/v1/security/sso', {method: 'PUT', body: JSON.stringify(body)});
+      applySsoPolicy(data);
+      setSsoNotice(t('Single sign-on settings saved.'));
+    } catch (error) {
+      setSsoError(error.message);
+    } finally {
+      setSsoBusy(false);
+    }
+  }
+  async function startSso() {
+    const slug = ssoSlug.trim().toLowerCase();
+    if (!slug) { setSsoLoginError(t('Enter your school slug to continue with single sign-on.')); return; }
+    setAuthBusy(true);
+    setSsoLoginError('');
+    try {
+      const res = await fetch(`${API}/api/v1/auth/sso/${encodeURIComponent(slug)}/start`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({login_hint: email.trim() || null}),
+      });
+      const data = await res.json().catch(() => ({detail: 'Request failed'}));
+      if (!res.ok) throw new Error(data.detail || t('Single sign-on is unavailable'));
+      window.location.href = data.authorization_url;
+    } catch (error) {
+      setSsoLoginError(error.message);
+      setAuthBusy(false);
     }
   }
   async function saveSettings(event) {
@@ -3034,6 +3163,7 @@ export default function App() {
     setAuthNewPassword('');
     setAuthMessage('');
     setAuthError('');
+    setSsoLoginError('');
     setAuthDevToken('');
     setShowLogin(true);
   }
@@ -3912,6 +4042,29 @@ export default function App() {
                 <button className="primary" disabled={ipBusy||ipPolicy?.available===false}>{ipBusy?t('Saving…'):t('Save IP allow-list')}</button>
               </form>
             </div>}
+            {me?.role==='school_admin'&&<div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Single sign-on (OIDC)')}</h3><p>{t('Let members sign in through your school identity provider. Disabled by default.')}</p></div></div>
+              {ssoError&&<div className="attendance-alert error" role="alert">{ssoError}</div>}
+              {ssoNotice&&<div className="attendance-alert success" role="status">{ssoNotice}</div>}
+              {ssoPolicy?.available===false&&<div className="attendance-alert error" role="status">{t('Single sign-on is unavailable until database migration 024 is applied.')}</div>}
+              <form className="academic-form" onSubmit={saveSso}>
+                <label className="checkbox-field"><input type="checkbox" checked={ssoDraft.enabled} onChange={event=>setSsoDraft({...ssoDraft, enabled:event.target.checked})} disabled={ssoBusy||ssoPolicy?.available===false}/> {t('Enable single sign-on')}</label>
+                <label>{t('Provider label')}<input value={ssoDraft.provider_label} onChange={event=>setSsoDraft({...ssoDraft, provider_label:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false} placeholder="Google Workspace / Microsoft Entra" maxLength={120}/></label>
+                <label>{t('Issuer URL')}<input value={ssoDraft.issuer} onChange={event=>setSsoDraft({...ssoDraft, issuer:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false} placeholder="https://accounts.example.com" maxLength={500}/></label>
+                <label>{t('Client ID')}<input value={ssoDraft.client_id} onChange={event=>setSsoDraft({...ssoDraft, client_id:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false} maxLength={255}/></label>
+                <label>{t('Client secret')}<input type="password" autoComplete="new-password" value={ssoDraft.client_secret} onChange={event=>setSsoDraft({...ssoDraft, client_secret:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false||ssoDraft.clear_secret} placeholder={ssoPolicy?.has_client_secret?t('Stored secret — leave blank to keep'):''} maxLength={1024}/></label>
+                {ssoPolicy?.has_client_secret&&<label className="checkbox-field"><input type="checkbox" checked={ssoDraft.clear_secret} onChange={event=>setSsoDraft({...ssoDraft, clear_secret:event.target.checked})} disabled={ssoBusy||ssoPolicy?.available===false}/> {t('Clear stored client secret')}</label>}
+                <p className="form-hint">{t('The client secret is stored encrypted and never shown again.')}</p>
+                <label>{t('Scopes')}<input value={ssoDraft.scopes} onChange={event=>setSsoDraft({...ssoDraft, scopes:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false} maxLength={255}/></label>
+                <label className="wide">{t('Allowed email domains')}<textarea rows={3} value={ssoDraft.allowed_domains} onChange={event=>setSsoDraft({...ssoDraft, allowed_domains:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false} placeholder={"school.edu.pk\nexample.org"}/></label>
+                <p className="form-hint">{t('One domain per line. Sign-in is rejected for email addresses outside these domains.')}</p>
+                <label>{t('Default role for new users')}<select value={ssoDraft.default_role} onChange={event=>setSsoDraft({...ssoDraft, default_role:event.target.value})} disabled={ssoBusy||ssoPolicy?.available===false}>{(ssoPolicy?.allowed_roles||['student','teacher','parent','accountant','receptionist']).map(role=><option key={role} value={role}>{t(role)}</option>)}</select></label>
+                <label className="checkbox-field"><input type="checkbox" checked={ssoDraft.jit_provisioning} onChange={event=>setSsoDraft({...ssoDraft, jit_provisioning:event.target.checked})} disabled={ssoBusy||ssoPolicy?.available===false}/> {t('Create accounts automatically on first sign-in (JIT provisioning)')}</label>
+                <p className="form-hint">{t('Redirect URI to register with your identity provider:')} <code>{ssoPolicy?.callback_url||''}</code></p>
+                {ssoPolicy?.mock_provider_allowed&&<p className="form-hint">{t('Use issuer mock://local outside production to test the flow without an identity provider.')}</p>}
+                <button className="primary" disabled={ssoBusy||ssoPolicy?.available===false}>{ssoBusy?t('Saving…'):t('Save single sign-on')}</button>
+              </form>
+            </div>}
           </>}
         </section>}
         {active==='Homework'&&<section className="panel academic-panel">
@@ -4592,10 +4745,11 @@ export default function App() {
       </div>
     </main>
     {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={authMode==='login'?login:authMode==='reset'?confirmPasswordReset:authMode==='verify'?confirmEmailVerification:event=>event.preventDefault()}><button type="button" className="modal-close" aria-label={t('Close sign in dialog')} onClick={()=>setShowLogin(false)}>×</button><div className="brand-icon" aria-hidden="true"><School/></div>
-      {authMode==='login'&&<><h2 id="login-title">{t('Welcome back')}</h2><p>{t('Sign in to your school workspace.')}</p><label htmlFor="login-email">{t('Email')}</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">{t('Password')}</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">{t('Sign in')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('forgot')}>{t('Forgot password?')}</button><button type="button" className="text-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div><small>{t('First-time setup: register an administrator using the backend API documentation.')}</small></>}
+      {authMode==='login'&&<><h2 id="login-title">{t('Welcome back')}</h2><p>{t('Sign in to your school workspace.')}</p><label htmlFor="login-email">{t('Email')}</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">{t('Password')}</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">{t('Sign in')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('forgot')}>{t('Forgot password?')}</button><button type="button" className="text-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div><div className="login-sso"><label htmlFor="login-sso-slug">{t('School slug')}</label><input id="login-sso-slug" value={ssoSlug} onChange={e=>setSsoSlug(e.target.value)} autoComplete="organization" placeholder="my-school"/><button className="outline-btn full" type="button" onClick={startSso} disabled={authBusy}>{authBusy?t('Redirecting…'):t('Continue with single sign-on')}</button></div><small>{t('First-time setup: register an administrator using the backend API documentation.')}</small></>}
       {authMode==='forgot'&&<><h2 id="login-title">{t('Reset password')}</h2><p>{t('Enter your account email and we will send a reset code.')}</p><label htmlFor="reset-email">{t('Email')}</label><input id="reset-email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestPasswordReset} disabled={authBusy}>{authBusy?t('Sending…'):t('Send reset code')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
       {authMode==='reset'&&<><h2 id="login-title">{t('Choose a new password')}</h2><p>{t('Paste the reset code and set a new password.')}</p><label htmlFor="reset-code">{t('Reset code')}</label><input id="reset-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><label htmlFor="reset-password">{t('New password')}</label><input id="reset-password" type="password" autoComplete="new-password" required minLength={10} value={authNewPassword} onChange={e=>setAuthNewPassword(e.target.value)}/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Updating…'):t('Update password')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button><button type="button" className="text-btn" onClick={requestPasswordReset} disabled={authBusy}>{t('Resend code')}</button></div></>}
       {authMode==='verify'&&<><h2 id="login-title">{t('Verify your email')}</h2><p>{t('Send a verification code, then paste it below.')}</p><label htmlFor="verify-email">{t('Email')}</label><input id="verify-email" type="email" autoComplete="email" required value={me?.email||email} readOnly={!!me?.email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestEmailVerification} disabled={authBusy}>{authBusy?t('Sending…'):t('Send verification code')}</button><label htmlFor="verify-code">{t('Verification code')}</label><input id="verify-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Verifying…'):t('Verify email')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
+      {ssoLoginError&&<div className="attendance-alert error" role="alert">{t(ssoLoginError)}</div>}
       {authError&&<div className="attendance-alert error" role="alert">{authError}</div>}
       {authMessage&&<div className="attendance-alert success" role="status">{authMessage}</div>}
       {authDevToken&&<small>Development code: <code>{authDevToken}</code></small>}

@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 148 tests:
+The current suite contains 154 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -167,8 +167,20 @@ The current suite contains 148 tests:
   disable the policy, tenant isolation, audit rows, the WebSocket IP helper
   (peer address, trusted forwarded address, IPv6 miss), and the pre-migration
   compatibility path (`available: false`, settings still `200`, update `503`).
+- `test_sso.py` — tenant OIDC single sign-on: default configuration and
+  administrator-only read/update (`403` for teachers), issuer/domain/secret/role
+  validation (including `school_admin` rejection and mock/http rejection in
+  production), encrypted secret storage with no secret in responses, tenant
+  isolation, the mock-provider end-to-end flow (start → callback → exchange →
+  `/auth/me`, single-use state and exchange-code replay rejection, JIT
+  provisioning and audit rows), domain rejection, JIT-off rejection for unknown
+  users, inactive-membership rejection, existing-member sign-in, real OIDC ID
+  token validation (JWKS signature, `iss`, `aud`, `exp`, `nonce`, `alg: none`,
+  bad signature, unverified/missing email), expired/unknown state and provider
+  errors, and the pre-migration compatibility path (`available: false`, update
+  and start `503` naming migration `024`).
 
-Manual school IP allow-list QA is described below.
+Manual school IP allow-list and OIDC SSO QA are described below.
 
 Operator CLI and scripts are smoke-tested manually:
 
@@ -255,6 +267,30 @@ endpoint (`403`), and a second tenant must stay unaffected. Urdu/RTL and a clean
 console are required. Compatibility path: against a database at revision `022`
 the Settings panel shows `available: false` with the form disabled, every other
 Settings field still works, and `PUT /security/ip-allowlist` returns `503`.
+
+School OIDC SSO QA is manual (mock provider outside production, or a real
+provider with the callback URL registered):
+
+- Start the API with `APP_ENV=development`, apply migration `024`, sign in as a
+  school administrator and open Settings → Single sign-on (OIDC). Confirm the
+  panel is disabled by default, shows the callback URL, and that the mock hint
+  appears only outside production. Save the mock configuration (`mock://local`,
+  domain `example.com`, default role `teacher`, JIT on) and confirm the success
+  notice and that the client secret is never displayed after saving.
+- Sign out, open Sign in, enter a school slug and email, and choose Continue
+  with single sign-on. The browser must return to the frontend with the code
+  exchanged, the signed-in user must show the provisioned role, the `sso_code`
+  query parameter must be gone, and the console must be clean. Replaying the
+  callback URL must redirect with `sso_error=invalid_state`; an email outside
+  the allowed domains must redirect with `sso_error=domain_not_allowed`; with
+  JIT off an unknown email must redirect with `sso_error=not_provisioned`.
+  Disabling SSO must make start return `404`.
+- Teachers and other roles must not see the panel or call `GET`/`PUT
+  /api/v1/security/sso` (`403`). A second tenant must be unaffected. In
+  production the mock issuer must be rejected with `422`.
+- Compatibility path: against a database at revision `023` the panel shows
+  `available: false` with the form disabled, `PUT /security/sso` and start
+  return `503` naming migration `024`, and every other screen keeps working.
 
 PWA QA is manual and uses the production build, never the Vite dev server
 (development intentionally registers no worker):

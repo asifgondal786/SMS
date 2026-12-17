@@ -16,6 +16,7 @@ from app.core.http_hardening import (
 )
 from app.database import Base, SessionLocal, engine
 from app.models import models  # noqa: F401
+from app.models import sso_models  # noqa: F401
 from app.modules import upgrade_models  # noqa: F401
 from app.core.observability import MetricsMiddleware
 from app.api.routes import (
@@ -23,6 +24,7 @@ from app.api.routes import (
     start_chat_backplane,
     stop_chat_backplane,
 )
+from app.api.sso_routes import router as sso_router
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +71,7 @@ def create_app(app_env: str | None = None) -> FastAPI:
     application.add_middleware(RequestIDMiddleware)
     application.add_middleware(MetricsMiddleware)
     application.include_router(router)
+    application.include_router(sso_router)
 
     @application.exception_handler(Exception)
     async def unhandled_exception(request: Request, exc: Exception):
