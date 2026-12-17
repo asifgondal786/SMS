@@ -1460,6 +1460,23 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   by the school; production Supabase remains at revision `022` until migrations
   `023` and `024` are applied there (commands in `docs/DEPLOYMENT.md`).
 
+### Production smoke - 2026-12-17 (OIDC SSO)
+
+- The push `3caf7d4` auto-deployed the Git-connected Vercel frontend, which now
+  serves bundle `assets/index-23g8Iise.js`; the bundle contains the SSO login
+  entry, Settings SSO panel and `/auth/sso/exchange` call.
+- The API project serves the new routes: unauthenticated
+  `GET /api/v1/security/sso` returns `401` (not `404`), `GET
+  /api/v1/auth/sso/some-school` returns `404` (school not found, not `500`),
+  `/api/v1/security/ip-allowlist` and `/api/v1/settings` still return `401`,
+  and `/api/v1/health` returns `200`.
+- The production database is still at revision `022`, so the compatibility path
+  is active there: the SSO config reports `available: false` and updates/start
+  return `503` naming migration `024` until migrations `023` and `024` are
+  applied in Supabase. Signed-in verification of the allow-list and SSO panels
+  is pending those migrations and, for a real provider, the school's OIDC
+  details and `SSO_FRONTEND_URL`.
+
 ### Production smoke - 2026-12-16 (IP allow-list)
 
 - The push `89ab289` auto-deployed the Git-connected Vercel frontend, which now
