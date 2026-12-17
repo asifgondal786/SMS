@@ -56,6 +56,10 @@
       "destination": "/api/index.py?path=/api/:path*"
     },
     {
+      "source": "/scim/v2/:path*",
+      "destination": "/api/index.py?path=/scim/v2/:path*"
+    },
+    {
       "source": "/:path*",
       "destination": "/index.html"
     }

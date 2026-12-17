@@ -185,6 +185,11 @@ working.
   and `/scim/v2/Groups` with `Authorization: Bearer <token>` and
   `application/scim+json`. SCIM requests are also subject to the school IP
   allow-list when it is enabled.
+- On Vercel, `vercel.json` rewrites `/scim/v2/*` to the Python function
+  (`/api/index.py?path=/scim/v2/*`); in the self-hosted stack, nginx
+  (`frontend/nginx.conf`) proxies `/scim/` to the backend service. Any other
+  reverse proxy must forward `/scim/` to the API as well, otherwise the SPA
+  fallback answers instead.
 - SCIM users map to school memberships with allowed roles `student`, `teacher`,
   `parent`, `accountant` and `receptionist` (default `student`); `school_admin`
   can never be assigned through SCIM. Deactivation (`active: false` or

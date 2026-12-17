@@ -1527,6 +1527,9 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   and creation time; Revoke confirms and returns to Disabled with no token
   prefix; switching to Urdu renders the SCIM panel in RTL with translated
   labels; **0 console errors** throughout.
+- Deployment routing: `vercel.json` rewrites `/scim/v2/*` to the Python
+  function alongside `/api/*`, and `frontend/nginx.conf` proxies `/scim/` to the
+  backend for the self-hosted stack (otherwise the SPA fallback would answer).
 - Known limitations: SCIM supports one simple filter expression per request,
   no bulk/sort/etag, and never hard-deletes users, groups with members or
   history; SAML is not implemented; production Supabase remains at revision

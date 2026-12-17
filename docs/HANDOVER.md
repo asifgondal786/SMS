@@ -539,7 +539,7 @@ production migration `025` and a school's identity provider configuration
 | `frontend/src/App.jsx` | Main SPA (views, state, API calls) |
 | `frontend/src/i18n.js`, `frontend/scripts/check-i18n.mjs` | Urdu dictionary and literal check |
 | `frontend/public/` | Manifest, service worker, icons |
-| `frontend/nginx.conf`, `vercel.json` | Hosting headers and SPA rewrites |
+| `frontend/nginx.conf`, `vercel.json` | Hosting headers, `/scim/` proxy/rewrite and SPA rewrites |
 | `scripts/selfhost/` | Installer/update tooling |
 | `docker-compose.selfhost.yml` | Production compose stack |
 | `docs/` | All project documentation (this file is the entry point) |
