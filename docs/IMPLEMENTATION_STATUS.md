@@ -1535,3 +1535,29 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   history; SAML is not implemented; production Supabase remains at revision
   `022` until migrations `023`, `024` and `025` are applied there (commands in
   `docs/DEPLOYMENT.md`).
+
+### Production smoke - 2026-12-17 (SCIM 2.0 provisioning)
+
+- The pushes `d57fcf8` (SCIM slice) and `050f388` (route `/scim/v2` to the API
+  on Vercel and nginx) auto-deployed. The production frontend serves bundle
+  `assets/index-CaO8A84P.js`, which contains the SCIM panel strings
+  (`SCIM 2.0 provisioning`, `Generate SCIM token`, `Rotate SCIM token`,
+  `Revoke SCIM token`) and the `/api/v1/security/scim/token` call.
+- The API project serves the new admin route: unauthenticated
+  `GET /api/v1/security/scim` returns `401 application/json`;
+  `/api/v1/security/sso`, `/api/v1/settings` still return `401` and
+  `/api/v1/health` returns `200`.
+- `/scim/v2/Users` and `/scim/v2/ServiceProviderConfig` now reach the API
+  function instead of the SPA fallback: without a token they return
+  `401 application/scim+json` with the standard SCIM Error schema
+  (`schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"]`,
+  `detail: "A SCIM bearer token is required"`). With a dummy bearer token they
+  return `503 application/scim+json` with detail
+  `SCIM provisioning is unavailable until database migration 025 is applied`,
+  confirming the deploy-safe compatibility path is active because the production
+  database is still at revision `022`.
+- Signed-in verification of the SCIM panel (token generation, Users/Groups
+  provisioning, rotation/revocation) remains pending migrations `023`, `024` and
+  `025` in Supabase and the school's identity provider configuration. The
+  allow-list and OIDC SSO production verification remains pending those
+  migrations as well.

@@ -246,7 +246,7 @@ Current numbers: **162 backend tests passing**, frontend build passing,
 | --- | --- |
 | Frontend (Vercel) | `https://unified-school-sohaibahmedgondal-4578.vercel.app` |
 | API (Vercel) | `https://unified-school-two.vercel.app` |
-| Production frontend bundle at handover | `assets/index-23g8Iise.js` (pre-SCIM build; update after the SCIM deploy) |
+| Production frontend bundle at handover | `assets/index-CaO8A84P.js` (includes the SCIM panel) |
 | Supabase project ref | `lzfeguvzajqttqzqzrrv` |
 | Production DB revision | `022` (migrations `023`, `024` and `025` pending) |
 | Local CI | GitHub Actions `ci.yml`: backend pytest, frontend i18n + build |
@@ -276,6 +276,8 @@ production; verify after every push (health, bundle hash, key routes).
 
 | Commit | Summary |
 | --- | --- |
+| `050f388` | fix: route `/scim/v2` to the API on Vercel and nginx |
+| `d57fcf8` | feat: add tenant SCIM 2.0 provisioning with deploy-safe migration guard |
 | `415b2b4` | docs: record OIDC SSO production smoke |
 | `3caf7d4` | feat: add tenant OIDC SSO with deploy-safe migration guard |
 | `05bd2b3` | docs: describe enterprise controls as incremental |
