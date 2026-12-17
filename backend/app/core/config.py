@@ -46,6 +46,7 @@ class Settings(BaseSettings):
     sso_state_ttl_minutes: int = 10
     sso_exchange_ttl_seconds: int = 120
     sso_http_timeout_seconds: int = 10
+    scim_base_url: str = ""
     redis_url: str = ""
     billing_enforcement: bool = True
     billing_provider: str = "disabled"

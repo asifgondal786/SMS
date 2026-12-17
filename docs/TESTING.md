@@ -10,7 +10,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-The current suite contains 154 tests:
+The current suite contains 162 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -179,8 +179,21 @@ The current suite contains 154 tests:
   bad signature, unverified/missing email), expired/unknown state and provider
   errors, and the pre-migration compatibility path (`available: false`, update
   and start `503` naming migration `024`).
+- `test_scim.py` — tenant SCIM 2.0 provisioning: administrator token lifecycle
+  (one-time plaintext, hashed storage, rotation, revocation, audit, teacher
+  `403`), SCIM bearer authentication and Error responses, ServiceProviderConfig,
+  cross-tenant isolation, Users create/filter/pagination (role extension and
+  `roles[0]`, default `student`, `school_admin` rejection, duplicate `409`,
+  plan-limit `402`), PATCH/PUT/DELETE rules (deactivate, reactivate,
+  name/email/role changes, school-admin role protection, invalid paths/operations,
+  DELETE deactivates without hard-delete), guardian links (verified links,
+  revocation without deletion, cross-tenant rejection), Groups mapped to roles
+  (filters, pagination, member add/remove/replace, rename, empty-only delete,
+  system-role and `school_admin` protections), IP allow-list enforcement on SCIM
+  (`403` SCIM error) and the pre-migration compatibility path
+  (`available: false`, admin writes and SCIM calls `503` naming migration `025`).
 
-Manual school IP allow-list and OIDC SSO QA are described below.
+Manual school IP allow-list, OIDC SSO and SCIM QA are described below.
 
 Operator CLI and scripts are smoke-tested manually:
 
@@ -291,6 +304,34 @@ provider with the callback URL registered):
 - Compatibility path: against a database at revision `023` the panel shows
   `available: false` with the form disabled, `PUT /security/sso` and start
   return `503` naming migration `024`, and every other screen keeps working.
+
+School SCIM 2.0 QA is manual and uses the SCIM panel plus an API client (or an
+identity provider):
+
+- Apply migration `025`, sign in as a school administrator and open
+  Settings → SCIM 2.0 provisioning. Confirm the base URL is shown, the status is
+  Disabled and no token is configured. Generate a token: confirm it starts with
+  `scim_`, is shown exactly once, the status switches to Enabled, the prefix and
+  creation time appear, and reloading the page never shows the token again.
+- Call `GET /scim/v2/ServiceProviderConfig`, `POST /scim/v2/Users` (for example a
+  teacher or parent), `GET /scim/v2/Users?filter=userName eq "..."`,
+  `PATCH /scim/v2/Users/{id}` to deactivate/reactivate, `POST /scim/v2/Groups`
+  with members, PATCH member add/remove, and `DELETE` the emptied group. Confirm
+  `application/scim+json` responses, the standard Error schema for bad tokens
+  (`401`), duplicates (`409`) and invalid filters (`400`), and that `DELETE` on a
+  user deactivates rather than removes it.
+- Confirm a `school_admin` role or group change is rejected, that a non-empty
+  group cannot be deleted (`409`), that a second tenant's token cannot see or
+  modify the first tenant's users/groups, and that the SCIM token cannot assign
+  `school_admin`. With the school IP allow-list enabled, a blocked address must
+  receive a `403` SCIM error.
+- Rotate the token and confirm the old token fails with `401` while the new one
+  works; revoke it and confirm all SCIM calls return `401` and the panel returns
+  to Disabled. Confirm SCIM panel labels in Urdu/RTL and a clean console.
+- Compatibility path: against a database at revision `024` the panel shows
+  `available: false` with controls disabled, `POST`/`DELETE /security/scim/token`
+  and every SCIM call return `503` naming migration `025`, and every other
+  screen keeps working.
 
 PWA QA is manual and uses the production build, never the Vite dev server
 (development intentionally registers no worker):

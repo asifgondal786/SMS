@@ -40,6 +40,7 @@ if desired):
 - `SSO_CALLBACK_BASE_URL` (optional; public API base URL used to build the OIDC `redirect_uri`; defaults to the request base URL)
 - `SSO_STATE_TTL_MINUTES` (optional; default `10`) and `SSO_EXCHANGE_TTL_SECONDS` (optional; default `120`; minimum 30)
 - `SSO_HTTP_TIMEOUT_SECONDS` (optional; default `10`; timeout for discovery, JWKS and token requests)
+- `SCIM_BASE_URL` (optional; public API base URL used to build SCIM resource `meta.location` and `$ref` links; defaults to the request base URL)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -168,6 +169,34 @@ migration `024`, and every other route keeps working.
   are rejected unless JIT provisioning is enabled, and JIT never assigns
   `school_admin`.
 
+## School SCIM 2.0 provisioning
+
+Each school can generate one SCIM bearer token under Settings → SCIM 2.0
+provisioning. The token is shown once, stored only as a SHA-256 digest in
+`tenant_scim_configs`, and can be rotated or revoked from the same panel. The
+base URL shown in the panel is `<API_BASE>/scim/v2`; set `SCIM_BASE_URL` when
+the public API origin differs from the request base URL so resource links point
+at the right host. Deploy code before running migration `025`: without the
+table, the config endpoint reports `available: false`, admin token writes and
+SCIM calls return `503` naming migration `025`, and every other route keeps
+working.
+
+- Identity providers call `/scim/v2/ServiceProviderConfig`, `/scim/v2/Users`
+  and `/scim/v2/Groups` with `Authorization: Bearer <token>` and
+  `application/scim+json`. SCIM requests are also subject to the school IP
+  allow-list when it is enabled.
+- SCIM users map to school memberships with allowed roles `student`, `teacher`,
+  `parent`, `accountant` and `receptionist` (default `student`); `school_admin`
+  can never be assigned through SCIM. Deactivation (`active: false` or
+  `DELETE`) sets the membership status to `inactive` and never hard-deletes
+  users or history. Parent accounts can link students through the guardian
+  extension; removed links are revoked.
+- SCIM groups map to school roles and role assignments. System roles cannot be
+  renamed or deleted, the `school_admin` group is read-only, and a custom group
+  can only be deleted after its members are removed.
+- Rotating or revoking the token takes effect immediately; update the identity
+  provider with the new token after rotation.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
@@ -204,7 +233,7 @@ python -m alembic -c alembic.ini upgrade head
 python -m alembic -c alembic.ini heads
 ```
 
-The current head is `024`. Migration `004` adds `attendance_corrections` and
+The current head is `025`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -240,7 +269,8 @@ for the human-approved chat-to-action queue; migration `022` adds
 `billing_events`; migration `023` adds `tenant_settings.ip_allowlist_enabled` and
 `ip_allowlist_json` for the school IP allow-list; migration `024` adds
 `tenant_sso_configs`, `sso_login_states` and `sso_exchange_codes` for tenant
-OIDC single sign-on.
+OIDC single sign-on; migration `025` adds `tenant_scim_configs` for tenant SCIM
+2.0 provisioning tokens.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
 

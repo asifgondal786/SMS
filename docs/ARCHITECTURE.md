@@ -52,7 +52,7 @@ Platform routes (`/api/v1/platform/*`) use the authenticated user without requir
 
 ## Observability
 
-`backend/app/core/observability.py` keeps a bounded, lock-protected in-process registry and installs `MetricsMiddleware` last in `create_app`, so every request except the scrape endpoint is timed. Route labels come from the matched FastAPI route template (`GET /api/v1/students/{student_id}`), with a `MAX_ROUTES` guard and an `unmatched` bucket for unknown paths, so raw IDs, query strings, headers and bodies never enter the snapshot. `GET /api/v1/system/metrics` requires a platform administrator or active `school_admin` and reports service name, start time, uptime, request totals, in-flight requests, server-error count, p50/p95/p99 latency over the most recent 2,048 requests, and per-route counts/status classes/average latency. The registry is deliberately not a Prometheus replacement: counters reset with the process, the sample is bounded and multi-instance deployments must aggregate per-instance snapshots (for example by scraping each instance behind the load balancer). Enterprise identity/retention controls are delivered incrementally: tenant IP allow-listing and tenant OIDC single sign-on are implemented (see the enterprise access control section), while SCIM and automated retention are still outstanding; existing RBAC, delegated permissions, audit records, rate limits and security headers remain the enforced controls.
+`backend/app/core/observability.py` keeps a bounded, lock-protected in-process registry and installs `MetricsMiddleware` last in `create_app`, so every request except the scrape endpoint is timed. Route labels come from the matched FastAPI route template (`GET /api/v1/students/{student_id}`), with a `MAX_ROUTES` guard and an `unmatched` bucket for unknown paths, so raw IDs, query strings, headers and bodies never enter the snapshot. `GET /api/v1/system/metrics` requires a platform administrator or active `school_admin` and reports service name, start time, uptime, request totals, in-flight requests, server-error count, p50/p95/p99 latency over the most recent 2,048 requests, and per-route counts/status classes/average latency. The registry is deliberately not a Prometheus replacement: counters reset with the process, the sample is bounded and multi-instance deployments must aggregate per-instance snapshots (for example by scraping each instance behind the load balancer). Enterprise identity/retention controls are delivered incrementally: tenant IP allow-listing, tenant OIDC single sign-on and SCIM 2.0 provisioning are implemented (see the enterprise access control and SCIM provisioning sections), while automated retention/SIEM export is still outstanding; existing RBAC, delegated permissions, audit records, rate limits and security headers remain the enforced controls.
 
 ## Installable PWA
 
@@ -90,8 +90,8 @@ insert only writes base columns, so a deployment that has not applied migration
 `023` keeps serving normally: enforcement treats the missing schema as "no
 policy", the policy endpoint reports `available: false` and updates return `503`.
 SSO is implemented as a second enterprise control (see the enterprise identity
-section). The remaining enterprise items are SCIM provisioning and automated
-retention/SIEM export.
+section). SCIM 2.0 provisioning is the third enterprise control (see the SCIM
+provisioning section); automated retention/SIEM export remains outstanding.
 
 ## Enterprise identity (OIDC single sign-on)
 
@@ -126,6 +126,40 @@ The frontend adds a school-slug SSO entry to the sign-in modal, consumes
 admin SSO panel in Settings with Urdu/RTL labels. Before migration `024` is
 applied the SSO endpoints report `available: false` and refuse updates/start
 with `503`, while all existing routes keep working.
+
+## Enterprise provisioning (SCIM 2.0)
+
+`backend/app/core/scim.py` holds token hashing/generation, schema constants,
+filter/pagination parsing and the SCIM error helpers; `backend/app/api/scim_routes.py`
+exposes the admin and SCIM routes; `backend/app/models/scim_models.py` holds
+`tenant_scim_configs` (migration `025`). Administrators manage one bearer token
+per tenant through `GET /api/v1/security/scim`, `POST /api/v1/security/scim/token`
+(generate or rotate) and `DELETE /api/v1/security/scim/token` behind
+`school.settings.update`. Only the SHA-256 digest and a short non-secret prefix
+are stored; the plaintext token is returned once. Rotating replaces the digest
+and revoking clears it; both actions are audited
+(`security.scim_token_rotated`, `security.scim_token_revoked`).
+
+`/scim/v2` routes authenticate the per-tenant bearer token, enforce the tenant
+IP allow-list, return `application/scim+json` (including the standard Error
+schema via the `ScimError` handler) and expose `ServiceProviderConfig`, `Users`
+and `Groups`. Users map to `users` + `memberships` + `user_roles`: the primary
+role comes from `urn:unified-school:scim:schemas:extension:role:1.0` or
+`roles[0]`, defaults to `student`, allows only `student`/`teacher`/`parent`/
+`accountant`/`receptionist` and never assigns `school_admin`; the optional
+guardian extension `urn:unified-school:scim:schemas:extension:guardian:1.0`
+creates verified `ParentStudentLink` rows for parent accounts and revokes
+removed links without deleting them. Groups map to `roles` and `user_roles`
+(system roles cannot be renamed or deleted, `school_admin` is read-only, custom
+groups can be renamed and deleted only when empty). Lists support a single
+simple filter expression and `startIndex`/`count` pagination. `PATCH`/`PUT`
+update names, emails, roles, active state and guardian links; `DELETE` users
+deactivates the membership and never hard-deletes the user or history. All
+provisioning writes are audited with the token prefix. Before migration `025`
+the config endpoint reports `available: false`, admin writes and SCIM calls
+return `503` naming migration `025`, and existing routes keep working. The
+frontend Settings screen adds the SCIM panel (base URL, status, prefix,
+generate/rotate/revoke, one-time token display) with Urdu/RTL labels.
 
 ## Tenancy
 Shared database/schema with tenant_id on tenant-owned rows. All queries must scope to tenant. Production should add PostgreSQL Row-Level Security, composite tenant-aware foreign keys and automated isolation tests.

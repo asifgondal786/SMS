@@ -17,6 +17,7 @@ from app.core.http_hardening import (
 from app.database import Base, SessionLocal, engine
 from app.models import models  # noqa: F401
 from app.models import sso_models  # noqa: F401
+from app.models import scim_models  # noqa: F401
 from app.modules import upgrade_models  # noqa: F401
 from app.core.observability import MetricsMiddleware
 from app.api.routes import (
@@ -25,6 +26,11 @@ from app.api.routes import (
     stop_chat_backplane,
 )
 from app.api.sso_routes import router as sso_router
+from app.api.scim_routes import (
+    admin_router as scim_admin_router,
+    scim_router,
+)
+from app.core.scim import ScimError, scim_error_response
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +78,12 @@ def create_app(app_env: str | None = None) -> FastAPI:
     application.add_middleware(MetricsMiddleware)
     application.include_router(router)
     application.include_router(sso_router)
+    application.include_router(scim_admin_router)
+    application.include_router(scim_router)
+
+    @application.exception_handler(ScimError)
+    async def scim_error_handler(request: Request, exc: ScimError):
+        return scim_error_response(exc)
 
     @application.exception_handler(Exception)
     async def unhandled_exception(request: Request, exc: Exception):

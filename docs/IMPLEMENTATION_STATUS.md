@@ -55,6 +55,7 @@ summary, pending list and per-change checklist.
 - P0 installable PWA: `frontend/public/manifest.webmanifest` declares name, standalone display, theme/background colours, `start_url`/scope `/` and 192/512/maskable icons; `index.html` links the manifest, 192px icon and apple-touch icon, and `frontend/src/main.jsx` registers `frontend/public/sw.js` only in production builds. The service worker precaches the shell HTML plus the hashed `/assets/` script/style files referenced by it (plus the manifest and icons) during install, deletes `/assets/` entries from older builds, serves hashed assets cache-first, and never caches `/api/*`, `/health`, `/sw.js` or cross-origin traffic. Navigations are network-first with the cached shell as the fallback for network failures and hosting/edge 5xx responses, and a minimal offline page is used only when no shell exists. Cached responses are rebuilt with a reduced header set so `Vary: Origin` and `Content-Encoding` metadata from the host cannot break CORS module requests. `vercel.json` and `frontend/nginx.conf` serve `/sw.js` with `max-age=0, must-revalidate` and `Service-Worker-Allowed: /`, and the manifest as `application/manifest+json`. No database migration is required.
 - P2 enterprise access control (IP allow-list): tenant-scoped `GET`/`PUT /api/v1/security/ip-allowlist` behind the existing `school.settings.update` permission, validated and canonicalised IP/CIDR entries (IPv4 and IPv6, deduplicated, max 100) stored in `tenant_settings.ip_allowlist_json` (migration `023`). The rule is disabled by default. When enabled, `current_context` rejects any authenticated tenant request from an address outside the list with `403`, and the chat WebSocket handshake closes before accepting the socket. Enabling requires the caller's own resolved address to be listed, preventing immediate self-lockout; blocked callers cannot read or change the policy. The client address comes from the socket peer, or from `X-Forwarded-For`/`X-Real-IP` only when `TRUST_PROXY_HEADERS=true` (documented as a trusted-proxy-only setting). Changes are audited as `security.ip_allowlist_updated`, and the Settings screen shows the toggle, entries, current IP and allowed/blocked state with Urdu/RTL labels. Migration `023` is required to enable it; before it runs the endpoint reports `available: false` and updates return `503` while every other tenant route keeps working.
 - P2 enterprise identity (OIDC single sign-on): tenant-scoped `GET`/`PUT /api/v1/security/sso` behind `school.settings.update` stores a per-tenant OIDC configuration (provider label, issuer, client ID, Fernet-encrypted client secret, scopes, allowed email domains, default role, JIT provisioning toggle) in `tenant_sso_configs` (migration `024`); the secret is encrypted with a key derived from `JWT_SECRET` and is never returned by the API or written to audit metadata. The public flow (`GET /api/v1/auth/sso/{slug}`, `POST /api/v1/auth/sso/{slug}/start`, `GET /api/v1/auth/sso/callback`, `POST /api/v1/auth/sso/exchange`) uses authorization-code + PKCE with a single-use state row (`sso_login_states`) and nonce, exchanges the code at the provider token endpoint, validates the ID token against the provider JWKS (signature, `iss`, `aud`, `exp`, `nonce`; asymmetric algorithms only), requires a configured email domain, resolves the user and membership (provisioning only when JIT is enabled and never with `school_admin`) and issues a short-lived single-use exchange code (`sso_exchange_codes`) that the frontend trades for the normal API JWT. Failures redirect with safe `sso_error` codes; `auth.sso_login` and `auth.sso_jit_provisioned` are audited. A `mock://local` provider is available only outside production. The login screen adds a school-slug SSO entry and handles `?sso_code`/`?sso_error`; the Settings screen adds the SSO panel with Urdu/RTL labels. Migration `024` is required; before it runs the config endpoint reports `available: false`, updates return `503` and every existing route keeps working.
+- P2 enterprise provisioning (SCIM 2.0): per-tenant SCIM bearer token managed through `GET /api/v1/security/scim`, `POST /api/v1/security/scim/token` and `DELETE /api/v1/security/scim/token` behind `school.settings.update`; only a SHA-256 digest and non-secret prefix are stored in `tenant_scim_configs` (migration `025`), and the plaintext token is returned once on generation/rotation. SCIM 2.0 endpoints `/scim/v2/ServiceProviderConfig`, `/scim/v2/Users` and `/scim/v2/Groups` authenticate the per-tenant token, return `application/scim+json` including standard `Error` responses, and also enforce the tenant IP allow-list. Users map to `users` + `memberships` + `user_roles` with a primary role from the role extension (`urn:unified-school:scim:schemas:extension:role:1.0`) or `roles[0]`, default `student`, never `school_admin`; the optional guardian extension (`urn:unified-school:scim:schemas:extension:guardian:1.0`) links parent accounts to students as verified `ParentStudentLink` rows (removed links are revoked, never hard-deleted). Groups map to `roles` and `user_roles`: system roles cannot be renamed/deleted, `school_admin` is read-only, custom groups can be renamed and deleted only when empty. Listing supports single simple filters (`userName`, `emails.value`, `displayName`, `name.formatted`, `active`, `id`; `displayName`/`id` for groups) and `startIndex`/`count` pagination. `PATCH`/`PUT` update names, emails, roles, active state and guardian links; `DELETE` users sets the membership to `inactive` (never hard-deletes users or history). Provisioning writes are audited (`scim.user_created`, `scim.user_updated`, `scim.user_deactivated`, `scim.user_reactivated`, `scim.guardian_links_updated`, `scim.group_created`, `scim.group_updated`, `scim.group_deleted`) plus token rotation/revocation. The Settings screen adds a SCIM panel showing the base URL and token prefix with generate/rotate/revoke controls and one-time token display with Urdu/RTL labels. Before migration `025` the config endpoint reports `available: false`, admin writes and SCIM calls return `503` naming migration `025`, and every other route keeps working.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -66,7 +67,7 @@ summary, pending list and per-change checklist.
 - Real payment-provider integration for billing (checkout, webhooks, renewals, proration, tax, dunning and receipts are not implemented). The default provider is `disabled`; `mock` only exercises the flow locally. Limit enforcement covers student and staff counts only, and a platform administrator is currently bootstrapped through `PLATFORM_ADMIN_EMAILS` rather than a dedicated platform-user record.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 - Update delivery hardening: the update manifest is fetched over HTTP(S) with an optional bearer token and the archive sha256 is verified only when the operator passes `--archive`; manifests are not cryptographically signed, there is no automatic rollout, no staged/rollback automation and no image-registry digest verification. Applying an update always requires the operator command with `--yes`.
-- Enterprise identity and retention automation: OIDC single sign-on and tenant IP allow-listing are implemented (see the P2 enterprise entries; migrations `023` and `024`). SAML, SCIM provisioning, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SAML, SCIM or policy-driven retention must add them before claiming full enterprise identity compliance.
+- Enterprise identity and retention automation: tenant IP allow-listing, OIDC single sign-on and SCIM 2.0 provisioning are implemented (see the P2 enterprise entries; migrations `023`, `024` and `025`). SAML, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SAML or policy-driven retention must add them before claiming full enterprise identity compliance.
 - PWA delivery beyond the app shell: install/offline verification is manual (no browser E2E runner), there is no Web Push or background-sync integration, and the worker caches only the public shell — authenticated screens and tenant data still require a connection.
 
 ## Important
@@ -1490,3 +1491,44 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   is active there: the feature reports `available: false` and updates return
   `503` until migration `023` is applied. Signing in and enabling the allow-list
   is pending that migration.
+
+### Validation record - 2026-12-17 (Enterprise provisioning: SCIM 2.0)
+
+- Backend pytest: **162 tests passed** (154 existing + 8 in
+  `backend/tests/test_scim.py`). The new tests cover the administrator token
+  lifecycle (one-time plaintext, hashed storage, rotation, revocation, audit,
+  teacher `403`), SCIM bearer authentication and standard Error responses,
+  ServiceProviderConfig, cross-tenant isolation, Users create/filter/pagination
+  (role extension and `roles[0]`, default `student`, `school_admin` rejection,
+  duplicate `409`, plan-limit `402`), PATCH/PUT/DELETE rules (deactivate,
+  reactivate, name/email/role changes, school-admin role protection, invalid
+  paths/operations, DELETE deactivates without hard-delete), guardian links
+  (verified links, revocation without deletion, cross-tenant rejection), Groups
+  mapped to roles (filters, pagination, member add/remove/replace, rename,
+  empty-only delete, system-role and `school_admin` protections), IP allow-list
+  enforcement on SCIM (`403` SCIM error) and the pre-migration compatibility
+  path (`available: false`, admin writes and SCIM calls `503` naming migration
+  `025`).
+- Alembic head is `025`; `025_tenant_scim` adds `tenant_scim_configs`
+  idempotently and was applied to the local QA database.
+- Local API QA on the QA tenant: admin GET returns `available: true`,
+  `enabled: false`; token generation returns a `scim_` token once with a
+  non-secret prefix; ServiceProviderConfig returns `application/scim+json`;
+  user creation returns `201`; listing returns paginated results; PATCH
+  deactivates and reactivates; group creation with a member succeeds; a bad
+  bearer token returns a SCIM `401` error; deleting a non-empty group returns
+  `409`, removing members allows `204`; DELETE on the user deactivates it with
+  `204`; revoking the token makes SCIM return `401`.
+- Frontend: `npm run check:i18n` passed with 344 static literals and **0 missing
+  Urdu entries** (23 new entries for the SCIM panel); `npm run build` passed.
+  Local browser QA: the Settings SCIM panel renders the base URL and disabled
+  state; Generate SCIM token shows the one-time token once and switches status
+  to Enabled; Rotate shows the confirmation dialog and updates the token prefix
+  and creation time; Revoke confirms and returns to Disabled with no token
+  prefix; switching to Urdu renders the SCIM panel in RTL with translated
+  labels; **0 console errors** throughout.
+- Known limitations: SCIM supports one simple filter expression per request,
+  no bulk/sort/etag, and never hard-deletes users, groups with members or
+  history; SAML is not implemented; production Supabase remains at revision
+  `022` until migrations `023`, `024` and `025` are applied there (commands in
+  `docs/DEPLOYMENT.md`).

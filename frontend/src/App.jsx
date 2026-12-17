@@ -455,6 +455,11 @@ export default function App() {
   const [ssoBusy, setSsoBusy] = useState(false);
   const [ssoError, setSsoError] = useState('');
   const [ssoNotice, setSsoNotice] = useState('');
+  const [scimPolicy, setScimPolicy] = useState(null);
+  const [scimToken, setScimToken] = useState('');
+  const [scimBusy, setScimBusy] = useState(false);
+  const [scimError, setScimError] = useState('');
+  const [scimNotice, setScimNotice] = useState('');
   const [ssoSlug, setSsoSlug] = useState('');
   const [ssoLoginError, setSsoLoginError] = useState('');
   const [roles, setRoles] = useState([]);
@@ -2976,6 +2981,11 @@ export default function App() {
         } catch (error) {
           setSsoError(error.message);
         }
+        try {
+          setScimPolicy(await request('/api/v1/security/scim'));
+        } catch (error) {
+          setScimError(error.message);
+        }
       }
     } catch (error) {
       setSettingsError(error.message);
@@ -3052,6 +3062,46 @@ export default function App() {
       setSsoError(error.message);
     } finally {
       setSsoBusy(false);
+    }
+  }
+  async function generateScimToken() {
+    if (scimPolicy?.has_token && !window.confirm(t('Rotate the SCIM token? Existing identity provider connections will stop working until the new token is configured.'))) return;
+    setScimBusy(true);
+    setScimError('');
+    setScimNotice('');
+    setScimToken('');
+    try {
+      const data = await request('/api/v1/security/scim/token', {method: 'POST'});
+      setScimToken(data.token || '');
+      setScimPolicy(data);
+      setScimNotice(t('SCIM token generated. Copy it now; it will not be shown again.'));
+    } catch (error) {
+      setScimError(error.message);
+    } finally {
+      setScimBusy(false);
+    }
+  }
+  async function revokeScimToken() {
+    if (!window.confirm(t('Revoke the SCIM token? The identity provider will no longer be able to provision users or groups.'))) return;
+    setScimBusy(true);
+    setScimError('');
+    setScimNotice('');
+    setScimToken('');
+    try {
+      setScimPolicy(await request('/api/v1/security/scim/token', {method: 'DELETE'}));
+      setScimNotice(t('SCIM token revoked.'));
+    } catch (error) {
+      setScimError(error.message);
+    } finally {
+      setScimBusy(false);
+    }
+  }
+  async function copyScimToken() {
+    try {
+      await navigator.clipboard.writeText(scimToken);
+      setScimNotice(t('SCIM token copied to the clipboard.'));
+    } catch {
+      setScimError(t('Could not copy automatically. Select and copy the token manually.'));
     }
   }
   async function startSso() {
@@ -4064,6 +4114,26 @@ export default function App() {
                 {ssoPolicy?.mock_provider_allowed&&<p className="form-hint">{t('Use issuer mock://local outside production to test the flow without an identity provider.')}</p>}
                 <button className="primary" disabled={ssoBusy||ssoPolicy?.available===false}>{ssoBusy?t('Saving…'):t('Save single sign-on')}</button>
               </form>
+            </div>}
+            {me?.role==='school_admin'&&<div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('SCIM 2.0 provisioning')}</h3><p>{t('Let your identity provider create and deactivate users and groups automatically. Disabled until a token is generated.')}</p></div></div>
+              {scimError&&<div className="attendance-alert error" role="alert">{scimError}</div>}
+              {scimNotice&&<div className="attendance-alert success" role="status">{scimNotice}</div>}
+              {scimPolicy?.available===false&&<div className="attendance-alert error" role="status">{t('SCIM provisioning is unavailable until database migration 025 is applied.')}</div>}
+              {scimToken&&<div className="attendance-alert success" role="status">
+                <b>{t('New SCIM token')}</b>
+                <p className="form-hint">{t('Copy this token now. It is stored only as a hash and cannot be shown again.')}</p>
+                <code>{scimToken}</code> <button type="button" className="outline-btn" onClick={copyScimToken}>{t('Copy token')}</button>
+              </div>}
+              <div className="academic-form">
+                <p className="form-hint">{t('SCIM base URL:')} <code>{scimPolicy?.scim_base_url||''}</code></p>
+                <p className="form-hint">{scimPolicy?.has_token?`${t('Current token prefix:')} ${scimPolicy.token_prefix}${scimPolicy.token_created_at?` · ${t('Created:')} ${new Date(scimPolicy.token_created_at).toLocaleString(locale)}`:''}`:t('No SCIM token is configured.')}</p>
+                <p className="form-hint">{t('Status:')} {scimPolicy?.enabled?t('Enabled'):t('Disabled')}</p>
+                <div className="guardian-actions">
+                  <button type="button" className="primary" onClick={generateScimToken} disabled={scimBusy||scimPolicy?.available===false}>{scimBusy?t('Working…'):scimPolicy?.has_token?t('Rotate SCIM token'):t('Generate SCIM token')}</button>
+                  {scimPolicy?.has_token&&<button type="button" className="outline-btn danger" onClick={revokeScimToken} disabled={scimBusy||scimPolicy?.available===false}>{t('Revoke SCIM token')}</button>}
+                </div>
+              </div>
             </div>}
           </>}
         </section>}

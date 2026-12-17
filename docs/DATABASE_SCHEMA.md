@@ -211,6 +211,11 @@ Core relationships:
 - `sso_exchange_codes` (migration `024`) holds hashed single-use codes that the
   frontend exchanges for the API JWT: `tenant_id`, `user_id`, `code_hash`
   (unique), `expires_at` and `used_at`.
+- `tenant_scim_configs` (migration `025`) stores one SCIM configuration per
+  tenant: `enabled` (default false), `token_hash` (unique SHA-256 digest of the
+  bearer token, NULL when no token is configured), `token_prefix` (short
+  non-secret display prefix), `created_by`, `token_created_at`, `updated_by`,
+  `updated_at` and `created_at`. Plaintext tokens are never stored.
 - `roles` holds the tenant's seeded system roles plus custom roles; `permissions`
   is the global permission-code catalogue, `role_permissions` maps codes to
   roles and `user_roles` assigns roles to tenant members (unique per

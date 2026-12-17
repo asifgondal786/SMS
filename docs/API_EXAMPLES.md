@@ -1092,6 +1092,64 @@ returned; responses expose only `has_client_secret`.
   `invalid_id_token`, `invalid_nonce`, `domain_not_allowed`, `not_provisioned`,
   `membership_inactive` and `sso_disabled`.
 
+## Tenant SCIM 2.0 provisioning
+
+SCIM provisioning is tenant-scoped, off until a token is generated, and managed
+by `school.settings.update`. Only a SHA-256 digest and a short display prefix are
+stored; the plaintext token is returned once.
+
+- GET `/api/v1/security/scim` returns `available`, `enabled`, `has_token`,
+  `token_prefix`, `token_created_at`, `scim_base_url` and `updated_at`.
+  `available` is `false` when migration `025` is not applied.
+- POST `/api/v1/security/scim/token` generates or rotates the tenant token and
+  returns the same fields plus the one-time plaintext `token` (prefixed
+  `scim_`). Rotation invalidates the previous token immediately. Audited as
+  `security.scim_token_rotated`.
+- DELETE `/api/v1/security/scim/token` revokes the token (`404` when none is
+  configured) and returns the disabled configuration. Audited as
+  `security.scim_token_revoked`.
+- `/scim/v2/ServiceProviderConfig`, `/scim/v2/Users` and `/scim/v2/Groups`
+  require `Authorization: Bearer <scim token>` and return
+  `application/scim+json`; failures use the standard SCIM Error schema
+  (`schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"]`, `status`,
+  `scimType`, `detail`). SCIM requests are also subject to the tenant IP
+  allow-list (`403` SCIM error).
+- Users map to `users` + `memberships` + `user_roles`. `userName` is the email
+  (required, case-insensitive, unique per tenant). The primary role comes from
+  the role extension `urn:unified-school:scim:schemas:extension:role:1.0`
+  (`{"role": "teacher"}`) or `roles[0].value`; allowed values are `student`,
+  `teacher`, `parent`, `accountant` and `receptionist`, defaulting to `student`.
+  `school_admin` is rejected (`400 invalidValue`) and the existing school
+  administrator cannot be changed through SCIM (`403`). The guardian extension
+  `urn:unified-school:scim:schemas:extension:guardian:1.0` with
+  `{"students": ["<student id or admission number>"]}` is accepted for parent
+  accounts and creates verified `ParentStudentLink` rows; removing entries or
+  the extension revokes links without deleting them.
+- User list filters support a single simple expression on `userName`,
+  `emails.value`, `displayName`, `name.formatted`, `active` and `id` (`eq`,
+  `ne`, `co`, `sw`, `ew`, `pr`; `active` only `eq`/`ne`), plus
+  `startIndex`/`count` pagination. PATCH requires
+  `schemas: ["urn:ietf:params:scim:api:messages:2.0:PatchOp"]` and supports
+  `active`, `name.*`, `displayName`, `userName`, `emails`, `roles`, the role
+  extension and the guardian extension. PUT replaces provided attributes.
+  DELETE deactivates the membership (`204`, idempotent; unknown `404`) and
+  never hard-deletes users or history. Writes are audited
+  (`scim.user_created`, `scim.user_updated`, `scim.user_deactivated`,
+  `scim.user_reactivated`, `scim.guardian_links_updated`).
+- Groups map to `roles` and `user_roles`. `displayName` is normalised to
+  lowercase underscore names; duplicates return `409 uniqueness`. Members are
+  user IDs (users must belong to the same tenant). List filters support
+  `displayName` and `id` with `startIndex`/`count`. PATCH supports `displayName`
+  and `members` (add/remove/replace, including
+  `members[value eq "<user id>"]`), and PUT replaces the group. System roles
+  cannot be renamed or deleted (`403`), the `school_admin` group is read-only
+  (`403`), and custom groups can only be deleted when empty (`409` otherwise).
+  Writes are audited (`scim.group_created`, `scim.group_updated`,
+  `scim.group_deleted`).
+- Before migration `025` the admin config endpoint reports `available: false`,
+  admin token writes and SCIM calls return `503` naming migration `025`, and
+  every other route keeps working.
+
 ## Permission-controlled chat-to-action (assistant)
 
 Every request becomes a stored proposal and nothing runs until an eligible

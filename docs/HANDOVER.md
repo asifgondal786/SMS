@@ -2,15 +2,15 @@
 
 Last updated: **2026-12-17**
 Repository: `github.com/asifgondal786/SMS` (branch `main`)
-Feature state: OIDC single sign-on slice plus the documentation commits that follow it
+Feature state: SCIM 2.0 provisioning slice plus the documentation commits that follow it
 
 This document is the single entry point for a new maintainer or coding agent. It
 summarises what is built, what is deployed, what is pending, how to verify
 changes, and the conventions that must be followed. Detailed per-slice records
 live in `docs/IMPLEMENTATION_STATUS.md`; this file is the map and the runbook.
 
-The feature state described here corresponds to the OIDC single sign-on slice
-(migration `024`) plus the documentation commits after it; use `git log` for the
+The feature state described here corresponds to the SCIM 2.0 provisioning slice
+(migration `025`) plus the documentation commits after it; use `git log` for the
 exact tip.
 
 ---
@@ -70,11 +70,11 @@ Deployment: `docs/DEPLOYMENT.md`. Tests: `docs/TESTING.md`.
 | P2 SaaS plans and billing | Done manually | Plan catalogue, subscriptions, manual invoices, platform control plane; payment gateway pending |
 | P2 self-hosted installer and update channel | Done | Compose stack, installer, read-only update manifest; signature/rollout hardening pending |
 | P2 advanced analytics and observability | Done | Tenant aggregates, per-process metrics, no tenant data in metrics |
-| P2 enterprise controls | **Partial** | IP allow-list (migration `023`) and OIDC SSO (migration `024`) implemented; SCIM and retention/SIEM pending; production migrations `023`/`024` pending |
-| Production database | **Revision `022`** | Migrations `023` and `024` not yet applied; allow-list and SSO report `available: false` until then |
+| P2 enterprise controls | **Partial** | IP allow-list (migration `023`), OIDC SSO (migration `024`) and SCIM 2.0 provisioning (migration `025`) implemented; retention/SIEM pending; production migrations `023`/`024`/`025` pending |
+| Production database | **Revision `022`** | Migrations `023`, `024` and `025` not yet applied; allow-list, SSO and SCIM report `available: false` until then |
 
-Current numbers: **154 backend tests passing**, frontend build passing,
-`check:i18n` at **321 static literals with 0 missing Urdu entries**.
+Current numbers: **162 backend tests passing**, frontend build passing,
+`check:i18n` at **344 static literals with 0 missing Urdu entries**.
 
 ---
 
@@ -167,7 +167,7 @@ Current numbers: **154 backend tests passing**, frontend build passing,
   at the time, local API and UI QA, production smoke recorded in
   `docs/IMPLEMENTATION_STATUS.md`.
 
-### 4.5 Latest slice — tenant OIDC single sign-on (migration `024`)
+### 4.5 Tenant OIDC single sign-on (migration `024`)
 
 - `backend/app/core/sso.py`: OIDC helpers (discovery/JWKS caches, PKCE, token
   exchange, asymmetric ID-token validation with `iss`/`aud`/`exp`/`nonce`,
@@ -196,6 +196,48 @@ Current numbers: **154 backend tests passing**, frontend build passing,
   local API and browser QA, production smoke recorded in
   `docs/IMPLEMENTATION_STATUS.md`.
 
+### 4.6 Latest slice — tenant SCIM 2.0 provisioning (migration `025`)
+
+- `backend/app/core/scim.py`: token generation/hashing (`scim_` prefix, SHA-256
+  digest), SCIM schema constants, simple filter and pagination parsing, and the
+  SCIM Error helper.
+- `backend/app/api/scim_routes.py`: admin `GET /api/v1/security/scim`,
+  `POST /api/v1/security/scim/token` (generate/rotate, one-time plaintext) and
+  `DELETE /api/v1/security/scim/token` behind `school.settings.update`; SCIM
+  endpoints `/scim/v2/ServiceProviderConfig`, `/scim/v2/Users` and
+  `/scim/v2/Groups` with per-tenant Bearer auth, `application/scim+json`,
+  standard Error responses and IP allow-list enforcement.
+- `backend/app/models/scim_models.py`: `tenant_scim_configs` (enabled,
+  `token_hash`, `token_prefix`, created/updated metadata) — migration `025`.
+- Users map to `users` + `memberships` + `user_roles`: primary role from the
+  role extension (`urn:unified-school:scim:schemas:extension:role:1.0`) or
+  `roles[0]`, default `student`, allowed roles `student`/`teacher`/`parent`/
+  `accountant`/`receptionist`, never `school_admin`; the existing school
+  administrator cannot be modified through SCIM. Guardian extension
+  (`urn:unified-school:scim:schemas:extension:guardian:1.0`) creates verified
+  `ParentStudentLink` rows for parents and revokes removed links without
+  deleting them. `DELETE` and `active: false` set membership `inactive` and never
+  hard-delete users or history.
+- Groups map to `roles` + `user_roles`: system roles cannot be renamed/deleted,
+  `school_admin` is read-only, custom groups can be renamed and deleted only
+  when empty. Filters (`userName`, `emails.value`, `displayName`,
+  `name.formatted`, `active`, `id`; `displayName`/`id` for groups) and
+  `startIndex`/`count` pagination; PATCH requires the PatchOp schema; PUT
+  replaces provided attributes. Writes audited (`scim.user_created`,
+  `scim.user_updated`, `scim.user_deactivated`, `scim.user_reactivated`,
+  `scim.guardian_links_updated`, `scim.group_created`, `scim.group_updated`,
+  `scim.group_deleted`, `security.scim_token_rotated`,
+  `security.scim_token_revoked`).
+- Frontend: Settings SCIM 2.0 provisioning panel (base URL, status, token prefix
+  and creation time, generate/rotate/revoke with confirmation dialogs, one-time
+  token display and copy button); 23 new Urdu entries (344 literals, 0 missing).
+- Deploy-safe compatibility: before migration `025` the config endpoint reports
+  `available: false`, admin writes and SCIM calls return `503` naming migration
+  `025`, and every existing route keeps working.
+- Validation: 8 tests in `backend/tests/test_scim.py`, full suite **162 passed**,
+  local API and browser QA, production smoke recorded in
+  `docs/IMPLEMENTATION_STATUS.md` once deployed.
+
 ---
 
 ## 5. Deployed environment
@@ -204,9 +246,9 @@ Current numbers: **154 backend tests passing**, frontend build passing,
 | --- | --- |
 | Frontend (Vercel) | `https://unified-school-sohaibahmedgondal-4578.vercel.app` |
 | API (Vercel) | `https://unified-school-two.vercel.app` |
-| Production frontend bundle at handover | `assets/index-IWcSIyW6.js` |
+| Production frontend bundle at handover | `assets/index-23g8Iise.js` (pre-SCIM build; update after the SCIM deploy) |
 | Supabase project ref | `lzfeguvzajqttqzqzrrv` |
-| Production DB revision | `022` (migrations `023` and `024` pending) |
+| Production DB revision | `022` (migrations `023`, `024` and `025` pending) |
 | Local CI | GitHub Actions `ci.yml`: backend pytest, frontend i18n + build |
 
 Both Vercel projects auto-deploy from `main`. A push therefore changes
@@ -222,8 +264,8 @@ production; verify after every push (health, bundle hash, key routes).
   required for a meaningful IP allow-list there (Vercel overwrites
   `X-Forwarded-For`).
 - Production sign-in credentials are not stored in this repository or in this
-  document. The production database is at revision `022`, so the allow-list and
-  SSO are not yet usable in production.
+  document. The production database is at revision `022`, so the allow-list,
+  SSO and SCIM provisioning are not yet usable in production.
 - OIDC SSO needs `SSO_CALLBACK_BASE_URL`/`SSO_FRONTEND_URL` only when the public
   origins differ from the request base/first `CORS_ORIGINS`; the production
   frontend and API origins are different hosts, so set `SSO_FRONTEND_URL` to the
@@ -234,6 +276,8 @@ production; verify after every push (health, bundle hash, key routes).
 
 | Commit | Summary |
 | --- | --- |
+| `415b2b4` | docs: record OIDC SSO production smoke |
+| `3caf7d4` | feat: add tenant OIDC SSO with deploy-safe migration guard |
 | `05bd2b3` | docs: describe enterprise controls as incremental |
 | `c014576` | docs: finalize handover commit references |
 | `6a12164` | docs: add handover guide and refresh all project docs |
@@ -299,11 +343,11 @@ local-only QA database. Do not commit credentials, tokens or `.env` files.
 
 ## 7. Pending work
 
-### 7.1 Immediate production step — apply migrations `023` and `024`
+### 7.1 Immediate production step — apply migrations `023`, `024` and `025`
 
 The features are deployed but inert until the production database has the
-migration `023` columns and the migration `024` tables. Running
-`upgrade head` applies both in order.
+migration `023` columns and the migration `024` and `025` tables. Running
+`upgrade head` applies all three in order.
 
 **Preferred — Alembic against the Supabase session pooler (port `5432`):**
 
@@ -317,8 +361,8 @@ The direct host `db.<project-ref>.supabase.co` may not resolve (some projects
 disable direct IPv4); use the session pooler shown in the Supabase dashboard.
 Never use the transaction pooler (port `6543`) for schema changes.
 
-**Alternative — Supabase SQL editor (only if Alembic is unavailable).** Both
-migrations are idempotent. Migration `023` is equivalent to:
+**Alternative — Supabase SQL editor (only if Alembic is unavailable).** All
+three migrations are idempotent. Migration `023` is equivalent to:
 
 ```sql
 ALTER TABLE tenant_settings
@@ -332,6 +376,10 @@ Migration `024` creates `tenant_sso_configs`, `sso_login_states` and
 `alembic/versions/024_tenant_oidc_sso.py` for the exact DDL), then
 `UPDATE alembic_version SET version_num = '024' WHERE version_num = '023';`.
 
+Migration `025` creates `tenant_scim_configs` with its unique indexes (see
+`alembic/versions/025_tenant_scim.py` for the exact DDL), then
+`UPDATE alembic_version SET version_num = '025' WHERE version_num = '024';`.
+
 Only run the `UPDATE` if the objects were actually created by those statements,
 so Alembic history stays truthful.
 
@@ -339,7 +387,9 @@ so Alembic history stays truthful.
 
 1. Ensure the API project has `TRUST_PROXY_HEADERS=true` and
    `SSO_FRONTEND_URL=<production frontend origin>` (the frontend and API are on
-   different Vercel hosts), and redeploy if the environment changed.
+   different Vercel hosts), and set `SCIM_BASE_URL` to the public API origin if
+   the request base URL is not already the right host; redeploy if the
+   environment changed.
 2. Sign in as a school administrator, open Settings → IP allow-list. It must
    report `available: true` and the current IP.
 3. Enable with the current IP included; confirm `Allowed`, a success notice and
@@ -349,8 +399,12 @@ so Alembic history stays truthful.
    default, with the callback URL. Do not enable the mock provider in
    production; configure a real provider once its details are supplied (or
    confirm the panel and validation paths only).
-5. Confirm `/api/v1/health` and normal tenant screens still work.
-6. Record a `### Production smoke - <date>` entry in
+5. Open Settings → SCIM 2.0 provisioning. It must report available, disabled by
+   default, with the base URL. Generate a token, verify the one-time display,
+   call `/scim/v2/ServiceProviderConfig` and `/scim/v2/Users` with it, then
+   revoke it so no token remains active in production.
+6. Confirm `/api/v1/health` and normal tenant screens still work.
+7. Record a `### Production smoke - <date>` entry in
    `docs/IMPLEMENTATION_STATUS.md` and commit/push it.
 
 ### 7.2 P2 enterprise controls (next roadmap items)
@@ -362,13 +416,9 @@ provider details (issuer, client ID/secret, allowed domains, default role,
 `SSO_FRONTEND_URL`) and production migration `024`. SAML remains a later
 option.
 
-**B. SCIM 2.0 provisioning (recommended next)**
-- Per-tenant bearer token (hashed at rest, rotate/revoke), `/scim/v2/Users` and
-  `/scim/v2/Groups` with `filter`, `startIndex/count`, `PATCH`, `DELETE` =
-  deactivate (never hard-delete history).
-- Map to memberships, roles and guardian links; audit every provisioning write;
-  return SCIM error schemas. Tests: auth, filtering, pagination, deactivation,
-  cross-tenant isolation.
+**B. SCIM 2.0 provisioning — implemented (migration `025`).** Pending only
+production migration `025` and a school's identity provider configuration
+(create a token in Settings and paste it plus the base URL into the provider).
 
 **C. Automated retention and SIEM export**
 - Retention policy table per data class (audit logs, notifications, messages,
@@ -402,15 +452,16 @@ option.
 
 ### 7.4 Decisions needed from the product owner
 
-1. Confirm the enterprise sequence after OIDC SSO: SCIM next (recommended), then
-   retention/SIEM.
+1. Confirm the enterprise sequence after SCIM: automated retention/SIEM export
+   next (SAML remains a later option).
 2. Provide the identity provider details (issuer, client id/secret, allowed
    email domains, default role) for the first real OIDC integration and confirm
    whether JIT provisioning is wanted for that provider.
 3. Decide retention windows per data class (audit logs, notifications, messages,
    attachments, attendance) and whether a legal hold is required.
-4. Confirm the production migration window for `023` and `024` and whether
-   `TRUST_PROXY_HEADERS=true` and `SSO_FRONTEND_URL` are set on the API project.
+4. Confirm the production migration window for `023`, `024` and `025` and
+   whether `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL` and `SCIM_BASE_URL`
+   are set on the API project.
 5. Confirm the first real providers to configure: AI, email/SMTP, payment
    gateway, malware scanning.
 
@@ -441,8 +492,13 @@ option.
 
 ## 9. Risks and limitations worth knowing
 
-- **Production DB at `022`**: the allow-list and SSO are inert until migrations
-  `023` and `024`; the compatibility paths are intentionally conservative.
+- **Production DB at `022`**: the allow-list, SSO and SCIM provisioning are
+  inert until migrations `023`, `024` and `025`; the compatibility paths are
+  intentionally conservative.
+- **SCIM token**: only the SHA-256 digest and prefix are stored; the plaintext is
+  shown once. Rotating or revoking takes effect immediately, so the identity
+  provider must be updated after rotation. SCIM never hard-deletes users or
+  groups with members and supports one simple filter expression per request.
 - **SSO secret key**: client secrets are encrypted with a key derived from
   `JWT_SECRET`; rotating it requires re-entering stored secrets. SSO is off
   until an administrator configures and enables it.
@@ -469,14 +525,17 @@ option.
 | Path | Purpose |
 | --- | --- |
 | `backend/app/api/routes.py` | Most HTTP/WebSocket routes (large file; follow existing patterns) |
-| `backend/app/core/` | Config, security, authorization, IP access, SSO helpers, platform helpers |
+| `backend/app/core/` | Config, security, authorization, IP access, SSO and SCIM helpers, platform helpers |
 | `backend/app/api/sso_routes.py` | OIDC SSO admin and public routes |
 | `backend/app/models/sso_models.py` | SSO tables (migration `024`) |
+| `backend/app/api/scim_routes.py` | SCIM admin token and `/scim/v2` provisioning routes |
+| `backend/app/core/scim.py` | SCIM token hashing, schema constants, filter/pagination and error helpers |
+| `backend/app/models/scim_models.py` | SCIM configuration table (migration `025`) |
 | `backend/app/modules/` | Feature modules, upgrade models, notification/attachment/selfhost logic |
 | `backend/app/models/models.py` | Core ORM models (tenant settings, users, roles, students, chat) |
 | `backend/app/schemas.py` | Pydantic request/response models |
 | `backend/app/dependencies.py` | Auth context, tenant membership, IP enforcement |
-| `alembic/versions/` | Migrations `001`–`024` (head `024`) |
+| `alembic/versions/` | Migrations `001`–`025` (head `025`) |
 | `frontend/src/App.jsx` | Main SPA (views, state, API calls) |
 | `frontend/src/i18n.js`, `frontend/scripts/check-i18n.mjs` | Urdu dictionary and literal check |
 | `frontend/public/` | Manifest, service worker, icons |
@@ -491,11 +550,12 @@ option.
 
 1. Read this file, `docs/IMPLEMENTATION_STATUS.md` (latest validation records)
    and `docs/ROADMAP.md`.
-2. Run the backend suite and the frontend checks locally; confirm **154 tests**
+2. Run the backend suite and the frontend checks locally; confirm **162 tests**
    and a clean build.
-3. Apply migrations `023` and `024` in production, set `TRUST_PROXY_HEADERS=true`
-   and `SSO_FRONTEND_URL`, verify the allow-list and SSO panels end to end, and
+3. Apply migrations `023`, `024` and `025` in production, set
+   `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL` and (if needed)
+   `SCIM_BASE_URL`, verify the allow-list, SSO and SCIM panels end to end, and
    record the smoke entry.
-4. Pick the next enterprise slice (SCIM recommended), confirm the sequence with
-   the product owner, then implement one slice at a time with the checklist in
-   section 8.
+4. Pick the next enterprise slice (automated retention/SIEM export), confirm the
+   sequence with the product owner, then implement one slice at a time with the
+   checklist in section 8.

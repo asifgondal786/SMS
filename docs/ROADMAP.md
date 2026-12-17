@@ -34,7 +34,7 @@ instructions and the full pending list live in `docs/HANDOVER.md`.
     pending)
   - [x] Tenant IP allow-list (migration `023`; production migration pending)
   - [x] OIDC single sign-on (migration `024`; production migration pending; SAML not implemented)
-  - [ ] SCIM 2.0 provisioning
+  - [x] SCIM 2.0 provisioning (migration `025`; production migration pending)
   - [ ] Automated retention/deletion policies and SIEM export
 
 ## Before public launch

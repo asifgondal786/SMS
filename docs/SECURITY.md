@@ -78,6 +78,20 @@
   are audited. `mock://local` is accepted only outside production, and a
   pre-migration database reports `available: false` without affecting other
   routes. SAML is not implemented.
+- Tenant SCIM 2.0 provisioning (off until a token is generated): one bearer
+  token per school, returned once in plaintext and stored only as a SHA-256
+  digest plus a non-secret prefix; rotating or revoking takes effect immediately
+  and is audited. SCIM calls require the token, return `application/scim+json`
+  with standard Error responses, and are subject to the school IP allow-list.
+  SCIM users map to school memberships with allowed roles `student`, `teacher`,
+  `parent`, `accountant` and `receptionist`; `school_admin` can never be assigned
+  and the existing school administrator cannot be modified through SCIM.
+  Deactivation and `DELETE` set the membership to `inactive` and never
+  hard-delete users or history; removed guardian links are revoked, not deleted.
+  SCIM groups map to roles: system roles cannot be renamed or deleted, the
+  `school_admin` group is read-only, and custom groups can only be deleted when
+  empty. Before migration `025` the feature reports `available: false` and SCIM
+  writes return `503` without affecting other routes.
 
 ## Remaining before production hardening is complete
 
@@ -101,7 +115,7 @@
 - Implement backup encryption, retention and restore drills.
 - Establish student-data retention, guardian consent and deletion workflows
   (enterprise retention automation is pending).
-- Add SAML and SCIM provisioning for enterprise identity management (OIDC
-  single sign-on is implemented).
+- Add SAML for enterprise identity management (OIDC single sign-on and SCIM
+  2.0 provisioning are implemented).
 - Do not allow LLMs direct database access; execute typed tools through
   authorized services.

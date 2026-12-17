@@ -21,11 +21,12 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Installable PWA shell with cached assets and an offline shell fallback (production builds)
 - Tenant-scoped IP allow-list for school access (IPv4/IPv6/CIDR, off by default)
 - Tenant OIDC single sign-on with PKCE, JWKS validation, allowed domains and optional JIT provisioning (off by default)
+- Tenant SCIM 2.0 provisioning with a hashed per-school bearer token, Users/Groups endpoints, role/guardian mapping and audit logging (off until a token is generated)
 - English/Urdu language toggle with RTL layout
 - Opt-in attachment malware scanning (`disabled`/`mock`/`clamav`)
 - Database initialization and Docker deployment
 
-Not yet implemented: a real payment gateway, provider-configured AI/notifications, a production malware-scanning engine, SAML/SCIM/enterprise retention, push/SMS/WhatsApp delivery, MFA and full browser E2E automation. These should be added incrementally with tests before production use. See `docs/HANDOVER.md` for the complete pending list and the operating runbook.
+Not yet implemented: a real payment gateway, provider-configured AI/notifications, a production malware-scanning engine, SAML/enterprise retention, push/SMS/WhatsApp delivery, MFA and full browser E2E automation. These should be added incrementally with tests before production use. See `docs/HANDOVER.md` for the complete pending list and the operating runbook.
 
 ## Quick start (Docker)
 1. Install Docker Desktop.
