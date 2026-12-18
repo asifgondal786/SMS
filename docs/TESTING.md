@@ -239,10 +239,18 @@ when changing deployment configuration.
 Auth-refresh hardening QA (frontend): sign in, then simulate a failing auxiliary
 request (`/api/v1/students` or `/api/v1/chat/conversations` returning `500` or
 offline) and confirm the session stays signed in and the shell does not clear
-`sessionStorage.us_token`. A network error or `403` on `/api/v1/auth/me` must
-also keep the session; only an explicit `401` from `/api/v1/auth/me` for the
-current token may clear it. A delayed response from an old token must not sign
-out a newer login. For deployed builds, check `/sw.js` returns
+`sessionStorage.us_token`. A network error or `5xx` on `/api/v1/auth/me` must
+also keep the session; only an explicit `401` or `403` from `/api/v1/auth/me`
+for the current token may clear it. A delayed response from an old token must
+not sign out a newer login. Suspended-account QA: sign in, suspend the user's
+membership (e.g., through the Users admin screen or a local QA database), then
+reload with the old token so `/api/v1/auth/me` returns `403`. The client must
+clear `sessionStorage.us_token`, show the sign-in dialog with the clear “Your
+access has been suspended or blocked…” message (and keep the banner if the
+dialog is dismissed) instead of a signed-in shell with endless loading, and a
+sign-in attempt with the suspended account must show the same message in the
+dialog (not a browser alert). Check the message in both English and Urdu RTL.
+For deployed builds, check `/sw.js` returns
 `Cache-Control: public, max-age=0, must-revalidate` and
 `Service-Worker-Allowed: /`, and the worker cache is `unified-school-shell-v3`.
 

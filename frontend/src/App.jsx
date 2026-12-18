@@ -42,6 +42,11 @@ const ssoErrorMessages = {
   token_exchange_failed: 'The identity provider could not complete the sign-in.',
   sso_error: 'Single sign-on failed. Please try again or contact your school administrator.',
 };
+const ACCESS_BLOCKED_MESSAGE = 'Your access has been suspended or blocked. Contact your school administrator.';
+function blockedAccessMessage(detail) {
+  if (!detail || detail === 'No active school membership') return ACCESS_BLOCKED_MESSAGE;
+  return detail;
+}
 const nav = [
   ['Overview', LayoutDashboard], ['Students', GraduationCap], ['Academics', Building2],
   ['Guardians', UserCheck], ['Teachers', Users], ['Users', UserCog],
@@ -199,6 +204,7 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authMessage, setAuthMessage] = useState('');
   const [authError, setAuthError] = useState('');
+  const [accessBlocked, setAccessBlocked] = useState('');
   const [authDevToken, setAuthDevToken] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -530,12 +536,30 @@ export default function App() {
     try {
       profile = await request('/api/v1/auth/me', {}, activeToken);
     } catch (error) {
-      // Only an explicit 401 for the still-current token ends the session.
-      // Network/5xx/403 failures and stale responses from an older token must
-      // never sign out a fresh login.
-      if (error?.status === 401 && tokenRef.current === activeToken) {
+      // Stale responses from an older token must never change session state.
+      if (tokenRef.current !== activeToken) return;
+      // Only an explicit 401 for the still-current token ends an expired or
+      // revoked session. Network/5xx failures leave it intact.
+      if (error?.status === 401) {
         applyToken('');
         setMe(null);
+        return;
+      }
+      // An explicit 403 on /auth/me means a suspended/inactive membership or a
+      // blocked network. Clear the unusable token and show a clear message
+      // instead of leaving a signed-in shell that cannot load data.
+      if (error?.status === 403 && error?.path === '/api/v1/auth/me') {
+        const message = blockedAccessMessage(error.message);
+        applyToken('');
+        setMe(null);
+        setStudents([]);
+        setChats([]);
+        setAccessBlocked(message);
+        setAuthMode('login');
+        setAuthMessage('');
+        setSsoLoginError('');
+        setAuthError(message);
+        setShowLogin(true);
       }
       return;
     }
@@ -582,6 +606,7 @@ export default function App() {
         const data = await res.json().catch(() => ({detail: 'Request failed'}));
         if (!res.ok) throw new Error(data.detail || 'Single sign-on failed');
         applyToken(data.access_token);
+        setAccessBlocked('');
         setShowLogin(false);
       } catch (error) {
         setSsoLoginError(error.message);
@@ -3235,9 +3260,21 @@ export default function App() {
     e.preventDefault();
     const body = new URLSearchParams({username:email,password});
     const res = await fetch(`${API}/api/v1/auth/login`, {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});
-    const data = await res.json();
-    if (!res.ok) return alert(data.detail || 'Login failed');
-    applyToken(data.access_token); setShowLogin(false);
+    const data = await res.json().catch(() => ({detail:'Sign in failed. Please try again.'}));
+    if (!res.ok) {
+      if (res.status === 403) {
+        const message = blockedAccessMessage(data.detail);
+        setAccessBlocked(message);
+        setAuthError(message);
+      } else {
+        setAuthError(data.detail || 'Sign in failed. Please try again.');
+      }
+      return;
+    }
+    applyToken(data.access_token);
+    setAccessBlocked('');
+    setAuthError('');
+    setShowLogin(false);
   }
   function openAuth(mode) {
     setAuthMode(mode);
@@ -3652,10 +3689,11 @@ export default function App() {
       <div className="sidebar-bottom"><div className="help-card"><Sparkles size={17}/><b>{t('School assistant')}</b><p>{t('Get insights and help with daily school operations.')}</p><button onClick={()=>setActive('Chatboard')}>{t('Open assistant')}</button></div><div className="user-mini"><div className="avatar">{(me?.full_name||'School Admin').split(' ').filter(Boolean).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</div><div><b>{me?.full_name || t('School Admin')}</b><small>{t(me?.role || 'Preview mode')}</small></div></div></div>
     </aside>
     <main className="main" id="main-content" tabIndex={-1}>
-      <header className="topbar" aria-label={t('Workspace header')}><div className="crumb"><Menu size={18} aria-hidden="true"/><span>{t('Workspace')}</span><b>/</b><strong>{t(active)}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?t('Switch language to Urdu'):t('Switch language to English')} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn search-btn" aria-label={t('Search')}><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={notifications.unread?t('Notifications ({count} unread)',{count:notifications.unread}):t('Notifications')} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label={t('Notifications')}><div className="notification-head"><b>{t('Notifications')}</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>{t('Mark all read')}</button></div>{notificationsBusy?<div className="empty small">{t('Loading…')}</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString(locale)}</time></button>):<div className="empty small">{t('No notifications.')}</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{applyToken('');setMe(null)}}>{t('Sign out')}</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>{t('Sign in')}</button>}</div></header>
+      <header className="topbar" aria-label={t('Workspace header')}><div className="crumb"><Menu size={18} aria-hidden="true"/><span>{t('Workspace')}</span><b>/</b><strong>{t(active)}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?t('Switch language to Urdu'):t('Switch language to English')} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn search-btn" aria-label={t('Search')}><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={notifications.unread?t('Notifications ({count} unread)',{count:notifications.unread}):t('Notifications')} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label={t('Notifications')}><div className="notification-head"><b>{t('Notifications')}</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>{t('Mark all read')}</button></div>{notificationsBusy?<div className="empty small">{t('Loading…')}</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString(locale)}</time></button>):<div className="empty small">{t('No notifications.')}</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{applyToken('');setMe(null);setAccessBlocked('')}}>{t('Sign out')}</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>{t('Sign in')}</button>}</div></header>
       <div className="content">
         <div className="welcome-row"><div><div className="eyebrow">{t('THURSDAY, SCHOOL WORKSPACE')}</div><h1>{active==='Overview'?t('Good day, {name}',{name:me?.full_name || t('there')}):active==='Attendance'?attendanceText.title:t(active)}</h1><p>{active==='Attendance'?attendanceText.description:t('Here’s what’s happening across your school today.')}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive(quickAction)}><Plus size={17}/>{active==='Chatboard'?t('New conversation'):t('Quick action')}</button>}</div>
         {token&&me&&me.email_verified===false&&<div className="attendance-alert" role="status"><span>{t('Your email is not verified yet. Verify it to secure password recovery.')}</span><button type="button" className="outline-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div>}
+        {accessBlocked&&!token&&!showLogin&&<div className="attendance-alert error" role="alert">{t(accessBlocked)}</div>}
         {active==='Overview'&&<>
           {!token?<section className="panel coming"><div className="assistant-icon"><LayoutDashboard/></div><h3>{t('Role-based dashboard')}</h3><p>{t('Sign in to see live numbers for your role, school and classes.')}</p><button type="button" className="primary" onClick={()=>openAuth('login')}>{t('Sign in')}</button></section>:
           dashboardBusy?<div className="empty"><LayoutDashboard size={30}/><b>{t('Loading dashboard…')}</b></div>:
@@ -4852,7 +4890,7 @@ export default function App() {
       {authMode==='reset'&&<><h2 id="login-title">{t('Choose a new password')}</h2><p>{t('Paste the reset code and set a new password.')}</p><label htmlFor="reset-code">{t('Reset code')}</label><input id="reset-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><label htmlFor="reset-password">{t('New password')}</label><input id="reset-password" type="password" autoComplete="new-password" required minLength={10} value={authNewPassword} onChange={e=>setAuthNewPassword(e.target.value)}/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Updating…'):t('Update password')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button><button type="button" className="text-btn" onClick={requestPasswordReset} disabled={authBusy}>{t('Resend code')}</button></div></>}
       {authMode==='verify'&&<><h2 id="login-title">{t('Verify your email')}</h2><p>{t('Send a verification code, then paste it below.')}</p><label htmlFor="verify-email">{t('Email')}</label><input id="verify-email" type="email" autoComplete="email" required value={me?.email||email} readOnly={!!me?.email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestEmailVerification} disabled={authBusy}>{authBusy?t('Sending…'):t('Send verification code')}</button><label htmlFor="verify-code">{t('Verification code')}</label><input id="verify-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Verifying…'):t('Verify email')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
       {ssoLoginError&&<div className="attendance-alert error" role="alert">{t(ssoLoginError)}</div>}
-      {authError&&<div className="attendance-alert error" role="alert">{authError}</div>}
+      {(authError||(accessBlocked&&authMode==='login'))&&<div className="attendance-alert error" role="alert">{t(authError||accessBlocked)}</div>}
       {authMessage&&<div className="attendance-alert success" role="status">{authMessage}</div>}
       {authDevToken&&<small>Development code: <code>{authDevToken}</code></small>}
     </form></div>}

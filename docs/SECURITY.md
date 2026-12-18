@@ -22,10 +22,13 @@
 - Production API documentation endpoints disabled.
 - Frontend security headers and CSP configured in `vercel.json`; bearer tokens
   are kept in `sessionStorage` rather than `localStorage`. On page refresh only
-  an explicit `401` from `/api/v1/auth/me` for the still-current token clears
-  the session; network/5xx/403 errors, auxiliary endpoint failures and stale
-  responses from a superseded token never force a sign-out, so token revocation
-  remains authoritative without denial-of-session races.
+  an explicit `401` or `403` from `/api/v1/auth/me` for the still-current token
+  ends the session; network/5xx errors, auxiliary endpoint failures and stale
+  responses from a superseded token never force a sign-out. An explicit `403`
+  (suspended/inactive membership or blocked network) clears the unusable local
+  token and shows a clear suspended/blocked message instead of a broken
+  signed-in shell, so token revocation remains authoritative without
+  denial-of-session races.
 - Accessible sign-in dialog, skip link, keyboard focus styles and labelled
   icon-only controls.
 - AI progress assistant safeguards: provider-independent adapter, disabled by

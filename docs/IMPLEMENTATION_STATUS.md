@@ -56,7 +56,7 @@ summary, pending list and per-change checklist.
 - P2 enterprise access control (IP allow-list): tenant-scoped `GET`/`PUT /api/v1/security/ip-allowlist` behind the existing `school.settings.update` permission, validated and canonicalised IP/CIDR entries (IPv4 and IPv6, deduplicated, max 100) stored in `tenant_settings.ip_allowlist_json` (migration `023`). The rule is disabled by default. When enabled, `current_context` rejects any authenticated tenant request from an address outside the list with `403`, and the chat WebSocket handshake closes before accepting the socket. Enabling requires the caller's own resolved address to be listed, preventing immediate self-lockout; blocked callers cannot read or change the policy. The client address comes from the socket peer, or from `X-Forwarded-For`/`X-Real-IP` only when `TRUST_PROXY_HEADERS=true` (documented as a trusted-proxy-only setting). Changes are audited as `security.ip_allowlist_updated`, and the Settings screen shows the toggle, entries, current IP and allowed/blocked state with Urdu/RTL labels. Migration `023` is required to enable it; before it runs the endpoint reports `available: false` and updates return `503` while every other tenant route keeps working.
 - P2 enterprise identity (OIDC single sign-on): tenant-scoped `GET`/`PUT /api/v1/security/sso` behind `school.settings.update` stores a per-tenant OIDC configuration (provider label, issuer, client ID, Fernet-encrypted client secret, scopes, allowed email domains, default role, JIT provisioning toggle) in `tenant_sso_configs` (migration `024`); the secret is encrypted with a key derived from `JWT_SECRET` and is never returned by the API or written to audit metadata. The public flow (`GET /api/v1/auth/sso/{slug}`, `POST /api/v1/auth/sso/{slug}/start`, `GET /api/v1/auth/sso/callback`, `POST /api/v1/auth/sso/exchange`) uses authorization-code + PKCE with a single-use state row (`sso_login_states`) and nonce, exchanges the code at the provider token endpoint, validates the ID token against the provider JWKS (signature, `iss`, `aud`, `exp`, `nonce`; asymmetric algorithms only), requires a configured email domain, resolves the user and membership (provisioning only when JIT is enabled and never with `school_admin`) and issues a short-lived single-use exchange code (`sso_exchange_codes`) that the frontend trades for the normal API JWT. Failures redirect with safe `sso_error` codes; `auth.sso_login` and `auth.sso_jit_provisioned` are audited. A `mock://local` provider is available only outside production. The login screen adds a school-slug SSO entry and handles `?sso_code`/`?sso_error`; the Settings screen adds the SSO panel with Urdu/RTL labels. Migration `024` is required; before it runs the config endpoint reports `available: false`, updates return `503` and every existing route keeps working.
 - P2 enterprise provisioning (SCIM 2.0): per-tenant SCIM bearer token managed through `GET /api/v1/security/scim`, `POST /api/v1/security/scim/token` and `DELETE /api/v1/security/scim/token` behind `school.settings.update`; only a SHA-256 digest and non-secret prefix are stored in `tenant_scim_configs` (migration `025`), and the plaintext token is returned once on generation/rotation. SCIM 2.0 endpoints `/scim/v2/ServiceProviderConfig`, `/scim/v2/Users` and `/scim/v2/Groups` authenticate the per-tenant token, return `application/scim+json` including standard `Error` responses, and also enforce the tenant IP allow-list. Users map to `users` + `memberships` + `user_roles` with a primary role from the role extension (`urn:unified-school:scim:schemas:extension:role:1.0`) or `roles[0]`, default `student`, never `school_admin`; the optional guardian extension (`urn:unified-school:scim:schemas:extension:guardian:1.0`) links parent accounts to students as verified `ParentStudentLink` rows (removed links are revoked, never hard-deleted). Groups map to `roles` and `user_roles`: system roles cannot be renamed/deleted, `school_admin` is read-only, custom groups can be renamed and deleted only when empty. Listing supports single simple filters (`userName`, `emails.value`, `displayName`, `name.formatted`, `active`, `id`; `displayName`/`id` for groups) and `startIndex`/`count` pagination. `PATCH`/`PUT` update names, emails, roles, active state and guardian links; `DELETE` users sets the membership to `inactive` (never hard-deletes users or history). Provisioning writes are audited (`scim.user_created`, `scim.user_updated`, `scim.user_deactivated`, `scim.user_reactivated`, `scim.guardian_links_updated`, `scim.group_created`, `scim.group_updated`, `scim.group_deleted`) plus token rotation/revocation. The Settings screen adds a SCIM panel showing the base URL and token prefix with generate/rotate/revoke controls and one-time token display with Urdu/RTL labels. Before migration `025` the config endpoint reports `available: false`, admin writes and SCIM calls return `503` naming migration `025`, and every other route keeps working.
-- P0 production reliability and narrow-screen UI fixes: the PWA shell cache is bumped to `unified-school-shell-v3`, navigation requests bypass the HTTP cache (`cache: 'no-store'`), and `main.jsx` reloads once when an existing service-worker controller is replaced so a stale running shell cannot keep old JavaScript after a deploy; `updateViaCache: 'none'` and a visibility-triggered `registration.update()` pick up new workers promptly. The frontend auth refresh only ends the session on an explicit `401` from `/auth/me` for the still-current token, ignores stale responses using a token ref, and treats `/students` or `/chat/conversations` failures as auxiliary so a network/5xx error cannot sign out a fresh login; all token writes go through `applyToken`. `vercel.json` pins the Vercel function region to `syd1` (close to the Supabase `ap-southeast-2` database), and `bcrypt==4.0.1` is pinned in both `backend/requirements.txt` and `pyproject.toml` so passlib 1.7.4 does not log the missing `bcrypt.__about__` version warning. Responsive CSS keeps the topbar and Sign in/Sign out buttons within narrow (300–375px) LTR/RTL viewports, hides the Search button at ≤360px, gives settings helper paragraphs a 1.6 line-height with `overflow-wrap:anywhere`, and wraps long callback URLs/code. No database migration is required.
+- P0 production reliability and narrow-screen UI fixes: the PWA shell cache is bumped to `unified-school-shell-v3`, navigation requests bypass the HTTP cache (`cache: 'no-store'`), and `main.jsx` reloads once when an existing service-worker controller is replaced so a stale running shell cannot keep old JavaScript after a deploy; `updateViaCache: 'none'` and a visibility-triggered `registration.update()` pick up new workers promptly. The frontend auth refresh only ends the session on an explicit `401` from `/auth/me` for the still-current token, ignores stale responses using a token ref, and treats `/students` or `/chat/conversations` failures as auxiliary so a network/5xx error cannot sign out a fresh login; all token writes go through `applyToken`. An explicit `403` from `/auth/me` for the still-current token (e.g., a suspended/inactive membership or blocked network) clears the unusable session instead of leaving a broken signed-in shell and shows a clear bilingual “access suspended or blocked” message in the sign-in dialog and as a page banner; sign-in `403` responses show the same clear message in the dialog rather than a browser alert. `vercel.json` pins the Vercel function region to `syd1` (close to the Supabase `ap-southeast-2` database), and `bcrypt==4.0.1` is pinned in both `backend/requirements.txt` and `pyproject.toml` so passlib 1.7.4 does not log the missing `bcrypt.__about__` version warning. Responsive CSS keeps the topbar and Sign in/Sign out buttons within narrow (300–375px) LTR/RTL viewports, hides the Search button at ≤360px, gives settings helper paragraphs a 1.6 line-height with `overflow-wrap:anywhere`, and wraps long callback URLs/code. No database migration is required.
 
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
@@ -1420,9 +1420,13 @@ The project contains working MVP foundations and first-stage domain APIs, but it
 - Known limitations: sign-in itself is not blocked (the policy is tenant data and
   is enforced after authentication), a blocked administrator needs a database
   edit or an allowed address to recover, and the allow-list is checked per
-  request with one indexed settings lookup (no caching). Production Supabase is
-  still at revision `022`; the feature stays `available: false` until migration
-  `023` is applied there (commands in `docs/DEPLOYMENT.md`).
+  request with one indexed settings lookup (no caching). At the time of this
+  validation run production Supabase reported revision `022`; the feature stays
+  `available: false` until migration `023` is applied there (commands in
+  `docs/DEPLOYMENT.md`). Later correction: production revision was manually
+  verified as `025` (head) on 2026-12-17 after a manual `pg_dump` of the public
+  schema, and migrations `024` and `025` were applied via the Supabase session
+  pooler (see the 2026-12-18 smoke entry).
 
 ### Validation record - 2026-12-17 (Enterprise identity: OIDC SSO)
 
@@ -1459,8 +1463,11 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   errors**; the `sso_code` query parameter is removed from the URL.
 - Known limitations: the mock provider is available only outside production;
   SAML is not implemented; a real identity provider still needs to be configured
-  by the school; production Supabase remains at revision `022` until migrations
-  `023` and `024` are applied there (commands in `docs/DEPLOYMENT.md`).
+  by the school. At the time of this validation run production Supabase reported
+  revision `022`; later correction: production revision was manually verified as
+  `025` (head) on 2026-12-17 after a manual `pg_dump` of the public schema, and
+  migrations `024` and `025` were applied via the Supabase session pooler (see
+  the 2026-12-18 smoke entry).
 
 ### Production smoke - 2026-12-17 (OIDC SSO)
 
@@ -1472,12 +1479,15 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   /api/v1/auth/sso/some-school` returns `404` (school not found, not `500`),
   `/api/v1/security/ip-allowlist` and `/api/v1/settings` still return `401`,
   and `/api/v1/health` returns `200`.
-- The production database is still at revision `022`, so the compatibility path
-  is active there: the SSO config reports `available: false` and updates/start
-  return `503` naming migration `024` until migrations `023` and `024` are
-  applied in Supabase. Signed-in verification of the allow-list and SSO panels
-  is pending those migrations and, for a real provider, the school's OIDC
-  details and `SSO_FRONTEND_URL`.
+- At the time of these checks the production database reported revision `022`,
+  so the compatibility path was active there: the SSO config reported
+  `available: false` and updates/start returned `503` naming migration `024`
+  until migrations `023` and `024` were applied in Supabase. Later correction:
+  production revision was manually verified as `025` (head) on 2026-12-17 after
+  a manual `pg_dump` of the public schema, and migrations `024` and `025` were
+  applied via the Supabase session pooler. Signed-in verification of the
+  allow-list and SSO panels is pending administrator credentials and, for a real
+  provider, the school's OIDC details and `SSO_FRONTEND_URL`.
 
 ### Production smoke - 2026-12-16 (IP allow-list)
 
@@ -1488,10 +1498,13 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   (a route that was not deployed would return `404`), `/api/v1/health` returns
   `200`, and `/api/v1/settings` and `/api/v1/auth/me` still return `401` without
   a token instead of `500`, so the deploy did not break existing routes.
-- The production database is still at revision `022`, so the compatibility path
-  is active there: the feature reports `available: false` and updates return
-  `503` until migration `023` is applied. Signing in and enabling the allow-list
-  is pending that migration.
+- At the time of these checks the production database reported revision `022`,
+  so the compatibility path was active there: the feature reported
+  `available: false` and updates returned `503` until migration `023` was
+  applied. Later correction: production revision was manually verified as `025`
+  (head) on 2026-12-17 after a manual `pg_dump` of the public schema. Signing in
+  and enabling the allow-list remains pending administrator credentials and the
+  allow-list block test from another network.
 
 ### Validation record - 2026-12-17 (Enterprise provisioning: SCIM 2.0)
 
@@ -1533,9 +1546,11 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   backend for the self-hosted stack (otherwise the SPA fallback would answer).
 - Known limitations: SCIM supports one simple filter expression per request,
   no bulk/sort/etag, and never hard-deletes users, groups with members or
-  history; SAML is not implemented; production Supabase remains at revision
-  `022` until migrations `023`, `024` and `025` are applied there (commands in
-  `docs/DEPLOYMENT.md`).
+  history; SAML is not implemented. At the time of this validation run
+  production Supabase reported revision `022`; later correction: production
+  revision was manually verified as `025` (head) on 2026-12-17 after a manual
+  `pg_dump` of the public schema, and migrations `024` and `025` were applied
+  via the Supabase session pooler (see the 2026-12-18 smoke entry).
 
 ### Production smoke - 2026-12-17 (SCIM 2.0 provisioning)
 
@@ -1552,16 +1567,18 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   function instead of the SPA fallback: without a token they return
   `401 application/scim+json` with the standard SCIM Error schema
   (`schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"]`,
-  `detail: "A SCIM bearer token is required"`). With a dummy bearer token they
-  return `503 application/scim+json` with detail
+  `detail: "A SCIM bearer token is required"`). At the time of these checks the
+  production database reported revision `022`; with a dummy bearer token they
+  returned `503 application/scim+json` with detail
   `SCIM provisioning is unavailable until database migration 025 is applied`,
-  confirming the deploy-safe compatibility path is active because the production
-  database is still at revision `022`.
-- Signed-in verification of the SCIM panel (token generation, Users/Groups
-  provisioning, rotation/revocation) remains pending migrations `023`, `024` and
-  `025` in Supabase and the school's identity provider configuration. The
-  allow-list and OIDC SSO production verification remains pending those
-  migrations as well.
+  confirming the deploy-safe compatibility path was active. Later correction:
+  production revision was manually verified as `025` (head) on 2026-12-17 after
+  a manual `pg_dump` of the public schema, and migrations `024` and `025` were
+  applied via the Supabase session pooler. The 2026-12-18 smoke then returned
+  `401 Invalid SCIM bearer token` for a dummy token, agreeing with that revision.
+  Signed-in SCIM verification remains pending administrator credentials and SCIM
+  with a real IdP; allow-list block test from another network, real OIDC
+  provider and backup restore drill are also pending.
 
 ### Validation record - 2026-12-18 (Production reliability and narrow-screen UI)
 
@@ -1620,9 +1637,51 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   `/scim/v2/ServiceProviderConfig` return `401 application/scim+json` with
   `A SCIM bearer token is required` without a token, and
   `401 ... "Invalid SCIM bearer token"` with a dummy bearer token (rather than
-  the migration-`025` `503`). This indicates `tenant_scim_configs` (migration
-  `025`) is present in production. Signed-in allow-list/SSO/SCIM verification
-  still needs production administrator credentials and provider configuration.
+  the migration-`025` `503`). This agrees with the production database revision
+  manually verified on 2026-12-17 as `025` (head), after a manual `pg_dump` of
+  the public schema; migrations `024` and `025` were applied via the Supabase
+  session pooler. Earlier 2026-12-17/18 smoke entries that recorded revision
+  `022` reflect the HTTP compatibility checks before that manual database
+  verification and are superseded. Still pending: allow-list block test from
+  another network, real OIDC provider, SCIM with a real IdP, backup restore
+  drill; signed-in verification also needs production administrator credentials
+  and provider configuration.
 - Local validation for this fix remains recorded above: 162 backend tests,
   bcrypt 4.0.1 passlib check, 344/0 i18n, production build, `sw.js` syntax and
   LTR/RTL browser QA at 300/320/375px.
+
+### Validation record - 2026-12-18 (Suspended/blocked account access message)
+
+- Frontend auth refresh: an explicit `403` from `/api/v1/auth/me` for the
+  still-current token now clears the unusable session (`applyToken('')`), clears
+  `me`/students/chats, opens the sign-in dialog and shows the clear message
+  “Your access has been suspended or blocked. Contact your school
+  administrator.” (or the backend's school IP allow-list detail); dismissing the
+  dialog keeps a page banner with the same message instead of a broken
+  signed-in shell. A sign-in `403` shows the same message in the dialog rather
+  than a browser alert. Stale-token checks, explicit-`401` handling, network/5xx
+  and auxiliary-failure tolerance remain unchanged.
+- Urdu/RTL: added Urdu entries for the suspended/blocked message, the IP
+  allow-list block detail, `Incorrect email or password` and the generic sign-in
+  failure, and rendered the auth alerts through `t()`. `npm run check:i18n`
+  passed with **344 static literals and 0 missing Urdu entries**; `npm run build`
+  passed (produced `dist/assets/index-DpR9e1Yl.js` and unchanged
+  `dist/assets/index-BlgRqAYT.css`).
+- Backend: full pytest suite **162 passed** (only the pre-existing Starlette
+  `anyio.abc.BlockingPortal` deprecation warning). The backend behavior was
+  unchanged; existing `/auth/me` suspension tests remain green.
+- Local browser QA against the rebuilt app and local API with a suspended
+  membership: reloading with the old token got `403` on `/api/v1/auth/me`,
+  `sessionStorage.us_token` was cleared, the sign-in dialog opened with the
+  exact English message and no broken signed-in loading state; closing the
+  dialog left the persistent English banner; submitting the suspended account
+  showed the same message in the dialog with **0 browser alerts**; switching to
+  Urdu reloaded with `dir="rtl"` and showed the exact Urdu message. The only
+  browser log entries were the expected `403` network responses for the
+  intentional suspended-account requests; there were **0 uncaught JavaScript
+  exceptions / app console errors**.
+- Documentation correction: production Alembic revision is `025` (head),
+  manually verified on 2026-12-17 after a manual `pg_dump` of the public schema;
+  migrations `024` and `025` were applied via the Supabase session pooler.
+  Remaining pending: allow-list block test from another network, real OIDC
+  provider, SCIM with a real IdP, backup restore drill.
