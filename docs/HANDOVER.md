@@ -70,8 +70,8 @@ Deployment: `docs/DEPLOYMENT.md`. Tests: `docs/TESTING.md`.
 | P2 SaaS plans and billing | Done manually | Plan catalogue, subscriptions, manual invoices, platform control plane; payment gateway pending |
 | P2 self-hosted installer and update channel | Done | Compose stack, installer, read-only update manifest; signature/rollout hardening pending |
 | P2 advanced analytics and observability | Done | Tenant aggregates, per-process metrics, no tenant data in metrics |
-| P2 enterprise controls | **Partial** | IP allow-list (migration `023`), OIDC SSO (migration `024`) and SCIM 2.0 provisioning (migration `025`) implemented; retention/SIEM pending; production migrations `023`/`024`/`025` pending |
-| Production database | **Revision `022`** | Migrations `023`, `024` and `025` not yet applied; allow-list, SSO and SCIM report `available: false` until then |
+| P2 enterprise controls | **Partial** | IP allow-list (migration `023`), OIDC SSO (migration `024`) and SCIM 2.0 provisioning (migration `025`) implemented; retention/SIEM pending; production SCIM schema observed present, signed-in verification pending |
+| Production database | **Schema through `025` observed** | 2026-12-18 smoke: SCIM returns `401 Invalid SCIM bearer token` for a dummy token instead of migration-`025` `503`, so `tenant_scim_configs` exists; confirm exact Alembic revision and signed-in allow-list/SSO/SCIM smoke |
 
 Current numbers: **162 backend tests passing**, frontend build passing,
 `check:i18n` at **344 static literals with 0 missing Urdu entries**.
@@ -265,6 +265,12 @@ Current numbers: **162 backend tests passing**, frontend build passing,
 - Validation: 162 backend tests, bcrypt 4.0.1 passlib check, `check:i18n` 344/0,
   production build, `node --check sw.js`, JSON check and local browser QA at
   300/320/375px in English/Urdu RTL recorded in `docs/IMPLEMENTATION_STATUS.md`.
+- Production smoke: commit `9abf423` deployed; production serves
+  `assets/index-B13w92il.js` / `assets/index-BlgRqAYT.css`, `sw.js` v3 with
+  update-safe headers, browser cache `unified-school-shell-v3` containing the
+  current shell/assets, API health `200` in region `syd1` and SCIM schema
+  present (`401 Invalid SCIM bearer token` for a dummy token). Full record is in
+  `docs/IMPLEMENTATION_STATUS.md`.
 
 ---
 
@@ -274,9 +280,10 @@ Current numbers: **162 backend tests passing**, frontend build passing,
 | --- | --- |
 | Frontend (Vercel) | `https://unified-school-sohaibahmedgondal-4578.vercel.app` |
 | API (Vercel) | `https://unified-school-two.vercel.app` |
-| Production frontend bundle at handover | `assets/index-CaO8A84P.js` (includes the SCIM panel) |
+| Production frontend bundle at handover | `assets/index-B13w92il.js` and `assets/index-BlgRqAYT.css` (v3 shell + reliability/UI fixes) |
+| Production function region | `syd1` (`vercel.json` `"regions": ["syd1"]`; `X-Vercel-Id` shows `syd1`) |
 | Supabase project ref | `lzfeguvzajqttqzqzrrv` |
-| Production DB revision | `022` (migrations `023`, `024` and `025` pending) |
+| Production DB revision | Schema through `025` observed on 2026-12-18; exact Alembic revision and signed-in enterprise smoke still to confirm |
 | Local CI | GitHub Actions `ci.yml`: backend pytest, frontend i18n + build |
 
 Both Vercel projects auto-deploy from `main`. A push therefore changes
@@ -292,8 +299,10 @@ production; verify after every push (health, bundle hash, key routes).
   required for a meaningful IP allow-list there (Vercel overwrites
   `X-Forwarded-For`).
 - Production sign-in credentials are not stored in this repository or in this
-  document. The production database is at revision `022`, so the allow-list,
-  SSO and SCIM provisioning are not yet usable in production.
+  document. On 2026-12-18 the SCIM endpoint returned `401 Invalid SCIM bearer
+  token` for a dummy token instead of the migration-`025` `503`, so
+  `tenant_scim_configs` is present; signed-in allow-list/SSO/SCIM availability
+  still needs confirmation with administrator credentials.
 - OIDC SSO needs `SSO_CALLBACK_BASE_URL`/`SSO_FRONTEND_URL` only when the public
   origins differ from the request base/first `CORS_ORIGINS`; the production
   frontend and API origins are different hosts, so set `SSO_FRONTEND_URL` to the
@@ -304,6 +313,8 @@ production; verify after every push (health, bundle hash, key routes).
 
 | Commit | Summary |
 | --- | --- |
+| `9abf423` | fix: harden PWA updates, auth refresh, region and narrow UI |
+| `e01a126` | docs: record SCIM 2.0 production smoke |
 | `050f388` | fix: route `/scim/v2` to the API on Vercel and nginx |
 | `d57fcf8` | feat: add tenant SCIM 2.0 provisioning with deploy-safe migration guard |
 | `415b2b4` | docs: record OIDC SSO production smoke |
@@ -373,10 +384,13 @@ local-only QA database. Do not commit credentials, tokens or `.env` files.
 
 ## 7. Pending work
 
-### 7.1 Immediate production step — apply migrations `023`, `024` and `025`
+### 7.1 Immediate production step — verify migrations `023`, `024` and `025`
 
-The features are deployed but inert until the production database has the
-migration `023` columns and the migration `024` and `025` tables. Running
+The 2026-12-18 smoke shows the SCIM schema is present in production (a dummy
+SCIM bearer token returns `401 Invalid SCIM bearer token`, not the
+migration-`025` `503`), so the migrations appear to have been applied. Re-check
+the production Alembic revision; if any of `023`, `024` or `025` is still
+missing, the features remain inert until the columns/table exist. Running
 `upgrade head` applies all three in order.
 
 **Preferred — Alembic against the Supabase session pooler (port `5432`):**
@@ -443,12 +457,13 @@ Choose one slice at a time and follow the documentation discipline above.
 
 **A. OIDC single sign-on — implemented (migration `024`).** Pending only real
 provider details (issuer, client ID/secret, allowed domains, default role,
-`SSO_FRONTEND_URL`) and production migration `024`. SAML remains a later
-option.
+`SSO_FRONTEND_URL`) and confirmation that migration `024` is applied in
+production. SAML remains a later option.
 
-**B. SCIM 2.0 provisioning — implemented (migration `025`).** Pending only
-production migration `025` and a school's identity provider configuration
-(create a token in Settings and paste it plus the base URL into the provider).
+**B. SCIM 2.0 provisioning — implemented (migration `025`).** Production SCIM
+schema is observed present; pending signed-in verification and a school's
+identity provider configuration (create a token in Settings and paste it plus
+the base URL into the provider).
 
 **C. Automated retention and SIEM export**
 - Retention policy table per data class (audit logs, notifications, messages,
@@ -489,9 +504,10 @@ production migration `025` and a school's identity provider configuration
    whether JIT provisioning is wanted for that provider.
 3. Decide retention windows per data class (audit logs, notifications, messages,
    attachments, attendance) and whether a legal hold is required.
-4. Confirm the production migration window for `023`, `024` and `025` and
-   whether `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL` and `SCIM_BASE_URL`
-   are set on the API project.
+4. Confirm the production Alembic revision (SCIM schema through `025` was
+   observed on 2026-12-18), any remaining migration gap, and whether
+   `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL` and `SCIM_BASE_URL` are set on
+   the API project.
 5. Confirm the first real providers to configure: AI, email/SMTP, payment
    gateway, malware scanning.
 
@@ -522,9 +538,11 @@ production migration `025` and a school's identity provider configuration
 
 ## 9. Risks and limitations worth knowing
 
-- **Production DB at `022`**: the allow-list, SSO and SCIM provisioning are
-  inert until migrations `023`, `024` and `025`; the compatibility paths are
-  intentionally conservative.
+- **Production SCIM schema observed present (2026-12-18)**: the 025 endpoint
+  returned `401 Invalid SCIM bearer token` for a dummy token instead of the
+  migration-`025` `503`, so `tenant_scim_configs` exists. If a deployment points
+  at an older database, allow-list/SSO/SCIM remain inert with conservative
+  compatibility responses; signed-in verification is still pending.
 - **PWA shell upgrades**: the v3 worker calls `skipWaiting()`/`clients.claim()`,
   and an existing controlled page reloads once on `controllerchange`; `/sw.js`
   stays `Cache-Control: max-age=0, must-revalidate`, and `updateViaCache: 'none'`
@@ -592,7 +610,8 @@ production migration `025` and a school's identity provider configuration
    and `docs/ROADMAP.md`.
 2. Run the backend suite and the frontend checks locally; confirm **162 tests**
    and a clean build.
-3. Apply migrations `023`, `024` and `025` in production, set
+3. Confirm the production Alembic revision (SCIM schema through `025` was
+   observed on 2026-12-18), apply any still-missing migration, set
    `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL` and (if needed)
    `SCIM_BASE_URL`, verify the allow-list, SSO and SCIM panels end to end, and
    record the smoke entry.

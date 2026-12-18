@@ -1594,3 +1594,35 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   browser production behavior; local development intentionally registers no
   worker, so final confirmation is the post-deploy production bundle/cache
   check and a returning-browser check when available.
+
+### Production smoke - 2026-12-18 (Production reliability and narrow-screen UI)
+
+- Commit `9abf423` (source + docs) auto-deployed. Production HTML serves
+  `assets/index-B13w92il.js` and `assets/index-BlgRqAYT.css`; the CSS contains
+  the appended topbar/button rules, the `.panel-head p{...line-height:1.6}`
+  rule and the Search hide rule at ≤360px. `sw.js` returns `200` with
+  `Cache-Control: public, max-age=0, must-revalidate`,
+  `Service-Worker-Allowed: /`, cache name `unified-school-shell-v3` and the
+  navigation `cache: 'no-store'` fetch.
+- Production browser check (fresh load, signed out): the worker is active and
+  controlling the page, the only cache is `unified-school-shell-v3`, and it
+  contains `/`, `/manifest.webmanifest`, the three icons and the current
+  `assets/index-B13w92il.js` and `assets/index-BlgRqAYT.css` entries, with no
+  `/api/*` entries. Console errors: **0**. The tab did not have an existing
+  `v2` controller at the start of this check, so the v2→v3 controllerchange
+  reload path was not reproduced in this production tab; the worker/version
+  and cache contents above and the source listener are verified.
+- API `GET /api/v1/health` returns `200` `{"status":"ok","service":"unified-school-api"}`
+  with `X-Vercel-Id: sin1::syd1::...`, confirming the function runs in `syd1`.
+  Unauthenticated `/api/v1/auth/me`, `/api/v1/security/scim` and
+  `/api/v1/security/sso` return `401`.
+- SCIM compatibility check: `/scim/v2/Users` and
+  `/scim/v2/ServiceProviderConfig` return `401 application/scim+json` with
+  `A SCIM bearer token is required` without a token, and
+  `401 ... "Invalid SCIM bearer token"` with a dummy bearer token (rather than
+  the migration-`025` `503`). This indicates `tenant_scim_configs` (migration
+  `025`) is present in production. Signed-in allow-list/SSO/SCIM verification
+  still needs production administrator credentials and provider configuration.
+- Local validation for this fix remains recorded above: 162 backend tests,
+  bcrypt 4.0.1 passlib check, 344/0 i18n, production build, `sw.js` syntax and
+  LTR/RTL browser QA at 300/320/375px.
