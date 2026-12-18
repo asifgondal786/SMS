@@ -2,7 +2,7 @@
 
 Last updated: **2026-12-18**
 Repository: `github.com/asifgondal786/SMS` (branch `main`)
-Feature state: SCIM 2.0 provisioning slice plus production reliability/auth-refresh, `syd1` region, bcrypt pin and narrow-screen UI fixes
+Feature state: SCIM 2.0 provisioning slice plus production reliability/auth-refresh, suspended-account access message, `syd1` region, bcrypt pin and narrow-screen UI fixes
 
 This document is the single entry point for a new maintainer or coding agent. It
 summarises what is built, what is deployed, what is pending, how to verify
@@ -287,7 +287,7 @@ Current numbers: **162 backend tests passing**, frontend build passing,
 | --- | --- |
 | Frontend (Vercel) | `https://unified-school-sohaibahmedgondal-4578.vercel.app` |
 | API (Vercel) | `https://unified-school-two.vercel.app` |
-| Production frontend bundle at handover | `assets/index-B13w92il.js` and `assets/index-BlgRqAYT.css` (v3 shell + reliability/UI fixes) |
+| Production frontend bundle at handover | `assets/index-DpR9e1Yl.js` and `assets/index-BlgRqAYT.css` (v3 shell + reliability/UI/suspended-access fixes) |
 | Production function region | `syd1` (`vercel.json` `"regions": ["syd1"]`; `X-Vercel-Id` shows `syd1`) |
 | Supabase project ref | `lzfeguvzajqttqzqzrrv` |
 | Production DB revision | `025` (head), manually verified on 2026-12-17 after a manual `pg_dump` of the public schema; migrations `024` and `025` applied via the Supabase session pooler |
@@ -324,6 +324,8 @@ production; verify after every push (health, bundle hash, key routes).
 
 | Commit | Summary |
 | --- | --- |
+| `b497847` | fix: show suspended-account message and correct production DB docs |
+| `eac631d` | docs: record 2026-12-18 production reliability smoke |
 | `9abf423` | fix: harden PWA updates, auth refresh, region and narrow UI |
 | `e01a126` | docs: record SCIM 2.0 production smoke |
 | `050f388` | fix: route `/scim/v2` to the API on Vercel and nginx |

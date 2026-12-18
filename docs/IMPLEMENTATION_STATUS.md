@@ -1685,3 +1685,27 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   migrations `024` and `025` were applied via the Supabase session pooler.
   Remaining pending: allow-list block test from another network, real OIDC
   provider, SCIM with a real IdP, backup restore drill.
+
+### Production smoke - 2026-12-18 (Suspended-account access message)
+
+- Commit `b497847` auto-deployed. Production HTML serves
+  `assets/index-DpR9e1Yl.js` and unchanged `assets/index-BlgRqAYT.css`; the JS
+  bundle contains the English and Urdu suspended/blocked messages, the
+  `No active school membership` mapping and the IP allow-list block detail.
+- `/sw.js` still returns `200` with
+  `Cache-Control: public, max-age=0, must-revalidate`,
+  `Service-Worker-Allowed: /`, `unified-school-shell-v3` and no-store
+  navigations. API `/api/v1/health` returns `200` with
+  `X-Vercel-Id: sin1::syd1::...`; unauthenticated `/api/v1/auth/me`,
+  `/api/v1/security/scim` and `/api/v1/security/sso` return `401`; a dummy SCIM
+  bearer token returns `401 Invalid SCIM bearer token`, agreeing with production
+  database revision `025` (head).
+- Production browser check (fresh profile) with a session token and the
+  `/api/v1/auth/me` response intercepted as
+  `403 {"detail":"No active school membership"}`: the deployed bundle served
+  `assets/index-DpR9e1Yl.js`, cleared `sessionStorage.us_token`, opened the
+  sign-in dialog with the exact “Your access has been suspended or blocked.
+  Contact your school administrator.” alert and left no broken dashboard
+  loading state, with **0 uncaught JavaScript exceptions**. The real API `403`
+  path was verified locally (above); signed-in production verification with a
+  real suspended account still needs production administrator credentials.
