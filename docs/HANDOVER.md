@@ -1,8 +1,8 @@
 # Handover and operating guide
 
-Last updated: **2026-12-17**
+Last updated: **2026-12-18**
 Repository: `github.com/asifgondal786/SMS` (branch `main`)
-Feature state: SCIM 2.0 provisioning slice plus the documentation commits that follow it
+Feature state: SCIM 2.0 provisioning slice plus production reliability/auth-refresh, `syd1` region, bcrypt pin and narrow-screen UI fixes
 
 This document is the single entry point for a new maintainer or coding agent. It
 summarises what is built, what is deployed, what is pending, how to verify
@@ -60,7 +60,7 @@ Deployment: `docs/DEPLOYMENT.md`. Tests: `docs/TESTING.md`.
 | Area | Status | Notes |
 | --- | --- | --- |
 | P0 foundation (tenancy, identity, roles, students, classes, chat, responsive UI) | Done | Includes session revoke, rate limiting, security headers |
-| P0 installable PWA | Done | Manifest, icons, production-only worker, offline shell, precached hashed assets |
+| P0 installable PWA | Done | Manifest, icons, production-only worker, offline shell, precached hashed assets; `v3` cache with no-store navigations and update reload |
 | P1 academic structure, guardians/parent portal, teacher workspace | Done | Campuses, sessions, sections, enrollments, verified links, assignments |
 | P1 attendance, homework, exams | Done | Corrections workflow, meeting bookings, submissions and results |
 | P1 announcements and notification delivery | Done (email) | Retry worker; SMS/WhatsApp/push providers pending |
@@ -196,7 +196,7 @@ Current numbers: **162 backend tests passing**, frontend build passing,
   local API and browser QA, production smoke recorded in
   `docs/IMPLEMENTATION_STATUS.md`.
 
-### 4.6 Latest slice — tenant SCIM 2.0 provisioning (migration `025`)
+### 4.6 Tenant SCIM 2.0 provisioning (migration `025`)
 
 - `backend/app/core/scim.py`: token generation/hashing (`scim_` prefix, SHA-256
   digest), SCIM schema constants, simple filter and pagination parsing, and the
@@ -237,6 +237,34 @@ Current numbers: **162 backend tests passing**, frontend build passing,
 - Validation: 8 tests in `backend/tests/test_scim.py`, full suite **162 passed**,
   local API and browser QA, production smoke recorded in
   `docs/IMPLEMENTATION_STATUS.md` once deployed.
+
+### 4.7 Latest slice — production reliability and narrow-screen UI fixes
+
+- Stale service-worker shell: `frontend/public/sw.js` cache is
+  `unified-school-shell-v3`; navigation fetches use `cache: 'no-store'` so a
+  deploy is not masked by HTTP cache. `frontend/src/main.jsx` registers with
+  `updateViaCache: 'none'`, triggers `registration.update()` when the tab
+  becomes visible, and reloads once on `controllerchange` only when an existing
+  controller is replaced (first install does not reload).
+- Auth refresh hardening: `App.jsx` tracks the active token in `tokenRef` and
+  routes every token write through `applyToken`. `refresh(activeToken)` clears
+  the session only on an explicit `401` from `/api/v1/auth/me` for the
+  still-current token; network/5xx/403 errors and auxiliary `/students` or
+  `/chat/conversations` failures keep the session, and stale responses from an
+  older token are ignored.
+- Runtime region: `vercel.json` adds `"regions": ["syd1"]`, placing the Vercel
+  function in Sydney near the Supabase `ap-southeast-2` database.
+- bcrypt compatibility: `bcrypt==4.0.1` is pinned in `backend/requirements.txt`
+  and `pyproject.toml` so passlib 1.7.4 does not emit the bcrypt version
+  warning (`bcrypt.__about__` was removed in newer releases).
+- Narrow-screen UI: `frontend/src/style.css` keeps topbar/actions and Sign in /
+  Sign out buttons inside 300–375px LTR/RTL viewports, hides the Search button
+  at ≤360px, sets settings helper paragraphs to `line-height:1.6` with
+  `overflow-wrap:anywhere`, and wraps long callback URL code. `App.jsx` marks
+  the Search button with `search-btn` for the narrow-screen rule.
+- Validation: 162 backend tests, bcrypt 4.0.1 passlib check, `check:i18n` 344/0,
+  production build, `node --check sw.js`, JSON check and local browser QA at
+  300/320/375px in English/Urdu RTL recorded in `docs/IMPLEMENTATION_STATUS.md`.
 
 ---
 
@@ -497,6 +525,16 @@ production migration `025` and a school's identity provider configuration
 - **Production DB at `022`**: the allow-list, SSO and SCIM provisioning are
   inert until migrations `023`, `024` and `025`; the compatibility paths are
   intentionally conservative.
+- **PWA shell upgrades**: the v3 worker calls `skipWaiting()`/`clients.claim()`,
+  and an existing controlled page reloads once on `controllerchange`; `/sw.js`
+  stays `Cache-Control: max-age=0, must-revalidate`, and `updateViaCache: 'none'`
+  plus visibility-triggered updates avoid stale shells after a deploy.
+- **Vercel region**: `vercel.json` pins `syd1` to match Supabase
+  `ap-southeast-2`. If the database moves, update `"regions"` and verify the
+  function-region part of `X-Vercel-Id` after deploy.
+- **Bcrypt pin**: keep `bcrypt==4.0.1` in both `backend/requirements.txt` and
+  `pyproject.toml` while passlib is `1.7.4`; newer bcrypt 4.x wheels trigger the
+  passlib version-reading warning.
 - **SCIM token**: only the SHA-256 digest and prefix are stored; the plaintext is
   shown once. Rotating or revoking takes effect immediately, so the identity
   provider must be updated after rotation. SCIM never hard-deletes users or

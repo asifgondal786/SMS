@@ -237,5 +237,21 @@
 .analytics-bar-fill{width:100%;background:linear-gradient(180deg,#4169e1,#7d99ef);border-radius:4px 4px 0 0;transition:height .2s ease}
 .analytics-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
 @media(max-width:950px){.analytics-grid{grid-template-columns:1fr}}
-.rtl .analytics-controls{justify-content:flex-start}
+
+/* Topbar fit, readable settings panels and long-value wrapping on narrow screens */
+.topbar{gap:10px;min-width:0}
+.crumb{min-width:0;flex:1 1 auto;overflow:hidden;white-space:nowrap}
+.crumb>svg{flex-shrink:0}
+.crumb strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top-actions{flex:0 0 auto;gap:10px}
+.top-actions>button,.top-actions .icon-btn,.top-actions .login-btn{flex:0 0 auto;white-space:nowrap}
+.notification-wrap{flex:0 0 auto}
+.login-btn{white-space:nowrap}
+.panel-head>div{min-width:0}
+.panel-head p{line-height:1.6;overflow-wrap:anywhere}
+.academic-subpanel .panel-head{align-items:flex-start}
+.academic-subpanel .panel-head>div{flex:1 1 auto;min-width:0}
+.academic-subpanel code,.panel code{overflow-wrap:anywhere;word-break:break-word}
+@media(max-width:650px){.topbar{padding:0 10px;gap:6px}.crumb{gap:8px}.top-actions{gap:4px}.top-actions .icon-btn{padding:7px;gap:4px}.login-btn{padding:7px 9px;font-size:12px}}
+@media(max-width:360px){.top-actions .search-btn{display:none}}
 

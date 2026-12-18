@@ -8,7 +8,9 @@
   `aud` claims. Legacy tokens without the Stage H claims remain valid until they
   expire; new tokens are validated strictly.
 - Password hashing with bcrypt, a 10-character minimum, and a letter+digit
-  strength requirement for new passwords.
+  strength requirement for new passwords. `passlib[bcrypt]==1.7.4` is pinned to
+  `bcrypt==4.0.1` in `backend/requirements.txt` and `pyproject.toml` to avoid
+  the passlib version-reading warning without changing stored hashes.
 - Login timing equalisation for unknown emails, and database-backed rate limits
   for registration and login.
 - API security headers: `X-Content-Type-Options`, `X-Frame-Options`,
@@ -19,7 +21,11 @@
 - `/api/v1/health` liveness and `/api/v1/health/ready` database readiness checks.
 - Production API documentation endpoints disabled.
 - Frontend security headers and CSP configured in `vercel.json`; bearer tokens
-  are kept in `sessionStorage` rather than `localStorage`.
+  are kept in `sessionStorage` rather than `localStorage`. On page refresh only
+  an explicit `401` from `/api/v1/auth/me` for the still-current token clears
+  the session; network/5xx/403 errors, auxiliary endpoint failures and stale
+  responses from a superseded token never force a sign-out, so token revocation
+  remains authoritative without denial-of-session races.
 - Accessible sign-in dialog, skip link, keyboard focus styles and labelled
   icon-only controls.
 - AI progress assistant safeguards: provider-independent adapter, disabled by

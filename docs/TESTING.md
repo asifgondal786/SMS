@@ -10,6 +10,14 @@ pip install -r requirements.txt
 pytest -q
 ```
 
+`requirements.txt` pins `passlib[bcrypt]==1.7.4` with `bcrypt==4.0.1` (mirrored in
+`pyproject.toml`); keep both pins in sync so passlib does not log
+`error reading bcrypt version`. To verify password hashing without that warning:
+
+```powershell
+python -c "import warnings, bcrypt; from passlib.context import CryptContext; warnings.simplefilter('error'); c=CryptContext(schemes=['bcrypt']); h=c.hash('TestPassword123!'); assert c.verify('TestPassword123!', h); print(bcrypt.__version__)"
+```
+
 The current suite contains 162 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
@@ -224,7 +232,26 @@ npm run build
 `npm run check:i18n` reads every static `t('...')` literal from `src/App.jsx`
 and fails when an English string has no Urdu entry in `src/i18n.js`; dynamic
 calls (`t(active)`, `t(name)`, `t(me?.role)`) are expected to fall back to
-English. The production build must pass before deployment.
+English. The production build must pass before deployment. Also run
+`node --check public/sw.js` after service-worker edits and parse `vercel.json`
+when changing deployment configuration.
+
+Auth-refresh hardening QA (frontend): sign in, then simulate a failing auxiliary
+request (`/api/v1/students` or `/api/v1/chat/conversations` returning `500` or
+offline) and confirm the session stays signed in and the shell does not clear
+`sessionStorage.us_token`. A network error or `403` on `/api/v1/auth/me` must
+also keep the session; only an explicit `401` from `/api/v1/auth/me` for the
+current token may clear it. A delayed response from an old token must not sign
+out a newer login. For deployed builds, check `/sw.js` returns
+`Cache-Control: public, max-age=0, must-revalidate` and
+`Service-Worker-Allowed: /`, and the worker cache is `unified-school-shell-v3`.
+
+Narrow-screen UI QA (manual/browser, both English and Urdu RTL): at 300, 320,
+360 and 375px widths on Settings and Overview, confirm the topbar crumb and
+actions stay inside the viewport, the Sign in/Sign out button never wraps or
+clips, Search hides at ≤360px, helper paragraphs under panel headings have
+1.6 line-height with no clipped first line, long callback URLs/code wrap inside
+their panel, and the console stays error-free.
 
 Role dashboard QA is manual: sign in as an administrator, teacher, parent and
 student (or the seeded QA users), confirm the sidebar hides modules the role
@@ -344,13 +371,17 @@ npm run preview -- --port 4173 --host 127.0.0.1
 
 Open `http://127.0.0.1:4173/` and confirm in DevTools that
 `link[rel=manifest]` and the icon link resolve, the worker is `activated` at
-scope `/`, and the cache `unified-school-shell-v2` contains `/`,
+scope `/`, and the cache `unified-school-shell-v3` contains `/`,
 `/manifest.webmanifest`, the icons and the hashed `/assets/*.js`/`*.css` files
 from the current `index.html`. No `/api/*` entry may appear. Then stop the
 preview server and reload: the app shell must still render (the signed-out
 shell is enough), the script and stylesheet requests must be served from the
 cache, and the console must stay free of errors. Reloading once online after a
-new build must replace the cached assets rather than accumulate them.
+new build must replace the cached assets rather than accumulate them. When a
+previously active `v2`/older worker is replaced by `v3`, an existing controlled
+tab reloads once on `controllerchange`; confirm the URL changes have no stale
+HTML (`Cache-Control`/network panel shows the navigation fetched with no-store)
+and the old `/assets/` entries are gone.
 
 Manual English/Urdu verification: toggle the top-bar language button, confirm
 navigation, dashboard, settings, announcements, chatboard and the sign-in dialog

@@ -1,6 +1,7 @@
 {
   "version": 2,
   "framework": "vite",
+  "regions": ["syd1"],
   "buildCommand": "npm --prefix frontend ci && npm --prefix frontend run build",
   "outputDirectory": "frontend/dist",
   "headers": [

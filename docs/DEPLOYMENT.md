@@ -6,6 +6,27 @@ The API connects to Postgres with a Supabase connection string. Supabase
 publishable and secret API keys are not required by this application and must
 not be added to the frontend.
 
+## Function region near the database
+
+`vercel.json` sets `"regions": ["syd1"]` so the Vercel Functions run in Sydney
+(`syd1`), close to the Supabase project in `ap-southeast-2`. Every function
+response carries `X-Vercel-Id` (for example `sin1::syd1::...`); confirm the
+function region is `syd1` after a deploy and check API latency from the target
+users. The region is project configuration, not an environment variable. If the
+Supabase project is moved to another region, update the `regions` array to the
+matching Vercel region and redeploy. Vercel's default for new projects is
+`iad1` (Washington, D.C.), which adds unnecessary round-trip time to an
+Australia-hosted database.
+
+## Python dependency compatibility
+
+Keep `bcrypt==4.0.1` pinned in both `backend/requirements.txt` and
+`pyproject.toml` while `passlib[bcrypt]==1.7.4` is used. passlib reads
+`bcrypt.__about__.__version__` for diagnostics; newer bcrypt 4.x wheels removed
+that attribute and log `error reading bcrypt version` on every password
+hash/verify. `4.0.1` is API-compatible and hashes/verifies without that warning
+or any change to stored hashes.
+
 ## Production environment variables
 
 Configure these names in Vercel Project Settings for Production (and Preview
@@ -108,11 +129,17 @@ URL would be blocked by `connect-src 'self'` until the CSP is updated.
 
 Deploy order matters: a new build changes the hashed `/assets/` names, so the
 browser downloads the new shell HTML first and the new worker precaches the new
-assets on its next install. The worker calls `skipWaiting()` and
-`clients.claim()`, and deletes `/assets/` entries that the current shell does not
-reference, so the cache does not grow with each release. API, health and worker
-requests are never cached; a navigation that cannot reach the network, or that
-receives a 5xx from a proxy or edge layer, is answered with the cached shell.
+assets on its next install. The worker cache is currently
+`unified-school-shell-v3`; navigation fetches use `cache: 'no-store'` so a
+stale HTTP-cached HTML shell cannot survive a deploy. The worker calls
+`skipWaiting()` and `clients.claim()`, and deletes `/assets/` entries that the
+current shell does not reference, so the cache does not grow with each release.
+`frontend/src/main.jsx` registers `/sw.js` with `updateViaCache: 'none'`,
+requests `registration.update()` when the tab becomes visible, and reloads the
+page once on `controllerchange` only when an existing controller was replaced
+(first installs do not reload). API, health and worker requests are never
+cached; a navigation that cannot reach the network, or that receives a 5xx from
+a proxy or edge layer, is answered with the cached shell.
 
 ## School IP allow-list and proxy headers
 

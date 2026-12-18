@@ -9,7 +9,7 @@
 // This worker is registered only in production builds; Vite development keeps
 // its normal behaviour without a service worker.
 
-const CACHE_NAME = 'unified-school-shell-v2';
+const CACHE_NAME = 'unified-school-shell-v3';
 const SHELL_URLS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
@@ -88,6 +88,9 @@ async function precacheShell() {
 }
 
 self.addEventListener('install', (event) => {
+  // Build a complete new shell cache before activating. skipWaiting plus the
+  // page-side controllerchange reload makes an update replace a stale running
+  // shell instead of leaving old JavaScript in control after a deploy.
   event.waitUntil(precacheShell().then(() => self.skipWaiting()));
 });
 
@@ -150,7 +153,7 @@ function fromCache(response) {
 }
 
 function networkFirstShell(request) {
-  return fetch(request)
+  return fetch(request, { cache: 'no-store' })
     .then((response) => {
       if (response.ok && response.type === 'basic') {
         const copy = response.clone();

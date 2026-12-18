@@ -136,7 +136,8 @@ export default function App() {
   });
   const t = (text, vars) => translate(lang, text, vars);
   const locale = localeOf(lang);
-  const [token, setToken] = useState(sessionStorage.getItem('us_token') || '');
+  const tokenRef = useRef(sessionStorage.getItem('us_token') || '');
+  const [token, setToken] = useState(tokenRef.current);
   const [me, setMe] = useState(null);
   const [students, setStudents] = useState([]);
   const [dashboard, setDashboard] = useState(null);
@@ -498,9 +499,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', closeOnEscape);
   }, [showLogin]);
 
-  async function request(path, options={}) {
+  function applyToken(nextToken) {
+    const value = nextToken || '';
+    tokenRef.current = value;
+    if (value) sessionStorage.setItem('us_token', value);
+    else sessionStorage.removeItem('us_token');
+    setToken(value);
+  }
+  async function request(path, options={}, requestToken=token) {
     const headers = options.body instanceof FormData ? {} : { 'Content-Type':'application/json' };
-    const res = await fetch(`${API}${path}`, { ...options, headers: { ...headers, ...(token ? {Authorization:`Bearer ${token}`} : {}), ...(options.headers || {}) } });
+    const res = await fetch(`${API}${path}`, { ...options, headers: { ...headers, ...(requestToken ? {Authorization:`Bearer ${requestToken}`} : {}), ...(options.headers || {}) } });
     if (!res.ok) {
       const data = await res.json().catch(()=>({detail:'Request failed'}));
       let detail = data.detail || 'Request failed';
@@ -509,20 +517,45 @@ export default function App() {
         detail = detail.message || JSON.stringify(detail);
         if (flags?.length) detail += ` (${flags.join(', ')})`;
       }
-      throw new Error(detail);
+      const error = new Error(detail);
+      error.status = res.status;
+      error.path = path;
+      throw error;
     }
     return res.json();
   }
-  async function refresh() {
-    if (!token) return;
+  async function refresh(activeToken=token) {
+    if (!activeToken) return;
+    let profile;
     try {
-      const profile = await request('/api/v1/auth/me');
-      setMe(profile);
-      setStudents(await request('/api/v1/students'));
-      setChats(await request('/api/v1/chat/conversations'));
-    }     catch { setToken(''); sessionStorage.removeItem('us_token'); }
+      profile = await request('/api/v1/auth/me', {}, activeToken);
+    } catch (error) {
+      // Only an explicit 401 for the still-current token ends the session.
+      // Network/5xx/403 failures and stale responses from an older token must
+      // never sign out a fresh login.
+      if (error?.status === 401 && tokenRef.current === activeToken) {
+        applyToken('');
+        setMe(null);
+      }
+      return;
+    }
+    if (tokenRef.current !== activeToken) return;
+    setMe(profile);
+    try {
+      const [studentRows, conversationRows] = await Promise.all([
+        request('/api/v1/students', {}, activeToken),
+        request('/api/v1/chat/conversations', {}, activeToken),
+      ]);
+      if (tokenRef.current !== activeToken) return;
+      setStudents(studentRows);
+      setChats(conversationRows);
+    } catch {
+      // Auxiliary data can fail independently (offline, 5xx, permissions);
+      // keep the authenticated session so modules can retry.
+    }
   }
-  useEffect(() => { refresh(); }, [token]);
+  useEffect(() => { tokenRef.current = token; }, [token]);
+  useEffect(() => { refresh(token); }, [token]);
   useEffect(() => {
     if (ssoHandledRef.current) return;
     const params = new URLSearchParams(window.location.search);
@@ -548,8 +581,7 @@ export default function App() {
         const res = await fetch(`${API}/api/v1/auth/sso/exchange`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: ssoCode})});
         const data = await res.json().catch(() => ({detail: 'Request failed'}));
         if (!res.ok) throw new Error(data.detail || 'Single sign-on failed');
-        sessionStorage.setItem('us_token', data.access_token);
-        setToken(data.access_token);
+        applyToken(data.access_token);
         setShowLogin(false);
       } catch (error) {
         setSsoLoginError(error.message);
@@ -3205,7 +3237,7 @@ export default function App() {
     const res = await fetch(`${API}/api/v1/auth/login`, {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});
     const data = await res.json();
     if (!res.ok) return alert(data.detail || 'Login failed');
-    sessionStorage.setItem('us_token', data.access_token); setToken(data.access_token); setShowLogin(false);
+    applyToken(data.access_token); setShowLogin(false);
   }
   function openAuth(mode) {
     setAuthMode(mode);
@@ -3620,7 +3652,7 @@ export default function App() {
       <div className="sidebar-bottom"><div className="help-card"><Sparkles size={17}/><b>{t('School assistant')}</b><p>{t('Get insights and help with daily school operations.')}</p><button onClick={()=>setActive('Chatboard')}>{t('Open assistant')}</button></div><div className="user-mini"><div className="avatar">{(me?.full_name||'School Admin').split(' ').filter(Boolean).map(part=>part[0]).slice(0,2).join('').toUpperCase()}</div><div><b>{me?.full_name || t('School Admin')}</b><small>{t(me?.role || 'Preview mode')}</small></div></div></div>
     </aside>
     <main className="main" id="main-content" tabIndex={-1}>
-      <header className="topbar" aria-label={t('Workspace header')}><div className="crumb"><Menu size={18} aria-hidden="true"/><span>{t('Workspace')}</span><b>/</b><strong>{t(active)}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?t('Switch language to Urdu'):t('Switch language to English')} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn" aria-label={t('Search')}><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={notifications.unread?t('Notifications ({count} unread)',{count:notifications.unread}):t('Notifications')} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label={t('Notifications')}><div className="notification-head"><b>{t('Notifications')}</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>{t('Mark all read')}</button></div>{notificationsBusy?<div className="empty small">{t('Loading…')}</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString(locale)}</time></button>):<div className="empty small">{t('No notifications.')}</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{sessionStorage.removeItem('us_token');setToken('');setMe(null)}}>{t('Sign out')}</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>{t('Sign in')}</button>}</div></header>
+      <header className="topbar" aria-label={t('Workspace header')}><div className="crumb"><Menu size={18} aria-hidden="true"/><span>{t('Workspace')}</span><b>/</b><strong>{t(active)}</strong></div><div className="top-actions"><button type="button" className="icon-btn" aria-label={lang==='EN'?t('Switch language to Urdu'):t('Switch language to English')} onClick={()=>setLang(lang==='EN'?'UR':'EN')}><Globe size={17} aria-hidden="true"/>{lang}</button><button type="button" className="icon-btn search-btn" aria-label={t('Search')}><Search size={17} aria-hidden="true"/></button><div className="notification-wrap"><button type="button" className="icon-btn notification" aria-label={notifications.unread?t('Notifications ({count} unread)',{count:notifications.unread}):t('Notifications')} aria-expanded={showNotifications} aria-controls="notification-panel" onClick={toggleNotifications}><Bell size={17} aria-hidden="true"/>{notifications.unread>0&&<i/>}</button>{showNotifications&&<div className="notification-panel" id="notification-panel" role="region" aria-label={t('Notifications')}><div className="notification-head"><b>{t('Notifications')}</b><button type="button" className="text-btn" onClick={markAllNotificationsRead}>{t('Mark all read')}</button></div>{notificationsBusy?<div className="empty small">{t('Loading…')}</div>:notifications.notifications.length?notifications.notifications.map(note=><button type="button" key={note.id} className={`notification-row ${note.read?'read':''}`} onClick={()=>markNotificationRead(note.id)}><b>{note.title}</b><small>{note.body}</small><time>{new Date(note.created_at).toLocaleString(locale)}</time></button>):<div className="empty small">{t('No notifications.')}</div>}</div>}</div>      {token?<button type="button" className="login-btn" onClick={()=>{applyToken('');setMe(null)}}>{t('Sign out')}</button>:<button type="button" className="login-btn" onClick={()=>openAuth('login')}>{t('Sign in')}</button>}</div></header>
       <div className="content">
         <div className="welcome-row"><div><div className="eyebrow">{t('THURSDAY, SCHOOL WORKSPACE')}</div><h1>{active==='Overview'?t('Good day, {name}',{name:me?.full_name || t('there')}):active==='Attendance'?attendanceText.title:t(active)}</h1><p>{active==='Attendance'?attendanceText.description:t('Here’s what’s happening across your school today.')}</p></div>{active!=='Attendance'&&<button type="button" className="primary" onClick={()=>active==='Chatboard'?createChat():setActive(quickAction)}><Plus size={17}/>{active==='Chatboard'?t('New conversation'):t('Quick action')}</button>}</div>
         {token&&me&&me.email_verified===false&&<div className="attendance-alert" role="status"><span>{t('Your email is not verified yet. Verify it to secure password recovery.')}</span><button type="button" className="outline-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div>}
