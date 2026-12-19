@@ -1771,3 +1771,29 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   SCIM or IP allow-list was enabled and no test tenants/data were created in
   production; production email delivery remains unconfigured, so no flow depends
   on email.
+
+### Production smoke - 2026-12-19 (MFA, allow-list recovery CLI, encrypted backups)
+
+- Commit `f0e6217` auto-deployed. Production HTML serves
+  `assets/index-MliDr2Nb.js` (525,643 bytes served) and
+  `assets/index-C87DToBX.css`; the JS bundle contains the MFA strings
+  (`Two-step verification`, `otpauth`, `recovery_codes`, `mfa_challenge`,
+  `qrcode`) and the CSS contains the MFA styles.
+- `/api/v1/health` returns `200` (`{"status":"ok"}`) and
+  `/api/v1/health/ready` returns `200` with `database: ok`; every response
+  carries `X-Vercel-Id` with `sin1::syd1::...` confirming the `syd1` function
+  region.
+- Unauthenticated `/api/v1/auth/me`, `/api/v1/security/ip-allowlist`,
+  `/api/v1/security/sso`, `/api/v1/security/scim`,
+  `/api/v1/auth/mfa/status` and `/api/v1/security/mfa` all return `401`
+  (`Not authenticated`) — not `404`/`503` — confirming the new routes are
+  deployed and protected. A dummy SCIM bearer token returns
+  `401 Invalid SCIM bearer token`.
+- `/sw.js` returns `200` with `Cache-Control: public, max-age=0,
+  must-revalidate`, `Service-Worker-Allowed: /` and
+  `unified-school-shell-v3`.
+- Production browser check (fresh tab): the page loaded the new bundle with
+  **0 console errors** and **0 uncaught JavaScript exceptions**.
+- No production SSO, SCIM or IP allow-list was enabled and no test tenants/data
+  were created. Signed-in MFA enrolment verification remains with the owner's
+  account; backup secrets are set (see `docs/DEPLOYMENT.md`).

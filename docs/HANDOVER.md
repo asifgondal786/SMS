@@ -331,6 +331,11 @@ Current numbers: **172 backend tests passing**, frontend build passing,
   `assets/index-MliDr2Nb.js` / `assets/index-C87DToBX.css`, throwaway-container
   rehearsals, restore-drill plaintext/encrypted validation and production
   migration `025 -> 026` recorded in `docs/IMPLEMENTATION_STATUS.md`.
+- Production smoke (2026-12-19): commit `f0e6217` deployed and served
+  `assets/index-MliDr2Nb.js` / `assets/index-C87DToBX.css`; health/ready `200`,
+  unauthenticated MFA/security routes `401`, dummy SCIM token
+  `401 Invalid SCIM bearer token`, `X-Vercel-Id` contains `syd1`, browser load
+  with 0 console errors; full record in `docs/IMPLEMENTATION_STATUS.md`.
 
 ---
 
@@ -386,6 +391,7 @@ production; verify after every push (health, bundle hash, key routes).
 
 | Commit | Summary |
 | --- | --- |
+| `f0e6217` | feat: add MFA, allow-list recovery CLI and encrypted backups |
 | `b497847` | fix: show suspended-account message and correct production DB docs |
 | `eac631d` | docs: record 2026-12-18 production reliability smoke |
 | `9abf423` | fix: harden PWA updates, auth refresh, region and narrow UI |
