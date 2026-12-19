@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { LayoutDashboard, Users, GraduationCap, MessageSquare, Wallet, CalendarCheck, BookOpen, Bell, Settings, Search, Plus, Send, Menu, Globe, School, Sparkles, CheckCircle2, CalendarClock, History, ClipboardList, Megaphone, Building2, UserCheck, UserCog, AlertTriangle, Lightbulb, ScrollText, KeyRound, ShieldCheck, Star, Bot, CreditCard, Landmark, BarChart3 } from 'lucide-react';
 import { STORAGE_KEY, localeOf, translate } from './i18n';
+import QrCode from './QrCode';
 
 const API = import.meta.env.VITE_API_URL ?? '';
 // Realtime chat is opt-in: Vercel's serverless functions cannot host a
@@ -208,6 +209,12 @@ export default function App() {
   const [authDevToken, setAuthDevToken] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mfaChallenge, setMfaChallenge] = useState('');
+  const [mfaCode, setMfaCode] = useState('');
+  const [mfaError, setMfaError] = useState('');
+  const [mfaAuthSetup, setMfaAuthSetup] = useState(null);
+  const [mfaAuthCodes, setMfaAuthCodes] = useState([]);
+  const [mfaAuthToken, setMfaAuthToken] = useState('');
   const [notifications, setNotifications] = useState({ unread: 0, notifications: [] });
   const [showNotifications, setShowNotifications] = useState(false);
   const [notificationsBusy, setNotificationsBusy] = useState(false);
@@ -418,6 +425,7 @@ export default function App() {
   const [userBusy, setUserBusy] = useState(false);
   const [userError, setUserError] = useState('');
   const [userNotice, setUserNotice] = useState('');
+  const [userMfaResetting, setUserMfaResetting] = useState('');
   const [auditItems, setAuditItems] = useState([]);
   const [auditTotal, setAuditTotal] = useState(0);
   const [auditOffset, setAuditOffset] = useState(0);
@@ -467,6 +475,21 @@ export default function App() {
   const [scimBusy, setScimBusy] = useState(false);
   const [scimError, setScimError] = useState('');
   const [scimNotice, setScimNotice] = useState('');
+  const [securityMfaStatus, setSecurityMfaStatus] = useState(null);
+  const [securityMfaPolicy, setSecurityMfaPolicy] = useState(null);
+  const [securityMfaDraft, setSecurityMfaDraft] = useState({policy: 'optional', trust_idp_mfa: false});
+  const [securityMfaPolicyBusy, setSecurityMfaPolicyBusy] = useState(false);
+  const [securityMfaPolicyError, setSecurityMfaPolicyError] = useState('');
+  const [securityMfaPolicyNotice, setSecurityMfaPolicyNotice] = useState('');
+  const [securityMfaBusy, setSecurityMfaBusy] = useState(false);
+  const [securityMfaError, setSecurityMfaError] = useState('');
+  const [securityMfaNotice, setSecurityMfaNotice] = useState('');
+  const [securityMfaSetup, setSecurityMfaSetup] = useState(null);
+  const [securityMfaSetupPassword, setSecurityMfaSetupPassword] = useState('');
+  const [securityMfaSetupCode, setSecurityMfaSetupCode] = useState('');
+  const [securityMfaManagePassword, setSecurityMfaManagePassword] = useState('');
+  const [securityMfaManageCode, setSecurityMfaManageCode] = useState('');
+  const [securityMfaCodes, setSecurityMfaCodes] = useState([]);
   const [ssoSlug, setSsoSlug] = useState('');
   const [ssoLoginError, setSsoLoginError] = useState('');
   const [roles, setRoles] = useState([]);
@@ -564,6 +587,23 @@ export default function App() {
       return;
     }
     if (tokenRef.current !== activeToken) return;
+    if (profile.mfa_enrollment_required) {
+      // Required-role policy: the existing session cannot call other APIs
+      // until MFA is enrolled. Return to sign-in so the fresh login issues a
+      // single-use enrolment challenge (never a permanent lockout).
+      applyToken('');
+      setMe(null);
+      setStudents([]);
+      setChats([]);
+      setAccessBlocked('');
+      setMfaError('');
+      setAuthMode('login');
+      setAuthMessage('');
+      setSsoLoginError('');
+      setAuthError('Multi-factor authentication enrolment is required by your school. Sign in again to set it up.');
+      setShowLogin(true);
+      return;
+    }
     setMe(profile);
     try {
       const [studentRows, conversationRows] = await Promise.all([
@@ -605,9 +645,19 @@ export default function App() {
         const res = await fetch(`${API}/api/v1/auth/sso/exchange`, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({code: ssoCode})});
         const data = await res.json().catch(() => ({detail: 'Request failed'}));
         if (!res.ok) throw new Error(data.detail || 'Single sign-on failed');
-        applyToken(data.access_token);
-        setAccessBlocked('');
-        setShowLogin(false);
+        if (data.mfa_required) {
+          setMfaChallenge(data.mfa_challenge);
+          setMfaCode('');
+          setMfaError('');
+          setAuthMode('mfa');
+          setShowLogin(true);
+        } else if (data.mfa_enrollment_required) {
+          await beginMfaEnrollment(data.mfa_challenge);
+        } else {
+          applyToken(data.access_token);
+          setAccessBlocked('');
+          setShowLogin(false);
+        }
       } catch (error) {
         setSsoLoginError(error.message);
         setAuthMode('login');
@@ -3027,7 +3077,17 @@ export default function App() {
         complaint_sla_hours: String(data.complaint_sla_hours),
         complaint_rejection_enabled: data.complaint_rejection_enabled,
       });
+      try {
+        setSecurityMfaStatus(await request('/api/v1/auth/mfa/status'));
+      } catch (error) {
+        setSecurityMfaError(error.message);
+      }
       if (me?.role === 'school_admin') {
+        try {
+          applySecurityMfaPolicy(await request('/api/v1/security/mfa'));
+        } catch (error) {
+          setSecurityMfaPolicyError(error.message);
+        }
         try {
           applyIpPolicy(await request('/api/v1/security/ip-allowlist'));
         } catch (error) {
@@ -3077,6 +3137,175 @@ export default function App() {
       setIpError(error.message);
     } finally {
       setIpBusy(false);
+    }
+  }
+  function applySecurityMfaPolicy(policy) {
+    setSecurityMfaPolicy(policy);
+    setSecurityMfaDraft({
+      policy: policy.policy === 'required' ? 'required' : 'optional',
+      trust_idp_mfa: Boolean(policy.trust_idp_mfa),
+    });
+  }
+  async function saveSecurityMfaPolicy(event) {
+    event.preventDefault();
+    setSecurityMfaPolicyBusy(true);
+    setSecurityMfaPolicyError('');
+    setSecurityMfaPolicyNotice('');
+    try {
+      const data = await request('/api/v1/security/mfa', {
+        method: 'PUT',
+        body: JSON.stringify({
+          policy: securityMfaDraft.policy,
+          trust_idp_mfa: Boolean(securityMfaDraft.trust_idp_mfa),
+        }),
+      });
+      applySecurityMfaPolicy(data);
+      setSecurityMfaPolicyNotice(t('Multi-factor authentication policy saved.'));
+      await reloadSecurityMfa();
+      refresh();
+    } catch (error) {
+      setSecurityMfaPolicyError(error.message);
+    } finally {
+      setSecurityMfaPolicyBusy(false);
+    }
+  }
+  async function reloadSecurityMfa(requestToken = token) {
+    try {
+      setSecurityMfaStatus(await request('/api/v1/auth/mfa/status', {}, requestToken));
+    } catch (error) {
+      setSecurityMfaError(error.message);
+    }
+    if (me?.role === 'school_admin') {
+      try {
+        applySecurityMfaPolicy(await request('/api/v1/security/mfa', {}, requestToken));
+      } catch (error) {
+        setSecurityMfaPolicyError(error.message);
+      }
+    }
+  }
+  async function startSecurityMfaSetup() {
+    setSecurityMfaBusy(true);
+    setSecurityMfaError('');
+    setSecurityMfaNotice('');
+    setSecurityMfaCodes([]);
+    setSecurityMfaSetupPassword('');
+    setSecurityMfaSetupCode('');
+    try {
+      const data = await request('/api/v1/auth/mfa/setup', {method: 'POST'});
+      setSecurityMfaSetup(data);
+    } catch (error) {
+      setSecurityMfaError(error.message);
+    } finally {
+      setSecurityMfaBusy(false);
+    }
+  }
+  async function enableSecurityMfa(event) {
+    event.preventDefault();
+    setSecurityMfaBusy(true);
+    setSecurityMfaError('');
+    setSecurityMfaNotice('');
+    try {
+      const data = await request('/api/v1/auth/mfa/enable', {
+        method: 'POST',
+        body: JSON.stringify({
+          password: securityMfaSetupPassword,
+          code: securityMfaSetupCode.trim(),
+        }),
+      });
+      if (data.access_token) applyToken(data.access_token);
+      setSecurityMfaCodes(data.recovery_codes || []);
+      setSecurityMfaSetup(null);
+      setSecurityMfaSetupPassword('');
+      setSecurityMfaSetupCode('');
+      setSecurityMfaNotice(t('Multi-factor authentication enabled. Save your recovery codes now.'));
+      await reloadSecurityMfa(data.access_token);
+    } catch (error) {
+      setSecurityMfaError(error.message);
+    } finally {
+      setSecurityMfaBusy(false);
+    }
+  }
+  async function disableSecurityMfa(event) {
+    event.preventDefault();
+    if (!window.confirm(t('Turn off two-step verification for your account?'))) return;
+    setSecurityMfaBusy(true);
+    setSecurityMfaError('');
+    setSecurityMfaNotice('');
+    setSecurityMfaCodes([]);
+    try {
+      const data = await request('/api/v1/auth/mfa/disable', {
+        method: 'POST',
+        body: JSON.stringify({
+          password: securityMfaManagePassword,
+          code: securityMfaManageCode.trim(),
+        }),
+      });
+      if (data.access_token) applyToken(data.access_token);
+      setSecurityMfaManagePassword('');
+      setSecurityMfaManageCode('');
+      setSecurityMfaNotice(t('Multi-factor authentication disabled.'));
+      await reloadSecurityMfa(data.access_token);
+    } catch (error) {
+      setSecurityMfaError(error.message);
+    } finally {
+      setSecurityMfaBusy(false);
+    }
+  }
+  async function regenerateSecurityMfaCodes(event) {
+    event.preventDefault();
+    if (!window.confirm(t('Replace all existing recovery codes?'))) return;
+    setSecurityMfaBusy(true);
+    setSecurityMfaError('');
+    setSecurityMfaNotice('');
+    try {
+      const data = await request('/api/v1/auth/mfa/recovery-codes/regenerate', {
+        method: 'POST',
+        body: JSON.stringify({
+          password: securityMfaManagePassword,
+          code: securityMfaManageCode.trim(),
+        }),
+      });
+      setSecurityMfaCodes(data.recovery_codes || []);
+      setSecurityMfaManagePassword('');
+      setSecurityMfaManageCode('');
+      setSecurityMfaNotice(t('New recovery codes generated. They are shown only once.'));
+      await reloadSecurityMfa();
+    } catch (error) {
+      setSecurityMfaError(error.message);
+    } finally {
+      setSecurityMfaBusy(false);
+    }
+  }
+  function cancelSecurityMfaSetup() {
+    setSecurityMfaSetup(null);
+    setSecurityMfaSetupPassword('');
+    setSecurityMfaSetupCode('');
+    setSecurityMfaError('');
+  }
+  function dismissSecurityMfaCodes() {
+    setSecurityMfaCodes([]);
+    setSecurityMfaNotice('');
+  }
+  async function copyRecoveryCodes() {
+    try {
+      await navigator.clipboard.writeText(securityMfaCodes.join('\n'));
+      setSecurityMfaNotice(t('Recovery codes copied to the clipboard.'));
+    } catch {
+      setSecurityMfaError(t('Could not copy automatically. Select and copy the codes manually.'));
+    }
+  }
+  async function resetUserMfa(item) {
+    if (!window.confirm(t('Reset MFA for this user? They will be signed out and must set up two-step verification again.'))) return;
+    setUserMfaResetting(item.id);
+    setUserError('');
+    setUserNotice('');
+    try {
+      await request(`/api/v1/users/${item.id}/mfa/reset`, {method: 'POST'});
+      setUserNotice(t('MFA reset. The user must set up two-step verification again.'));
+    } catch (error) {
+      setUserError(error.message);
+    } finally {
+      setUserMfaResetting('');
     }
   }
   function applySsoPolicy(policy) {
@@ -3256,6 +3485,86 @@ export default function App() {
     noRecords: 'No attendance records for this month.',
     noPermission: 'You do not have permission to view attendance.',
   };
+  async function beginMfaEnrollment(challenge) {
+    setMfaChallenge(challenge);
+    setMfaAuthSetup(null);
+    setMfaAuthCodes([]);
+    setMfaAuthToken('');
+    setMfaCode('');
+    setMfaError('');
+    setAuthMode('mfa_enroll');
+    setShowLogin(true);
+    setAuthBusy(true);
+    try {
+      const setup = await request('/api/v1/auth/mfa/setup', {method: 'POST'}, challenge);
+      setMfaAuthSetup(setup);
+    } catch (error) {
+      setMfaError(error.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  async function submitMfaCode(e) {
+    e.preventDefault();
+    setAuthBusy(true);
+    setMfaError('');
+    try {
+      const data = await request('/api/v1/auth/mfa/verify', {
+        method: 'POST',
+        body: JSON.stringify({mfa_challenge: mfaChallenge, code: mfaCode.trim()}),
+      }, '');
+      applyToken(data.access_token);
+      setAccessBlocked('');
+      setAuthError('');
+      setMfaChallenge('');
+      setMfaCode('');
+      setShowLogin(false);
+    } catch (error) {
+      setMfaError(error.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  async function confirmMfaEnrollment(e) {
+    e.preventDefault();
+    setAuthBusy(true);
+    setMfaError('');
+    try {
+      const data = await request('/api/v1/auth/mfa/enable', {
+        method: 'POST',
+        body: JSON.stringify({code: mfaCode.trim()}),
+      }, mfaChallenge);
+      setMfaAuthCodes(data.recovery_codes || []);
+      setMfaAuthToken(data.access_token || '');
+      setMfaCode('');
+      setAuthMode('mfa_recovery');
+    } catch (error) {
+      setMfaError(error.message);
+    } finally {
+      setAuthBusy(false);
+    }
+  }
+  function finishMfaRecovery() {
+    applyToken(mfaAuthToken);
+    setMfaAuthToken('');
+    setMfaAuthCodes([]);
+    setMfaAuthSetup(null);
+    setMfaChallenge('');
+    setMfaCode('');
+    setMfaError('');
+    setAccessBlocked('');
+    setAuthError('');
+    setAuthMode('login');
+    setShowLogin(false);
+  }
+  async function copyMfaAuthCodes() {
+    try {
+      await navigator.clipboard.writeText(mfaAuthCodes.join('\n'));
+      setAuthMessage(t('Recovery codes copied to the clipboard.'));
+    } catch {
+      setAuthMessage(t('Could not copy automatically. Select and copy the codes manually.'));
+    }
+  }
   async function login(e) {
     e.preventDefault();
     const body = new URLSearchParams({username:email,password});
@@ -3271,6 +3580,19 @@ export default function App() {
       }
       return;
     }
+    if (data.mfa_required) {
+      setMfaChallenge(data.mfa_challenge);
+      setMfaCode('');
+      setMfaError('');
+      setAuthError('');
+      setAuthMode('mfa');
+      return;
+    }
+    if (data.mfa_enrollment_required) {
+      setAuthError('');
+      await beginMfaEnrollment(data.mfa_challenge);
+      return;
+    }
     applyToken(data.access_token);
     setAccessBlocked('');
     setAuthError('');
@@ -3284,6 +3606,12 @@ export default function App() {
     setAuthError('');
     setSsoLoginError('');
     setAuthDevToken('');
+    setMfaChallenge('');
+    setMfaCode('');
+    setMfaError('');
+    setMfaAuthSetup(null);
+    setMfaAuthCodes([]);
+    setMfaAuthToken('');
     setShowLogin(true);
   }
   async function requestPasswordReset() {
@@ -3957,6 +4285,7 @@ export default function App() {
                     {item.id!==me?.id&&item.status==='active'&&<><button className="text-btn danger" onClick={()=>changeUserStatus(item,'suspended')} disabled={userBusy}>Suspend</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>{t('Archive')}</button></>}
                     {item.id!==me?.id&&item.status==='suspended'&&<><button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button><button className="text-btn danger" onClick={()=>changeUserStatus(item,'archived')} disabled={userBusy}>{t('Archive')}</button></>}
                     {item.id!==me?.id&&item.status==='archived'&&<button className="text-btn" onClick={()=>changeUserStatus(item,'active')} disabled={userBusy}>Restore</button>}
+                    {item.id!==me?.id&&<button className="text-btn danger" onClick={()=>resetUserMfa(item)} disabled={userBusy||userMfaResetting===item.id}>{userMfaResetting===item.id?t('Working…'):t('Reset MFA')}</button>}
                   </div>
                 </article>)}
                 {!userList.length&&<div className="empty small">{userBusy?'Loading…':'No accounts match these filters.'}</div>}
@@ -4147,6 +4476,66 @@ export default function App() {
             </form>
             <div className="academic-subpanel">
               <div className="panel-head"><div><h3>{t('How these rules are enforced')}</h3><p>{t('The API blocks future attendance unless allowed, marks complaints overdue after the SLA window, and removes the rejected complaint option when rejection is disabled. The default language is applied on sign-in; timezone is used for attendance-day calculations.')}</p></div></div>
+            </div>
+            <div className="academic-subpanel">
+              <div className="panel-head"><div><h3>{t('Two-step verification (MFA)')}</h3><p>{t('Protect your account with an authenticator app. Recovery codes are shown once.')}</p></div></div>
+              {securityMfaError&&<div className="attendance-alert error" role="alert">{t(securityMfaError)}</div>}
+              {securityMfaNotice&&<div className="attendance-alert success" role="status">{t(securityMfaNotice)}</div>}
+              {(securityMfaStatus?.available===false||securityMfaPolicy?.available===false)&&<div className="attendance-alert error" role="status">{t('Multi-factor authentication is unavailable until database migration 026 is applied')}</div>}
+              {securityMfaStatus?.available!==false&&<>
+                <div className="finance-summary">
+                  <div className="finance-stat"><small>{t('Status:')}</small><b>{securityMfaStatus?.enabled?t('Enabled'):t('Disabled')}</b></div>
+                  <div className="finance-stat"><small>{t('MFA policy:')}</small><b>{securityMfaStatus?.policy==='required'?t('Required'):t('Optional')}</b></div>
+                  <div className="finance-stat"><small>{t('Recovery codes left')}</small><b>{securityMfaStatus?.recovery_codes_remaining??0}</b></div>
+                </div>
+                {!securityMfaStatus?.enabled&&!securityMfaSetup&&<button type="button" className="primary" onClick={startSecurityMfaSetup} disabled={securityMfaBusy}>{securityMfaBusy?t('Working…'):t('Set up authenticator app')}</button>}
+                {!securityMfaStatus?.enabled&&securityMfaSetup&&<>
+                  <div className="mfa-setup">
+                    <div className="mfa-qr-wrap"><QrCode value={securityMfaSetup.otpauth_uri} label={t('Authenticator setup QR code')}/></div>
+                    <div className="mfa-setup-copy">
+                      <p>{t('Scan this code with an authenticator app, or enter the setup key manually.')}</p>
+                      <label>{t('Manual setup key')}</label>
+                      <code className="mfa-secret">{securityMfaSetup.secret}</code>
+                      <small>{securityMfaSetup.account}</small>
+                    </div>
+                  </div>
+                  <form className="academic-form" onSubmit={enableSecurityMfa}>
+                    <label>{t('Current password')}<input type="password" autoComplete="current-password" value={securityMfaSetupPassword} onChange={event=>setSecurityMfaSetupPassword(event.target.value)} required /></label>
+                    <label>{t('Authentication code')}<input value={securityMfaSetupCode} onChange={event=>setSecurityMfaSetupCode(event.target.value)} required autoComplete="one-time-code" /></label>
+                    <button className="primary" type="submit" disabled={securityMfaBusy||!securityMfaSetupPassword||!securityMfaSetupCode.trim()}>{securityMfaBusy?t('Verifying…'):t('Verify and enable')}</button>
+                    <button className="outline-btn" type="button" onClick={cancelSecurityMfaSetup} disabled={securityMfaBusy}>{t('Cancel')}</button>
+                  </form>
+                </>}
+                {securityMfaStatus?.enabled&&<>
+                  <p className="form-hint">{t('Two-step verification is active for your account.')}</p>
+                  <form className="academic-form" onSubmit={regenerateSecurityMfaCodes}>
+                    <label>{t('Current password')}<input type="password" autoComplete="current-password" value={securityMfaManagePassword} onChange={event=>setSecurityMfaManagePassword(event.target.value)} required /></label>
+                    <label>{t('Authentication code')}<input value={securityMfaManageCode} onChange={event=>setSecurityMfaManageCode(event.target.value)} required autoComplete="one-time-code" /></label>
+                    <button className="primary" type="submit" disabled={securityMfaBusy||!securityMfaManagePassword||!securityMfaManageCode.trim()}>{securityMfaBusy?t('Working…'):t('Generate new recovery codes')}</button>
+                    <button className="outline-btn danger" type="button" onClick={disableSecurityMfa} disabled={securityMfaBusy||!securityMfaManagePassword||!securityMfaManageCode.trim()}>{t('Turn off two-step verification')}</button>
+                  </form>
+                </>}
+              </>}
+              {securityMfaCodes.length>0&&<div className="recovery-box">
+                <h3>{t('Your recovery codes')}</h3>
+                <p className="form-hint">{t('These single-use codes are shown only once. Store them somewhere safe.')}</p>
+                <ul className="recovery-codes">{securityMfaCodes.map(code=><li key={code}><code>{code}</code></li>)}</ul>
+                <div className="guardian-actions">
+                  <button type="button" className="outline-btn" onClick={copyRecoveryCodes}>{t('Copy recovery codes')}</button>
+                  <button type="button" className="outline-btn" onClick={dismissSecurityMfaCodes}>{t('I have saved these codes')}</button>
+                </div>
+              </div>}
+              {me?.role==='school_admin'&&<div className="mfa-policy">
+                <div className="panel-head"><div><h3>{t('School MFA policy')}</h3><p>{t('Applies to school admins, principals and accountants. Enrolled accounts always verify a second step.')}</p></div></div>
+                {securityMfaPolicyError&&<div className="attendance-alert error" role="alert">{t(securityMfaPolicyError)}</div>}
+                {securityMfaPolicyNotice&&<div className="attendance-alert success" role="status">{t(securityMfaPolicyNotice)}</div>}
+                <form className="academic-form" onSubmit={saveSecurityMfaPolicy}>
+                  <label>{t('Policy')}<select value={securityMfaDraft.policy} onChange={event=>setSecurityMfaDraft({...securityMfaDraft, policy:event.target.value})} disabled={securityMfaPolicyBusy||securityMfaPolicy?.available===false}><option value="optional">{t('Optional')}</option><option value="required">{t('Required for school admins, principals and accountants')}</option></select></label>
+                  <label className="checkbox-field"><input type="checkbox" checked={securityMfaDraft.trust_idp_mfa} onChange={event=>setSecurityMfaDraft({...securityMfaDraft, trust_idp_mfa:event.target.checked})} disabled={securityMfaPolicyBusy||securityMfaPolicy?.available===false}/> {t('Trust the identity provider MFA for single sign-on')}</label>
+                  <p className="form-hint">{t('When trusted, single sign-on skips the local MFA prompt. Accounts without this trust complete local MFA just like password sign-in.')}</p>
+                  <button className="primary" type="submit" disabled={securityMfaPolicyBusy||securityMfaPolicy?.available===false}>{securityMfaPolicyBusy?t('Saving…'):t('Save MFA policy')}</button>
+                </form>
+              </div>}
             </div>
             {me?.role==='school_admin'&&<div className="academic-subpanel">
               <div className="panel-head"><div><h3>{t('IP allow-list')}</h3><p>{t('Restrict school access to approved IP addresses. Disabled by default.')}</p></div></div>
@@ -4884,12 +5273,28 @@ export default function App() {
         <footer>© 2026 Unified School · School management, connected.</footer>
       </div>
     </main>
-    {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget)setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={authMode==='login'?login:authMode==='reset'?confirmPasswordReset:authMode==='verify'?confirmEmailVerification:event=>event.preventDefault()}><button type="button" className="modal-close" aria-label={t('Close sign in dialog')} onClick={()=>setShowLogin(false)}>×</button><div className="brand-icon" aria-hidden="true"><School/></div>
+    {showLogin&&<div className="modal-backdrop" role="presentation" onMouseDown={event=>{if(event.target===event.currentTarget&&authMode!=='mfa_recovery')setShowLogin(false)}}><form className="modal" role="dialog" aria-modal="true" aria-labelledby="login-title" onSubmit={authMode==='login'?login:authMode==='mfa'?submitMfaCode:authMode==='mfa_enroll'?confirmMfaEnrollment:authMode==='reset'?confirmPasswordReset:authMode==='verify'?confirmEmailVerification:event=>event.preventDefault()}>{authMode!=='mfa_recovery'&&<button type="button" className="modal-close" aria-label={t('Close sign in dialog')} onClick={()=>setShowLogin(false)}>×</button>}<div className="brand-icon" aria-hidden="true"><School/></div>
       {authMode==='login'&&<><h2 id="login-title">{t('Welcome back')}</h2><p>{t('Sign in to your school workspace.')}</p><label htmlFor="login-email">{t('Email')}</label><input id="login-email" ref={loginEmailRef} type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><label htmlFor="login-password">{t('Password')}</label><input id="login-password" type="password" autoComplete="current-password" required value={password} onChange={e=>setPassword(e.target.value)}/><button className="primary full" type="submit">{t('Sign in')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('forgot')}>{t('Forgot password?')}</button><button type="button" className="text-btn" onClick={()=>openAuth('verify')}>{t('Verify email')}</button></div><div className="login-sso"><label htmlFor="login-sso-slug">{t('School slug')}</label><input id="login-sso-slug" value={ssoSlug} onChange={e=>setSsoSlug(e.target.value)} autoComplete="organization" placeholder="my-school"/><button className="outline-btn full" type="button" onClick={startSso} disabled={authBusy}>{authBusy?t('Redirecting…'):t('Continue with single sign-on')}</button></div><small>{t('First-time setup: register an administrator using the backend API documentation.')}</small></>}
       {authMode==='forgot'&&<><h2 id="login-title">{t('Reset password')}</h2><p>{t('Enter your account email and we will send a reset code.')}</p><label htmlFor="reset-email">{t('Email')}</label><input id="reset-email" type="email" autoComplete="email" required value={email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestPasswordReset} disabled={authBusy}>{authBusy?t('Sending…'):t('Send reset code')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
       {authMode==='reset'&&<><h2 id="login-title">{t('Choose a new password')}</h2><p>{t('Paste the reset code and set a new password.')}</p><label htmlFor="reset-code">{t('Reset code')}</label><input id="reset-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><label htmlFor="reset-password">{t('New password')}</label><input id="reset-password" type="password" autoComplete="new-password" required minLength={10} value={authNewPassword} onChange={e=>setAuthNewPassword(e.target.value)}/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Updating…'):t('Update password')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button><button type="button" className="text-btn" onClick={requestPasswordReset} disabled={authBusy}>{t('Resend code')}</button></div></>}
       {authMode==='verify'&&<><h2 id="login-title">{t('Verify your email')}</h2><p>{t('Send a verification code, then paste it below.')}</p><label htmlFor="verify-email">{t('Email')}</label><input id="verify-email" type="email" autoComplete="email" required value={me?.email||email} readOnly={!!me?.email} onChange={e=>setEmail(e.target.value)}/><button className="primary full" type="button" onClick={requestEmailVerification} disabled={authBusy}>{authBusy?t('Sending…'):t('Send verification code')}</button><label htmlFor="verify-code">{t('Verification code')}</label><input id="verify-code" value={authTokenInput} onChange={e=>setAuthTokenInput(e.target.value)} required autoComplete="one-time-code"/><button className="primary full" type="submit" disabled={authBusy}>{authBusy?t('Verifying…'):t('Verify email')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
+      {authMode==='mfa'&&<><h2 id="login-title">{t('Two-step verification')}</h2><p>{t('Enter the 6-digit code from your authenticator app, or a recovery code.')}</p><label htmlFor="mfa-login-code">{t('Authentication code')}</label><input id="mfa-login-code" value={mfaCode} onChange={e=>setMfaCode(e.target.value)} required autoComplete="one-time-code" autoFocus/><button className="primary full" type="submit" disabled={authBusy||!mfaCode.trim()}>{authBusy?t('Verifying…'):t('Verify and sign in')}</button><div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
+      {authMode==='mfa_enroll'&&<><h2 id="login-title">{t('Set up two-step verification')}</h2><p>{t('Your school requires multi-factor authentication before you can continue.')}</p>
+        {authBusy&&!mfaAuthSetup&&<p>{t('Preparing your setup key…')}</p>}
+        {mfaAuthSetup&&<div className="mfa-setup">
+          <div className="mfa-qr-wrap"><QrCode value={mfaAuthSetup.otpauth_uri} label={t('Authenticator setup QR code')}/></div>
+          <div className="mfa-setup-copy">
+            <p>{t('Scan this code with an authenticator app, or enter the setup key manually.')}</p>
+            <label>{t('Manual setup key')}</label>
+            <code className="mfa-secret">{mfaAuthSetup.secret}</code>
+            <small>{mfaAuthSetup.account}</small>
+          </div>
+        </div>}
+        {mfaAuthSetup&&<><label htmlFor="mfa-enroll-code">{t('Authentication code')}</label><input id="mfa-enroll-code" value={mfaCode} onChange={e=>setMfaCode(e.target.value)} required autoComplete="one-time-code" autoFocus/><button className="primary full" type="submit" disabled={authBusy||!mfaCode.trim()}>{authBusy?t('Verifying…'):t('Enable and continue')}</button></>}
+        <div className="login-links"><button type="button" className="text-btn" onClick={()=>openAuth('login')}>{t('Back to sign in')}</button></div></>}
+      {authMode==='mfa_recovery'&&<><h2 id="login-title">{t('Save your recovery codes')}</h2><p>{t('These single-use recovery codes are shown only once. Store them somewhere safe. Each code can be used once if you lose access to your authenticator app.')}</p><ul className="recovery-codes">{mfaAuthCodes.map(code=><li key={code}><code>{code}</code></li>)}</ul><button type="button" className="outline-btn full" onClick={copyMfaAuthCodes}>{t('Copy recovery codes')}</button><button type="button" className="primary full" onClick={finishMfaRecovery}>{t('I have saved these codes')}</button></>}
       {ssoLoginError&&<div className="attendance-alert error" role="alert">{t(ssoLoginError)}</div>}
+      {mfaError&&<div className="attendance-alert error" role="alert">{t(mfaError)}</div>}
       {(authError||(accessBlocked&&authMode==='login'))&&<div className="attendance-alert error" role="alert">{t(authError||accessBlocked)}</div>}
       {authMessage&&<div className="attendance-alert success" role="status">{authMessage}</div>}
       {authDevToken&&<small>Development code: <code>{authDevToken}</code></small>}

@@ -211,6 +211,33 @@ class SsoExchangeRequest(BaseModel):
     code: str = Field(min_length=10, max_length=256)
 
 
+class MfaCodeRequest(BaseModel):
+    code: str = Field(min_length=6, max_length=64)
+
+
+class MfaVerifyRequest(BaseModel):
+    mfa_challenge: str = Field(min_length=20, max_length=4096)
+    code: str = Field(min_length=6, max_length=64)
+
+
+class MfaPasswordCodeRequest(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+    code: str = Field(min_length=6, max_length=64)
+
+
+class MfaEnableRequest(BaseModel):
+    # Required when the caller is already signed in with an access token. A
+    # forced-enrolment challenge (issued only after successful primary
+    # authentication) stands in for the password and is single use.
+    password: str | None = Field(default=None, max_length=128)
+    code: str = Field(min_length=6, max_length=64)
+
+
+class MfaPolicyUpdate(BaseModel):
+    policy: Literal["optional", "required"] = "optional"
+    trust_idp_mfa: bool = False
+
+
 class FeedbackSurveyCreate(BaseModel):
     title: str = Field(min_length=2, max_length=180)
     description: str = Field(default="", max_length=2000)

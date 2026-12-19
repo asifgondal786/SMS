@@ -32,14 +32,21 @@ instructions and the full pending list live in `docs/HANDOVER.md`.
   - [x] Analytics aggregates and per-process metrics
   - [x] Installable PWA shell (offline app shell; Web Push/background sync
     pending)
-  - [x] Tenant IP allow-list (migration `023`; production migration pending)
-  - [x] OIDC single sign-on (migration `024`; production migration pending; SAML not implemented)
-  - [x] SCIM 2.0 provisioning (migration `025`; production migration pending)
+  - [x] Tenant IP allow-list (migration `023`; production at `026`; operator
+    `disable-ip-allowlist` recovery CLI implemented)
+  - [x] OIDC single sign-on (migration `024`; production at `026`; SAML not
+    implemented)
+  - [x] SCIM 2.0 provisioning (migration `025`; production at `026`)
+  - [x] Multi-factor authentication (TOTP, recovery codes, policy, admin reset,
+    SSO MFA trust; migration `026`)
+  - [x] Scheduled encrypted production backups and restore drills (GitHub
+    Actions + `age`; restore into throwaway `postgres:17` verified 2026-12-19;
+    workflow artifacts retained 30 days)
   - [ ] Automated retention/deletion policies and SIEM export
 
 ## Before public launch
 
 - [ ] Full Urdu translation of remaining module bodies
 - [ ] Real AI, payment, notification and malware-scanning provider configuration
-- [ ] MFA, backup/restore drills and an external security review
+- [ ] External security review
 - [ ] Browser E2E/accessibility automation and dependency/container scanning

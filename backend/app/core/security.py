@@ -8,6 +8,7 @@ from app.core.config import settings
 
 ALGORITHM = "HS256"
 TOKEN_TYPE = "access"
+MFA_CHALLENGE_TYPE = "mfa_challenge"
 
 # Bcrypt hash of a random password that is never used for authentication.
 # Verifying against it when an email is unknown keeps login response timing
@@ -74,6 +75,65 @@ def decode_access_token(token: str) -> dict | None:
     subject = payload.get("sub")
     if not isinstance(subject, str) or not subject:
         return None
+    return payload
+
+
+def create_mfa_challenge_token(
+    subject: str,
+    token_version: int,
+    *,
+    jti: str,
+    tenant_id: str,
+    purpose: str,
+) -> str:
+    """Issue a short-lived token that can only complete the MFA step.
+
+    The ``typ`` claim is checked strictly by both decoders: an access-token
+    decoder rejects ``mfa_challenge`` tokens and this decoder rejects access
+    tokens (and anything without the exact type, purpose and tenant claims).
+    """
+
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": subject,
+        "iat": now,
+        "nbf": now - timedelta(seconds=5),
+        "exp": now + timedelta(seconds=max(30, int(settings.mfa_challenge_ttl_seconds))),
+        "jti": jti,
+        "typ": MFA_CHALLENGE_TYPE,
+        "pur": purpose,
+        "tid": tenant_id,
+        "iss": settings.jwt_issuer,
+        "aud": settings.jwt_audience,
+        "ver": max(0, int(token_version or 0)),
+    }
+    return jwt.encode(payload, settings.jwt_secret, algorithm=ALGORITHM)
+
+
+def decode_mfa_challenge_token(token: str) -> dict | None:
+    """Return validated MFA challenge claims, or ``None``."""
+
+    try:
+        payload = jwt.decode(
+            token,
+            settings.jwt_secret,
+            algorithms=[ALGORITHM],
+            options={"verify_aud": False},
+        )
+    except JWTError:
+        return None
+    if payload.get("typ") != MFA_CHALLENGE_TYPE:
+        return None
+    if payload.get("iss") != settings.jwt_issuer:
+        return None
+    audience = payload.get("aud")
+    audiences = audience if isinstance(audience, list) else [audience]
+    if settings.jwt_audience not in audiences:
+        return None
+    for field in ("sub", "jti", "tid", "pur"):
+        value = payload.get(field)
+        if not isinstance(value, str) or not value:
+            return None
     return payload
 
 

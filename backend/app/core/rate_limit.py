@@ -19,6 +19,12 @@ AUTH_RATE_LIMITS = {
     "password_reset": (5, 60 * 60),
     "sso_start": (20, 15 * 60),
     "sso_exchange": (20, 15 * 60),
+    "mfa_setup": (10, 15 * 60),
+    "mfa_enable": (10, 15 * 60),
+    "mfa_verify": (20, 15 * 60),
+    "mfa_disable": (10, 15 * 60),
+    "mfa_regenerate": (10, 15 * 60),
+    "mfa_reset": (20, 15 * 60),
 }
 
 

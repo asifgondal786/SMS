@@ -58,6 +58,8 @@ summary, pending list and per-change checklist.
 - P2 enterprise provisioning (SCIM 2.0): per-tenant SCIM bearer token managed through `GET /api/v1/security/scim`, `POST /api/v1/security/scim/token` and `DELETE /api/v1/security/scim/token` behind `school.settings.update`; only a SHA-256 digest and non-secret prefix are stored in `tenant_scim_configs` (migration `025`), and the plaintext token is returned once on generation/rotation. SCIM 2.0 endpoints `/scim/v2/ServiceProviderConfig`, `/scim/v2/Users` and `/scim/v2/Groups` authenticate the per-tenant token, return `application/scim+json` including standard `Error` responses, and also enforce the tenant IP allow-list. Users map to `users` + `memberships` + `user_roles` with a primary role from the role extension (`urn:unified-school:scim:schemas:extension:role:1.0`) or `roles[0]`, default `student`, never `school_admin`; the optional guardian extension (`urn:unified-school:scim:schemas:extension:guardian:1.0`) links parent accounts to students as verified `ParentStudentLink` rows (removed links are revoked, never hard-deleted). Groups map to `roles` and `user_roles`: system roles cannot be renamed/deleted, `school_admin` is read-only, custom groups can be renamed and deleted only when empty. Listing supports single simple filters (`userName`, `emails.value`, `displayName`, `name.formatted`, `active`, `id`; `displayName`/`id` for groups) and `startIndex`/`count` pagination. `PATCH`/`PUT` update names, emails, roles, active state and guardian links; `DELETE` users sets the membership to `inactive` (never hard-deletes users or history). Provisioning writes are audited (`scim.user_created`, `scim.user_updated`, `scim.user_deactivated`, `scim.user_reactivated`, `scim.guardian_links_updated`, `scim.group_created`, `scim.group_updated`, `scim.group_deleted`) plus token rotation/revocation. The Settings screen adds a SCIM panel showing the base URL and token prefix with generate/rotate/revoke controls and one-time token display with Urdu/RTL labels. Before migration `025` the config endpoint reports `available: false`, admin writes and SCIM calls return `503` naming migration `025`, and every other route keeps working.
 - P0 production reliability and narrow-screen UI fixes: the PWA shell cache is bumped to `unified-school-shell-v3`, navigation requests bypass the HTTP cache (`cache: 'no-store'`), and `main.jsx` reloads once when an existing service-worker controller is replaced so a stale running shell cannot keep old JavaScript after a deploy; `updateViaCache: 'none'` and a visibility-triggered `registration.update()` pick up new workers promptly. The frontend auth refresh only ends the session on an explicit `401` from `/auth/me` for the still-current token, ignores stale responses using a token ref, and treats `/students` or `/chat/conversations` failures as auxiliary so a network/5xx error cannot sign out a fresh login; all token writes go through `applyToken`. An explicit `403` from `/auth/me` for the still-current token (e.g., a suspended/inactive membership or blocked network) clears the unusable session instead of leaving a broken signed-in shell and shows a clear bilingual “access suspended or blocked” message in the sign-in dialog and as a page banner; sign-in `403` responses show the same clear message in the dialog rather than a browser alert. `vercel.json` pins the Vercel function region to `syd1` (close to the Supabase `ap-southeast-2` database), and `bcrypt==4.0.1` is pinned in both `backend/requirements.txt` and `pyproject.toml` so passlib 1.7.4 does not log the missing `bcrypt.__about__` version warning. Responsive CSS keeps the topbar and Sign in/Sign out buttons within narrow (300–375px) LTR/RTL viewports, hides the Search button at ≤360px, gives settings helper paragraphs a 1.6 line-height with `overflow-wrap:anywhere`, and wraps long callback URLs/code. No database migration is required.
 
+- P2 enterprise multi-factor authentication, operator allow-list recovery and encrypted backups: TOTP MFA (migration `026`) adds `user_mfa_settings` (Fernet-encrypted TOTP secret reusing the SSO client-secret helper keyed from `JWT_SECRET`), `user_mfa_recovery_codes` (ten single-use SHA-256 digests, shown once), `mfa_challenges` (short-lived single-use `mfa_challenge` tokens, `typ="mfa_challenge"`, never accepted as access tokens, SHA-256 digest storage and purpose `verify`/`enroll`), `mfa_attempt_lockouts` (per-user code-failure lockout with `429` and `Retry-After`) and `tenant_mfa_settings` (`policy` `optional`/`required`, default optional; `trust_idp_mfa` default false). Enrolment requires the current password plus a valid code (or a fresh enrolment challenge), returns an `otpauth://` URI, manual key and ten recovery codes once; enable/disable bump `token_version`. Password and SSO sign-in return an `mfa_challenge` instead of an access token for enrolled accounts, and `required` policy forces unenrolled `school_admin`/`principal`/`accountant` members through enrolment without permanent lockout. Disable and recovery-code regeneration require the password plus a valid TOTP/recovery code. Lost devices are reset only by another same-tenant `school_admin` or a platform administrator (never self, audited `mfa.reset_by_admin`, target `token_version` bumped, re-enrolment required; no email self-reset). Audit entries never include secrets/codes/tokens. Deploy-safe before migration `026`: status reports `available: false` and MFA writes return `503` naming migration `026`. The frontend adds Settings → Two-step verification (MFA), School MFA policy, user MFA reset and a login code step with a locally rendered inline-SVG QR code (`qrcode-generator`, no external QR requests), recovery-codes screen and Urdu/RTL labels. Operator CLI: `python -m app.cli.selfhost disable-ip-allowlist --tenant-id <id>` or `--tenant-name <name>` disables only the target tenant's IP allow-list, preserves entries and audits `security.ip_allowlist_disabled_by_operator` (`actor_id=null`, `source=operator_cli`); ambiguous/missing tenants or a missing migration `023` exit `2` without changes. Scheduled backups: `.github/workflows/scheduled-backup.yml` runs daily `pg_dump --format=custom --schema=public --no-owner --no-privileges` from `BACKUP_DATABASE_URL`, rejects dumps smaller than 4 KiB or without `TABLE DATA public`, encrypts with `age` to `BACKUP_AGE_RECIPIENT` before uploading only the `.age` artifact (30-day retention), fails loudly when secrets are missing and never echoes secrets; `scripts/ops/restore_drill.ps1`/`.sh` restore plaintext or age-encrypted dumps into a throwaway `postgres:17` container, print revision/user/table counts and remove the container.
+
 ## Still requires implementation/integration
 - Full Urdu translation of the remaining module bodies (localization, RTL layout, persistence and the core screens are implemented; academics, guardians, teachers, users, audit, delegations, roles, meetings, timeline, homework, exams, complaints, suggestions, feedback, finance and AI-report form labels still fall back to English).
 - Complete scope-aware permissions and delegated-permission grant validation.
@@ -68,7 +70,17 @@ summary, pending list and per-change checklist.
 - Real payment-provider integration for billing (checkout, webhooks, renewals, proration, tax, dunning and receipts are not implemented). The default provider is `disabled`; `mock` only exercises the flow locally. Limit enforcement covers student and staff counts only, and a platform administrator is currently bootstrapped through `PLATFORM_ADMIN_EMAILS` rather than a dedicated platform-user record.
 - Remaining Stage H work: browser-level accessibility/E2E automation, dependency/container scanning, CSP reporting, and an external penetration test.
 - Update delivery hardening: the update manifest is fetched over HTTP(S) with an optional bearer token and the archive sha256 is verified only when the operator passes `--archive`; manifests are not cryptographically signed, there is no automatic rollout, no staged/rollback automation and no image-registry digest verification. Applying an update always requires the operator command with `--yes`.
-- Enterprise identity and retention automation: tenant IP allow-listing, OIDC single sign-on and SCIM 2.0 provisioning are implemented (see the P2 enterprise entries; migrations `023`, `024` and `025`). SAML, automated data-retention/deletion policies and an external SIEM/export pipeline are not implemented. Existing controls cover tenant RBAC, custom roles and delegated permissions, append-only audit records, security headers, rate limits and session revocation; the metrics endpoint is per-process and intentionally excludes tenant data. Deployments needing SAML or policy-driven retention must add them before claiming full enterprise identity compliance.
+- Enterprise identity and retention automation: tenant IP allow-listing, OIDC
+  single sign-on, SCIM 2.0 provisioning and TOTP multi-factor authentication are
+  implemented (see the P2 enterprise entries; migrations `023`, `024`, `025` and
+  `026`), with an operator IP allow-list recovery CLI and scheduled encrypted
+  backups plus restore-drill scripts. SAML, automated data-retention/deletion
+  policies and an external SIEM/export pipeline are not implemented. Existing
+  controls cover tenant RBAC, custom roles and delegated permissions, append-only
+  audit records, security headers, rate limits and session revocation; the
+  metrics endpoint is per-process and intentionally excludes tenant data.
+  Deployments needing SAML or policy-driven retention must add them before
+  claiming full enterprise identity compliance.
 - PWA delivery beyond the app shell: install/offline verification is manual (no browser E2E runner), there is no Web Push or background-sync integration, and the worker caches only the public shell — authenticated screens and tenant data still require a connection.
 
 ## Important
@@ -1709,3 +1721,53 @@ The project contains working MVP foundations and first-stage domain APIs, but it
   loading state, with **0 uncaught JavaScript exceptions**. The real API `403`
   path was verified locally (above); signed-in production verification with a
   real suspended account still needs production administrator credentials.
+
+### Validation record - 2026-12-19 (MFA, allow-list recovery CLI, encrypted backups)
+
+- Backend: `test_mfa.py` **7 passed** and `test_cli_ip_allowlist.py` +
+  `test_selfhost.py` **10 passed**; full pytest suite **172 passed** (162
+  existing + 7 MFA + 3 CLI tests; only the pre-existing Starlette
+  `anyio.abc.BlockingPortal` deprecation warning). Fixed `StaleDataError` in
+  recovery-code replacement by switching bulk deletes to
+  `synchronize_session="fetch"` (and removing a stray UTF-8 BOM from
+  `backend/app/api/mfa_routes.py`).
+- Frontend: `npm run check:i18n` passed with **392 static literals and 0
+  missing Urdu entries**; `npm run build` passed and produced
+  `dist/assets/index-MliDr2Nb.js` (536,691 bytes) and
+  `dist/assets/index-C87DToBX.css` (35,523 bytes). The QR code renders locally as
+  inline SVG via `qrcode-generator` with no external request or CSP relaxation,
+  with a manual-key fallback and bilingual/RTL MFA and login code screens.
+- Restore-drill scripts: `scripts/ops/restore_drill.ps1` and
+  `scripts/ops/restore_drill.sh` require three consecutive `pg_isready` probes
+  (avoiding the `postgres:17` temporary init-server shutdown race), restore only
+  into a throwaway container that is always removed, and were verified for both
+  plaintext and `age`-encrypted dumps (`restore_drill=ok`, `alembic_version=025`,
+  `users=1`, `public_tables=58` on the production pre-`026` dump
+  `E:\SMS-backups\before-026.dump`, 235,333 bytes; the Windows PowerShell script
+  and the WSL `bash` script both passed).
+- Age and scheduled backup configuration: generated a classic X25519 age keypair
+  (`-pq=false`, 62-character `age1...` recipient for compatibility with the apt
+  `age` client); private identity stored outside the repo at
+  `E:\SMS-backups\age-key.txt` with owner-only ACLs. Set repository secrets
+  `BACKUP_DATABASE_URL` (Supabase session pooler `aws-0-ap-southeast-2:5432`)
+  and `BACKUP_AGE_RECIPIENT` via `gh secret set`; `gh secret list -R
+  asifgondal786/SMS` shows both and no required backup secret is missing.
+  Encrypt/decrypt roundtrip on the dump produced a 235,581-byte `.age` file
+  whose `age` restore drill passed; the temporary encrypted file was removed.
+- Rehearsal 1: restored `E:\SMS-backups\before-025.dump` (243,178 bytes) into a
+  throwaway `postgres:17` container; `alembic current` was `023` and `upgrade
+  head` applied `023 -> 024 -> 025 -> 026`, ending at `026 (head)` with 63
+  public tables including the five MFA tables.
+- Rehearsal 2: restored fresh production dump `before-026.dump` into a throwaway
+  container, applied `025 -> 026`, and ran a real-PostgreSQL API smoke
+  (register → MFA setup → enable with TOTP → two-step login/verify →
+  recovery-code regeneration → required policy → disable → status disabled):
+  `pg_mfa_api_smoke=ok`.
+- Production migration: session-pooler pre-check showed `alembic current` =
+  `025`; after the rehearsals were green, `python -m alembic -c alembic.ini
+  upgrade head` against production applied `Running upgrade 025 -> 026, tenant
+  multi-factor authentication (TOTP) tables`; `alembic current` reports
+  `026 (head)` and the five MFA tables exist in production. No production SSO,
+  SCIM or IP allow-list was enabled and no test tenants/data were created in
+  production; production email delivery remains unconfigured, so no flow depends
+  on email.

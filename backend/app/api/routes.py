@@ -82,6 +82,14 @@ from app.core.security import (
 )
 from app.core.config import settings
 from app.core.rate_limit import auth_rate_limit
+from app.core.mfa import (
+    enrollment_required,
+    issue_mfa_challenge_for_user,
+    load_mfa_settings,
+    load_policy,
+    mfa_enabled,
+    mfa_schema_ready,
+)
 from app.dependencies import current_context, current_user
 from app.core.authorization import (
     PERMISSIONS,
@@ -348,12 +356,63 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     membership = db.query(Membership).filter(Membership.user_id == user.id, Membership.status == "active").first()
     if not membership:
         raise HTTPException(403, "No active school membership")
+    # An enrolled account always completes the second step, even when the
+    # tenant policy is optional. A required-role account that has not enrolled
+    # receives a single-use enrolment challenge instead of a token, so it can
+    # never be permanently locked out.
+    if mfa_enabled(db, user.id):
+        challenge, ttl = issue_mfa_challenge_for_user(
+            db, user, membership.tenant_id, "verify"
+        )
+        db.commit()
+        return {
+            "mfa_required": True,
+            "mfa_challenge": challenge,
+            "expires_in": ttl,
+            "token_type": "mfa_challenge",
+            "tenant_id": membership.tenant_id,
+        }
+    required, _ = enrollment_required(
+        db, membership.tenant_id, membership.role, user.id
+    )
+    if required:
+        challenge, ttl = issue_mfa_challenge_for_user(
+            db, user, membership.tenant_id, "enroll"
+        )
+        db.commit()
+        return {
+            "mfa_enrollment_required": True,
+            "mfa_challenge": challenge,
+            "expires_in": ttl,
+            "token_type": "mfa_challenge",
+            "tenant_id": membership.tenant_id,
+        }
     return {"access_token": create_access_token(user.id, user.token_version), "token_type": "bearer", "tenant_id": membership.tenant_id}
 
 @router.get("/auth/me")
-def me(ctx=Depends(current_context)):
+def me(ctx=Depends(current_context), db: Session = Depends(get_db)):
     u, m = ctx["user"], ctx["membership"]
-    return {"id": u.id, "email": u.email, "full_name": u.full_name, "role": m.role, "tenant_id": m.tenant_id, "email_verified": bool(u.email_verified), "is_platform_admin": is_platform_admin(u)}
+    available = mfa_schema_ready(db)
+    enabled = mfa_enabled(db, u.id) if available else False
+    policy, _ = load_policy(db, m.tenant_id) if available else ("optional", False)
+    required, _ = (
+        enrollment_required(db, m.tenant_id, m.role, u.id)
+        if available
+        else (False, False)
+    )
+    return {
+        "id": u.id,
+        "email": u.email,
+        "full_name": u.full_name,
+        "role": m.role,
+        "tenant_id": m.tenant_id,
+        "email_verified": bool(u.email_verified),
+        "is_platform_admin": is_platform_admin(u),
+        "mfa_available": available,
+        "mfa_enabled": enabled,
+        "mfa_enrollment_required": required,
+        "mfa_policy": policy,
+    }
 
 
 def _load_auth_token(

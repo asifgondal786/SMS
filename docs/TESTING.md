@@ -18,7 +18,7 @@ pytest -q
 python -c "import warnings, bcrypt; from passlib.context import CryptContext; warnings.simplefilter('error'); c=CryptContext(schemes=['bcrypt']); h=c.hash('TestPassword123!'); assert c.verify('TestPassword123!', h); print(bcrypt.__version__)"
 ```
 
-The current suite contains 162 tests:
+The current suite contains 172 tests:
 
 - `test_security_boundaries.py` — cross-tenant access denial, scoped student
   roster visibility (parents see only verified linked children, with resolved
@@ -200,8 +200,31 @@ The current suite contains 162 tests:
   system-role and `school_admin` protections), IP allow-list enforcement on SCIM
   (`403` SCIM error) and the pre-migration compatibility path
   (`available: false`, admin writes and SCIM calls `503` naming migration `025`).
+- `test_mfa.py` — multi-factor authentication (TOTP, migration `026`):
+  enrolment setup secret and `otpauth://` URI, encrypted secret storage, enable
+  with password and valid code returning ten single-use recovery codes once,
+  two-step login returning a `mfa_challenge` (never an access token) and
+  `/auth/mfa/verify` with TOTP or recovery code, recovery-code reuse rejection,
+  per-time-step replay rejection, code-attempt lockout (`429` with
+  `Retry-After` after the threshold), required-policy forced enrolment for
+  `school_admin`/`principal`/`accountant` with a finite enrolment path and
+  other-role exemptions, disable and recovery-code regeneration requiring the
+  current password plus a valid code, SSO exchange applying local MFA unless
+  `trust_idp_mfa` is set, same-tenant administrator and platform-admin device
+  reset (never self, bumping `token_version` and auditing
+  `mfa.reset_by_admin`), cross-tenant isolation, unauthenticated `401`, audit
+  rows free of secrets/codes/tokens, and the pre-migration compatibility path
+  (`available: false`, writes `503` naming migration `026`).
+- `test_cli_ip_allowlist.py` — operator allow-list recovery CLI: disabling by
+  exact case-insensitive tenant name affects only that tenant, preserves the
+  stored entries JSON, reports `changed`/`was_enabled`/`entries_preserved` and
+  audits `security.ip_allowlist_disabled_by_operator` with `actor_id=null` and
+  `source=operator_cli`; missing tenants, ambiguous duplicate names (listing
+  matching IDs, exit `2`) and a database without migration `023` (exit `2`,
+  no writes) are covered; idempotent re-runs are still audited.
 
-Manual school IP allow-list, OIDC SSO and SCIM QA are described below.
+Manual MFA, IP allow-list, OIDC SSO, SCIM, restore-drill and backup QA are
+described below.
 
 Operator CLI and scripts are smoke-tested manually:
 
@@ -367,6 +390,65 @@ identity provider):
   `available: false` with controls disabled, `POST`/`DELETE /security/scim/token`
   and every SCIM call return `503` naming migration `025`, and every other
   screen keeps working.
+
+Multi-factor authentication (TOTP) QA is manual (local API with migration `026`):
+
+- Sign in as a school administrator, open Settings → Two-step verification
+  (MFA), choose Set up, and confirm the QR code renders locally as inline SVG
+  (no network request in the Network panel) next to the manual Base32 key and
+  the `otpauth://` details. Submit the current password and a current 6-digit
+  code; confirm success, then confirm the ten recovery codes are shown once, can
+  be copied, and disappear after leaving/reloading the page.
+- Reload and confirm the panel shows enabled state with recovery codes
+  remaining; sign out and sign in with email + password: the response has
+  `mfa_required: true` and `mfa_challenge`, no access token is stored yet, and
+  the login dialog asks for a code. Enter a TOTP code (or a recovery code) and
+  confirm sign-in completes. Reusing the same recovery code must fail, and
+  reusing the same TOTP time step must be rejected.
+- Enter wrong codes repeatedly to reach the configured threshold (default 5):
+  the threshold attempt returns `401`, the next attempt returns `429` with
+  `Retry-After` and the dialog shows a readable error. Clear the lockout row in
+  a local QA database to continue.
+- Open Settings → School MFA policy and switch to Required; confirm
+  `school_admin`/`principal`/`accountant` accounts without enrolment are guided
+  through enrolment after sign-in (never permanently locked out), while
+  teachers/parents/students are not forced. Reopen Two-step verification,
+  regenerate recovery codes (current password + valid code required; old codes
+  stop working), then disable MFA (current password + valid code required) and
+  confirm old sessions are invalidated and login returns a normal access token.
+- As an administrator, use Settings → Users → Reset MFA on a non-self member in
+  the same school (never offered for self); confirm the target must re-enrol and
+  the audit log shows `mfa.reset_by_admin` with no secrets/codes. Verify a second
+  tenant's administrator cannot reset the first tenant's user (`404`/`403`).
+- SSO path: confirm an SSO exchange for a local MFA-enabled user returns
+  `mfa_required: true` with an `mfa_challenge`, unless the tenant policy has
+  `trust_idp_mfa` enabled. Compatibility path: against a database at revision
+  `025`, `GET /auth/mfa/status` returns `available: false`, MFA writes return
+  `503` naming migration `026`, and every other screen keeps working.
+- Confirm the panel and login code step translate to Urdu/RTL and the console
+  stays error free.
+
+Scheduled backup and restore-drill QA is manual and uses synthetic or
+non-production dumps only:
+
+```powershell
+# Restore a plaintext dump into a throwaway postgres:17 container
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ops\restore_drill.ps1 -DumpPath <dump-path>
+# Restore an age-encrypted .age dump (age on PATH)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ops\restore_drill.ps1 `
+  -DumpPath <backup.dump.age> -AgeIdentity <age-key-file>
+# WSL/Linux equivalent
+bash scripts/ops/restore_drill.sh <dump-path> [age-identity] [port]
+```
+
+Both scripts must print `restore_drill=ok`, the Alembic revision, a non-zero
+user count and public-table count, and remove the container. Test the scheduled
+workflow with `workflow_dispatch` only after `BACKUP_DATABASE_URL` and
+`BACKUP_AGE_RECIPIENT` are set; confirm the run fails loudly when either secret
+is missing, rejects a dump under 4 KiB or without `TABLE DATA public`, uploads
+only the `.age` artifact with 30-day retention, and never prints the URL, key or
+dump contents. Run `docker run --rm postgres:17 pg_restore --list <dump>` on a
+local copy to confirm the plaintext TOC contains a `TABLE DATA public` entry.
 
 PWA QA is manual and uses the production build, never the Vite dev server
 (development intentionally registers no worker):

@@ -1352,3 +1352,99 @@ Environment:
   most recent 2,048 requests. Multi-instance deployments must scrape and
   aggregate each instance's snapshot externally. The scrape endpoint itself is
   excluded from the counters to avoid self-noise.
+
+## Multi-factor authentication (TOTP)
+
+All authenticated MFA routes accept `Authorization: Bearer <access_token>` plus
+`X-Tenant-Id` when the user belongs to multiple schools. Migration `026` is
+required; before it runs `GET /api/v1/auth/mfa/status` returns
+`available: false`, and MFA write routes (plus `PUT /security/mfa`) return `503`
+whose detail names migration `026`. Secrets, codes and tokens are never written
+to audit records or logs.
+
+- Password sign-in (`POST /api/v1/auth/login`, form `username`/`password`) and
+  SSO exchange (`POST /api/v1/auth/sso/exchange`) return the normal access-token
+  payload for accounts without MFA. For an MFA-enabled account they return a
+  short-lived single-use challenge instead of an access token:
+  ```json
+  {
+    "mfa_required": true,
+    "mfa_challenge": "<short-lived JWT, typ=mfa_challenge>",
+    "expires_in": 300,
+    "token_type": "mfa_challenge",
+    "tenant_id": "<tenant id>"
+  }
+  ```
+  A user whose role (`school_admin`, `principal`, `accountant`) must enrol under
+  a `required` tenant policy receives an enrolment challenge with
+  `{"mfa_enrollment_required": true, "mfa_challenge": "...",
+  "expires_in": 300, "token_type": "mfa_challenge", "tenant_id": "..."}`. A
+  challenge token is rejected by normal access-token authentication; it is only
+  accepted as `mfa_challenge` on `POST /api/v1/auth/mfa/setup`,
+  `POST /api/v1/auth/mfa/enable` (enrolment challenge omits `password`) and
+  `POST /api/v1/auth/mfa/verify`.
+- GET `/api/v1/auth/mfa/status` returns the caller's state:
+  ```json
+  {
+    "available": true,
+    "enabled": true,
+    "enrollment_required": false,
+    "policy": "optional",
+    "recovery_codes_remaining": 10,
+    "required_roles": ["school_admin", "principal", "accountant"],
+    "trust_idp_mfa": false
+  }
+  ```
+- POST `/api/v1/auth/mfa/setup` (authenticated, or an enrolment challenge)
+  creates a pending TOTP secret and returns the one-time setup material:
+  `secret`, `otpauth_uri` (`otpauth://totp/...`), `issuer`, `account`,
+  `digits`, `period_seconds`. The frontend renders the QR locally from the URI
+  and also shows the manual key.
+- POST `/api/v1/auth/mfa/enable` with
+  `{"password": "<current password>", "code": "<6-digit TOTP>"}` (or
+  `{"code": "..."}` with an enrolment challenge) verifies the current password
+  and a valid code, activates MFA, bumps `users.token_version` and returns a
+  fresh `access_token`, `token_type: "bearer"`, `tenant_id` and the ten one-time
+  `recovery_codes` (shown once; only SHA-256 digests are stored).
+- POST `/api/v1/auth/mfa/verify` with
+  `{"mfa_challenge": "<challenge token>", "code": "<TOTP or recovery code>"}`
+  completes two-step login and returns `access_token`, `token_type: "bearer"`,
+  `tenant_id`, `method` (`totp` or `recovery_code`) and
+  `recovery_codes_remaining`. TOTP replay within the accepted time-step window
+  is rejected. Repeated invalid codes trigger a per-user lockout: the threshold
+  attempt returns `401` and subsequent attempts return `429` with `Retry-After`
+  until the lockout expires.
+- POST `/api/v1/auth/mfa/disable` and
+  `POST /api/v1/auth/mfa/recovery-codes/regenerate` require an access token plus
+  `{"password": "<current password>", "code": "<TOTP or recovery code>"}`.
+  Disable clears the secret, recovery codes and lockout, bumps
+  `token_version` (returning a new access token) and audits `mfa.disabled`;
+  regeneration replaces the ten recovery codes and returns them once.
+- GET `/api/v1/security/mfa` (any active member) and PUT
+  `/api/v1/security/mfa` (`school.settings.update`) read/update the tenant
+  policy: `{"policy": "optional" | "required", "trust_idp_mfa": false}`.
+  Responses include `available`, `policy`, `trust_idp_mfa`, `required_roles`,
+  `enrolled_users`, `updated_by` and `updated_at`. SSO exchange applies local
+  MFA unless `trust_idp_mfa` is explicitly enabled for the tenant.
+- POST `/api/v1/users/{user_id}/mfa/reset` (same-tenant `school_admin`) and
+  POST `/api/v1/platform/users/{user_id}/mfa/reset` (platform administrator)
+  reset another user's MFA after a lost device: a self-reset returns `400`,
+  the target is cleared and must re-enrol, the target's `token_version` is
+  bumped and the action is audited as `mfa.reset_by_admin`. There is no
+  email-based self-reset.
+
+### Operator IP allow-list recovery
+
+If a tenant's IP allow-list locks out its administrators, an operator can turn
+the rule off without deleting entries (audited as
+`security.ip_allowlist_disabled_by_operator`, `actor_id=null`,
+`source=operator_cli`):
+
+```powershell
+python -m app.cli.selfhost disable-ip-allowlist --tenant-id <tenant-id>
+python -m app.cli.selfhost disable-ip-allowlist --tenant-name "Exact School Name"
+```
+
+The output JSON reports `disabled`, `changed`, `was_enabled`, `tenant_id`,
+`tenant_name`, `entries_preserved` and `audited`. Unknown or ambiguous names
+exit `2`; a database missing migration `023` exits `2`.

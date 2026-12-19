@@ -1,0 +1,101 @@
+name: Scheduled encrypted database backup
+
+# Daily encrypted pg_dump of the production public schema. The plaintext dump
+# never leaves the runner; only the age-encrypted artifact is uploaded. Set the
+# repository secrets BACKUP_DATABASE_URL (pg_dump-compatible PostgreSQL URL) and
+# BACKUP_AGE_RECIPIENT (age public key). Missing secrets fail the job loudly.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: scheduled-encrypted-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Encrypted production backup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check required backup secrets
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          missing=0
+          if [ -z "${BACKUP_DATABASE_URL:-}" ]; then
+            echo "::error::Repository secret BACKUP_DATABASE_URL is not set"
+            missing=1
+          fi
+          if [ -z "${BACKUP_AGE_RECIPIENT:-}" ]; then
+            echo "::error::Repository secret BACKUP_AGE_RECIPIENT is not set"
+            missing=1
+          fi
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+
+      - name: Install age
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y age
+          age --version
+
+      - name: Create and encrypt public-schema backup
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          BACKUP_AGE_RECIPIENT: ${{ secrets.BACKUP_AGE_RECIPIENT }}
+        run: |
+          set -euo pipefail
+          mkdir -p backup
+          chmod 700 backup
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e BACKUP_DATABASE_URL \
+            -e PGSSLMODE=require \
+            -v "$PWD/backup:/backup" \
+            postgres:17 \
+            sh -c 'pg_dump "$BACKUP_DATABASE_URL" --format=custom --schema=public --no-owner --no-privileges --file=/backup/unified-school.dump'
+          size="$(stat -c%s backup/unified-school.dump)"
+          if [ "$size" -lt 4096 ]; then
+            echo "::error::Refusing to upload backup: dump is suspiciously small (${size} bytes)"
+            exit 1
+          fi
+          docker run --rm \
+            -v "$PWD/backup:/backup" \
+            postgres:17 \
+            pg_restore --list /backup/unified-school.dump > backup/toc.txt
+          if ! grep -q "TABLE DATA public " backup/toc.txt; then
+            echo "::error::Refusing to upload backup: dump contains no public-schema table data"
+            exit 1
+          fi
+          age --recipient "$BACKUP_AGE_RECIPIENT" \
+            --output "backup/unified-school-${GITHUB_RUN_ID}.dump.age" \
+            backup/unified-school.dump
+          if [ ! -s "backup/unified-school-${GITHUB_RUN_ID}.dump.age" ]; then
+            echo "::error::Encrypted backup was not produced"
+            exit 1
+          fi
+          rm -f backup/unified-school.dump backup/toc.txt
+          ls -l backup
+
+      - name: Upload encrypted backup artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: unified-school-backup-${{ github.run_id }}
+          path: backup/*.dump.age
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Remove plaintext backup on any outcome
+        if: always()
+        run: |
+          rm -f backup/unified-school.dump backup/toc.txt

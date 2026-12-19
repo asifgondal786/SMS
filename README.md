@@ -26,7 +26,7 @@ This ZIP contains a runnable MVP foundation, not every feature in the full PRD. 
 - Opt-in attachment malware scanning (`disabled`/`mock`/`clamav`)
 - Database initialization and Docker deployment
 
-Not yet implemented: a real payment gateway, provider-configured AI/notifications, a production malware-scanning engine, SAML/enterprise retention, push/SMS/WhatsApp delivery, MFA and full browser E2E automation. These should be added incrementally with tests before production use. See `docs/HANDOVER.md` for the complete pending list and the operating runbook.
+Not yet implemented: a real payment gateway, provider-configured AI/notifications, a production malware-scanning engine, SAML/enterprise retention, push/SMS/WhatsApp delivery and full browser E2E automation. These should be added incrementally with tests before production use. See `docs/HANDOVER.md` for the complete pending list and the operating runbook.
 
 ## Quick start (Docker)
 1. Install Docker Desktop.
@@ -88,11 +88,11 @@ Set `DATABASE_URL` and `JWT_SECRET` in the environment.
 ## Database migrations
 
 ```powershell
-cd backend
-alembic upgrade head
+$env:PYTHONPATH = "$PWD\backend"
+.\backend\.venv\Scripts\python.exe -m alembic -c alembic.ini upgrade head
 ```
 
-`create_all()` remains available for local development only. Use Alembic for every deployed environment.
+`create_all()` remains available for local development only. Use Alembic for every deployed environment. The current migration head is `026` (multi-factor authentication).
 
 Frontend:
 ```bash
@@ -146,5 +146,22 @@ students can only read linked-child or self attendance.
 - The tenant IP allow-list is off by default; when enabling it, set
   `TRUST_PROXY_HEADERS=true` only behind a trusted proxy/edge and include your
   current address first (the API rejects an enable that would lock you out).
-- Still required before public launch: MFA, backup/restore drills, a configured clamd endpoint for malware scanning (the adapter and fail-closed flow are implemented but default to `disabled`), and an external security review.
+  If a school is locked out, an operator can disable its allow-list without
+  deleting entries with `python -m app.cli.selfhost disable-ip-allowlist
+  --tenant-id <id>` (or `--tenant-name "<school>"`); the action is audited.
+- Multi-factor authentication (TOTP) is implemented with optional/required
+  school policy; `school_admin`, `principal` and `accountant` must enrol when a
+  school requires it. Recovery codes are shown once, lost devices are reset by
+  another administrator, and there is no email self-reset. See
+  `docs/API_EXAMPLES.md` and `docs/DEPLOYMENT.md`.
+- Production has no managed Supabase backups on the free plan: the daily
+  `.github/workflows/scheduled-backup.yml` job dumps the public schema and
+  encrypts it with `age` before uploading an artifact. The private age identity
+  is kept outside the repository. Test restores with
+  `scripts/ops/restore_drill.ps1` or `scripts/ops/restore_drill.sh`; see
+  `docs/DEPLOYMENT.md`.
+- Still required before public launch: an external security review, a configured
+  clamd endpoint for malware scanning (the adapter and fail-closed flow are
+  implemented but default to `disabled`), and the remaining provider/retention
+  work listed in `docs/ROADMAP.md`.
 - The starter uses tenant-scoped queries in service functions. Extend this consistently to every new endpoint.

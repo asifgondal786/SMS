@@ -23,6 +23,12 @@ from app.core.authorization import (
     seed_school_roles,
 )
 from app.core.config import settings
+from app.core.mfa import (
+    enrollment_required,
+    issue_mfa_challenge_for_user,
+    mfa_enabled,
+    trust_idp_mfa,
+)
 from app.core.rate_limit import auth_rate_limit
 from app.core.security import create_access_token, hash_password
 from app.core.sso import (
@@ -593,6 +599,50 @@ def sso_exchange(
     if user is None or membership is None:
         db.commit()
         raise HTTPException(403, "No active school membership")
+    # Local MFA applies to SSO sign-in unless the school explicitly trusts the
+    # identity provider's own MFA. The exchange code is consumed in every path.
+    trusted_idp_mfa = trust_idp_mfa(db, membership.tenant_id)
+    local_mfa = mfa_enabled(db, user.id)
+    required, _ = enrollment_required(
+        db, membership.tenant_id, membership.role, user.id
+    )
+    if not trusted_idp_mfa and local_mfa:
+        challenge, ttl = issue_mfa_challenge_for_user(
+            db, user, membership.tenant_id, "verify"
+        )
+        db.commit()
+        return {
+            "mfa_required": True,
+            "mfa_challenge": challenge,
+            "expires_in": ttl,
+            "token_type": "mfa_challenge",
+            "tenant_id": membership.tenant_id,
+        }
+    if not trusted_idp_mfa and required:
+        challenge, ttl = issue_mfa_challenge_for_user(
+            db, user, membership.tenant_id, "enroll"
+        )
+        db.commit()
+        return {
+            "mfa_enrollment_required": True,
+            "mfa_challenge": challenge,
+            "expires_in": ttl,
+            "token_type": "mfa_challenge",
+            "tenant_id": membership.tenant_id,
+        }
+    if trusted_idp_mfa and (local_mfa or required):
+        _audit(
+            db,
+            membership.tenant_id,
+            user.id,
+            "auth.sso_idp_mfa_trusted",
+            "user",
+            user.id,
+            {
+                "local_mfa_enabled": local_mfa,
+                "policy_required": required,
+            },
+        )
     db.commit()
     return {
         "access_token": create_access_token(user.id, user.token_version),

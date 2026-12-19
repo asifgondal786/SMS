@@ -8,6 +8,7 @@ from app.database import Base
 from app.models import models  # noqa: F401
 from app.models import sso_models  # noqa: F401
 from app.models import scim_models  # noqa: F401
+from app.models import mfa_models  # noqa: F401
 from app.modules import upgrade_models  # noqa: F401
 
 config = context.config

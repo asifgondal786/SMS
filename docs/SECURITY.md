@@ -45,7 +45,9 @@
   expiry, generic responses that do not disclose account existence, rate limits,
   provider-backed email delivery with an honest `unavailable` status when
   delivery is disabled, development-only code exposure, and access-token
-  revocation through `users.token_version` after a password reset.
+  revocation through `users.token_version` after a password reset. (MFA recovery
+  is deliberately not self-service by email; a lost device requires another
+  administrator to reset it.)
 - Conversation membership lifecycle: active/removed status checked on every
   conversation read/write, creator-only member additions, creator/admin
   removals, creator protection, immediate access revocation for removed members,
@@ -101,14 +103,51 @@
   `school_admin` group is read-only, and custom groups can only be deleted when
   empty. Before migration `025` the feature reports `available: false` and SCIM
   writes return `503` without affecting other routes.
+- Multi-factor authentication (TOTP, migration `026`, optional by default):
+  RFC 6238 codes with a small skew window, per-time-step replay protection,
+  short-lived single-use `mfa_challenge` tokens (`typ="mfa_challenge"`) that
+  never validate as access tokens and are stored only as SHA-256 digests, and
+  per-user lockout after repeated invalid codes. TOTP secrets are encrypted at
+  rest with the SSO client-secret Fernet helper keyed from `JWT_SECRET`; ten
+  single-use recovery codes are shown once and stored only as SHA-256 digests.
+  Enrolment requires the current password (or a fresh enrolment challenge from
+  successful primary sign-in); enable, disable and recovery-code regeneration
+  bump `users.token_version`, invalidating older sessions. Disable and
+  regenerate require both the current password and a valid TOTP/recovery code.
+  Schools can require MFA for `school_admin`, `principal` and `accountant`
+  roles: unenrolled members are forced to enrol (never permanently locked out)
+  after password sign-in, and other APIs stay blocked until enrolment. SSO
+  applies local MFA unless the tenant explicitly trusts the IdP's MFA. Lost
+  devices are reset only by another `school_admin` in the same tenant (or a
+  platform administrator), are audited as `mfa.reset_by_admin`, bump the target's
+  token version and require re-enrolment; there is no email self-reset. Audit
+  records never contain secrets, codes or tokens. Rotating `JWT_SECRET` makes
+  stored MFA secrets unreadable until affected users re-enrol (an admin reset is
+  available). Before migration `026` MFA reads report `available: false` and
+  MFA writes return `503` naming migration `026`.
+- Operator IP allow-list recovery: `python -m app.cli.selfhost
+  disable-ip-allowlist --tenant-id <id>` (or exact case-insensitive
+  `--tenant-name`) turns off only the target tenant's allow-list, preserves its
+  entries and writes an audit row `security.ip_allowlist_disabled_by_operator`
+  with `actor_id=null` and `source=operator_cli`. Ambiguous names or a missing
+  migration `023` return exit code `2` without changes.
+- Encrypted backups and restore drills: a daily GitHub Actions workflow runs
+  `pg_dump --format=custom --schema=public --no-owner --no-privileges` against
+  `BACKUP_DATABASE_URL` (libpq session-pooler URL) inside a pinned `postgres:17`
+  container, rejects dumps smaller than 4 KiB or without `TABLE DATA public`,
+  encrypts with `age` to `BACKUP_AGE_RECIPIENT` before upload, and stores only
+  the `.dump.age` artifact for 30 days. Missing secrets fail the job loudly and
+  secrets are never echoed. The age private identity stays outside the
+  repository (not in GitHub); restore drills (`scripts/ops/restore_drill.ps1`
+  and `.sh`) decrypt/restore only into a throwaway `postgres:17` container that
+  is always removed, and print the Alembic revision, user count and public table
+  count.
 
 ## Remaining before production hardening is complete
 
 - Replace example secrets and store them in a managed secrets service.
 - Enforce secure cookie authentication or refresh-token rotation; add CSRF
   protection if cookies are introduced.
-- Add MFA; email verification, password reset and reset-triggered session
-  revocation are implemented.
 - Add PostgreSQL RLS and tenant-aware composite foreign keys.
 - Add fine-grained permission checks to every route.
 - Run multiple API instances with a shared realtime backplane (Redis/pub-sub) if
@@ -121,10 +160,9 @@
   `ATTACHMENT_SCAN_PROVIDER=disabled`).
 - Add dependency scanning, SAST, container scanning, CSP reporting and an
   external penetration test.
-- Implement backup encryption, retention and restore drills.
 - Establish student-data retention, guardian consent and deletion workflows
   (enterprise retention automation is pending).
-- Add SAML for enterprise identity management (OIDC single sign-on and SCIM
-  2.0 provisioning are implemented).
+- Add SAML for enterprise identity management (OIDC single sign-on, SCIM 2.0
+  provisioning and TOTP MFA are implemented).
 - Do not allow LLMs direct database access; execute typed tools through
   authorized services.

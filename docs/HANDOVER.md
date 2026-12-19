@@ -70,11 +70,12 @@ Deployment: `docs/DEPLOYMENT.md`. Tests: `docs/TESTING.md`.
 | P2 SaaS plans and billing | Done manually | Plan catalogue, subscriptions, manual invoices, platform control plane; payment gateway pending |
 | P2 self-hosted installer and update channel | Done | Compose stack, installer, read-only update manifest; signature/rollout hardening pending |
 | P2 advanced analytics and observability | Done | Tenant aggregates, per-process metrics, no tenant data in metrics |
-| P2 enterprise controls | **Partial** | IP allow-list (migration `023`), OIDC SSO (migration `024`) and SCIM 2.0 provisioning (migration `025`) implemented; retention/SIEM pending; production database at revision `025` (head); signed-in allow-list/OIDC/SCIM verification pending |
-| Production database | **Revision `025` (head)** | Manually verified on 2026-12-17 as `025` (head) after a manual `pg_dump` of the public schema; migrations `024` and `025` applied via the Supabase session pooler. Still pending: allow-list block test from another network, real OIDC provider, SCIM with a real IdP, backup restore drill |
+| P2 enterprise controls | **Done (verification pending)** | IP allow-list (migration `023`) plus operator recovery CLI, OIDC SSO (migration `024`), SCIM 2.0 provisioning (migration `025`) and TOTP MFA (migration `026`) implemented; automated retention/SIEM pending; signed-in allow-list/OIDC/SCIM/MFA production verification still needs administrator credentials |
+| Scheduled encrypted backups | **Done** | Daily GitHub Actions `pg_dump` of production public schema, `age`-encrypted before artifact upload (30-day retention); restore-drill scripts verified on 2026-12-19 against a throwaway `postgres:17` container |
+| Production database | **Revision `026` (head)** | Migrated `025 -> 026` on 2026-12-19 after a fresh `pg_dump` to `E:\SMS-backups\before-026.dump` and rehearsals in throwaway containers; `alembic current` reports `026 (head)` and the five MFA tables exist. Remaining: allow-list block test, real OIDC provider, SCIM with a real IdP, signed-in/owner MFA verification |
 
-Current numbers: **162 backend tests passing**, frontend build passing,
-`check:i18n` at **344 static literals with 0 missing Urdu entries**.
+Current numbers: **172 backend tests passing**, frontend build passing,
+`check:i18n` at **392 static literals with 0 missing Urdu entries**.
 
 ---
 
@@ -279,6 +280,58 @@ Current numbers: **162 backend tests passing**, frontend build passing,
   present (`401 Invalid SCIM bearer token` for a dummy token). Full record is in
   `docs/IMPLEMENTATION_STATUS.md`.
 
+### 4.8 Latest slice — MFA, allow-list recovery CLI and encrypted backups
+
+- **MFA (migration `026`)**: `backend/app/core/mfa.py` implements RFC 6238 TOTP
+  (skew window, per-time-step replay protection), Fernet encryption reusing the
+  SSO client-secret helper keyed from `JWT_SECRET`, ten single-use SHA-256
+  recovery codes, single-use `mfa_challenge` tokens (`typ="mfa_challenge"`,
+  purpose `verify`/`enroll`, digest stored in `mfa_challenges`) and per-user
+  code-attempt lockout (`mfa_attempt_lockouts`, `429` with `Retry-After`).
+  `backend/app/api/mfa_routes.py` adds `GET /auth/mfa/status`, `POST
+  /auth/mfa/setup`, `/auth/mfa/enable`, `/auth/mfa/verify`, `/auth/mfa/disable`,
+  `/auth/mfa/recovery-codes/regenerate`, `GET`/`PUT /security/mfa`, `POST
+  /users/{id}/mfa/reset` (same-tenant `school_admin`) and `POST
+  /platform/users/{id}/mfa/reset` (platform admin). Password login and SSO
+  exchange return an `mfa_challenge` instead of an access token for enrolled
+  users, and an enrolment challenge (never permanent lockout) when a `required`
+  tenant policy applies to unenrolled `school_admin`/`principal`/`accountant`
+  roles; SSO applies local MFA unless the tenant enables `trust_idp_mfa`.
+  Enable/disable bump `token_version`; disable and recovery-code regeneration
+  require password plus a valid code; admin reset bans self-reset, bumps the
+  target's `token_version`, clears secrets/codes/lockouts and audits
+  `mfa.reset_by_admin`; there is no email self-reset. Audit entries never
+  contain secrets/codes/tokens. Before migration `026` status reports
+  `available: false` and MFA writes return `503` naming migration `026`. The
+  frontend adds Settings → Two-step verification (MFA), School MFA policy, user
+  reset and a login code step; the QR code renders locally as inline SVG via
+  `qrcode-generator` (no external requests/CSP change) with a manual-key
+  fallback, recovery-codes screen and Urdu/RTL labels.
+- **Operator allow-list recovery CLI**: `backend/app/cli/selfhost.py` adds
+  `disable-ip-allowlist --tenant-id <id>` / `--tenant-name <name>`; it disables
+  only the target tenant's rule, preserves stored entries, is idempotent and
+  audits `security.ip_allowlist_disabled_by_operator` (`actor_id=null`,
+  metadata `source="operator_cli"`). Unknown/ambiguous names or a database
+  before migration `023` exit `2` without changes.
+- **Scheduled encrypted backups and restore drills**:
+  `.github/workflows/scheduled-backup.yml` runs daily (and on dispatch)
+  `pg_dump --format=custom --schema=public --no-owner --no-privileges` using the
+  `BACKUP_DATABASE_URL` secret, refuses dumps smaller than 4096 bytes or without
+  a `TABLE DATA public` TOC entry, encrypts with `age` to the
+  `BACKUP_AGE_RECIPIENT` secret before upload, uploads only the `.age` artifact
+  with 30-day retention, fails loudly on missing secrets and never echoes
+  secrets. Age private identity is kept outside the repo at
+  `E:\SMS-backups\age-key.txt`; `scripts/ops/restore_drill.ps1` and
+  `restore_drill.sh` restore plaintext or encrypted dumps into a throwaway
+  `postgres:17` container (three consecutive `pg_isready` probes), print the
+  Alembic revision, user count and public table count, and always remove the
+  container.
+- Validation: 7 MFA tests + 3 CLI tests (full suite **172 passed**),
+  `check:i18n` 392 literals/0 missing, production build
+  `assets/index-MliDr2Nb.js` / `assets/index-C87DToBX.css`, throwaway-container
+  rehearsals, restore-drill plaintext/encrypted validation and production
+  migration `025 -> 026` recorded in `docs/IMPLEMENTATION_STATUS.md`.
+
 ---
 
 ## 5. Deployed environment
@@ -287,10 +340,11 @@ Current numbers: **162 backend tests passing**, frontend build passing,
 | --- | --- |
 | Frontend (Vercel) | `https://unified-school-sohaibahmedgondal-4578.vercel.app` |
 | API (Vercel) | `https://unified-school-two.vercel.app` |
-| Production frontend bundle at handover | `assets/index-DpR9e1Yl.js` and `assets/index-BlgRqAYT.css` (v3 shell + reliability/UI/suspended-access fixes) |
+| Production frontend bundle at handover | `assets/index-MliDr2Nb.js` and `assets/index-C87DToBX.css` (MFA / allow-list CLI / encrypted-backup slice) |
 | Production function region | `syd1` (`vercel.json` `"regions": ["syd1"]`; `X-Vercel-Id` shows `syd1`) |
 | Supabase project ref | `lzfeguvzajqttqzqzrrv` |
-| Production DB revision | `025` (head), manually verified on 2026-12-17 after a manual `pg_dump` of the public schema; migrations `024` and `025` applied via the Supabase session pooler |
+| Production DB revision | `026` (head), migrated `025 -> 026` on 2026-12-19 via the Supabase session pooler after a fresh `pg_dump` (`E:\SMS-backups\before-026.dump`) and throwaway-container rehearsals; five MFA tables verified |
+| Scheduled production backups | GitHub Actions `scheduled-backup.yml` daily at `02:17 UTC`; secrets `BACKUP_DATABASE_URL` and `BACKUP_AGE_RECIPIENT` set; age private identity at `E:\SMS-backups\age-key.txt` (outside repo, owner must preserve/back it up offline) |
 | Local CI | GitHub Actions `ci.yml`: backend pytest, frontend i18n + build |
 
 Both Vercel projects auto-deploy from `main`. A push therefore changes
@@ -306,14 +360,22 @@ production; verify after every push (health, bundle hash, key routes).
   required for a meaningful IP allow-list there (Vercel overwrites
   `X-Forwarded-For`).
 - Production sign-in credentials are not stored in this repository or in this
-  document. The production database revision was manually verified on
-  2026-12-17 as `025` (head) after a manual `pg_dump` of the public schema;
-  migrations `024` and `025` were applied via the Supabase session pooler, and
-  the 2026-12-18 SCIM check (`401 Invalid SCIM bearer token` for a dummy token)
-  agrees with that head. Signed-in allow-list/OIDC/SCIM verification still needs
-  production administrator credentials and provider configuration. Still
-  pending: allow-list block test from another network, real OIDC provider, SCIM
-  with a real IdP, backup restore drill.
+  document. Production is at Alembic revision `026` (head): migrated
+  `025 -> 026` on 2026-12-19 via the Supabase session pooler after a fresh
+  production `pg_dump` (`E:\SMS-backups\before-026.dump`) and throwaway-container
+  rehearsals; the five MFA tables were verified in production. Earlier `024`/
+  `025` migrations were applied the same way and the 2026-12-18 SCIM check
+  (`401 Invalid SCIM bearer token` for a dummy token) agrees with the lineage.
+  Signed-in allow-list/OIDC/SCIM/MFA verification still needs production
+  administrator credentials and provider configuration. Still pending:
+  allow-list block test from another network, real OIDC provider, SCIM with a
+  real IdP, owner-signed-in MFA enrolment check.
+- Scheduled production backups: the daily GitHub Actions workflow uses the
+  `BACKUP_DATABASE_URL` (session pooler `aws-0-ap-southeast-2:5432`) and
+  `BACKUP_AGE_RECIPIENT` repository secrets (both set). The age **private**
+  identity is outside the repo at `E:\SMS-backups\age-key.txt`; copy it to
+  offline storage and never commit it. Without it encrypted artifacts cannot be
+  restored.
 - OIDC SSO needs `SSO_CALLBACK_BASE_URL`/`SSO_FRONTEND_URL` only when the public
   origins differ from the request base/first `CORS_ORIGINS`; the production
   frontend and API origins are different hosts, so set `SSO_FRONTEND_URL` to the
@@ -399,14 +461,18 @@ local-only QA database. Do not commit credentials, tokens or `.env` files.
 
 ### 7.1 Remaining production verification
 
-The production Alembic revision was manually verified on 2026-12-17 as `025`
-(head), after a manual `pg_dump` of the public schema. Migrations `024` and
-`025` were applied via the Supabase session pooler (migration `023` is already
-included in the schema). The 2026-12-18 smoke confirming that a dummy SCIM
-bearer token returns `401 Invalid SCIM bearer token` (not the migration-`025`
-`503`) agrees with that revision. Earlier smoke entries that recorded revision
-`022` reflect the HTTP compatibility checks before the manual database
-verification and are superseded.
+The production Alembic revision was migrated to `026` (head) on 2026-12-19
+via the Supabase session pooler (`Running upgrade 025 -> 026, tenant
+multi-factor authentication (TOTP) tables`). Before the upgrade a fresh
+production public-schema dump was taken to `E:\SMS-backups\before-026.dump` and
+verified with the restore drill (`alembic_version=025`, `users=1`,
+`public_tables=58`), and the dump was restored into a throwaway `postgres:17`
+container for the `025 -> 026` rehearsal and a real-Postgres MFA API smoke. The
+2026-12-18 smoke confirming that a dummy SCIM bearer token returns `401 Invalid
+SCIM bearer token` (not the migration-`025` `503`) agrees with the lineage.
+Earlier smoke entries that recorded revision `022` reflect the HTTP
+compatibility checks before the manual database verification and are
+superseded.
 
 Remaining production verification with administrator credentials:
 1. Confirm the API project has `TRUST_PROXY_HEADERS=true` and
@@ -422,13 +488,16 @@ Remaining production verification with administrator credentials:
 4. Connect SCIM to a **real IdP** (generate a token in Settings → SCIM 2.0
    provisioning, configure the provider with the base URL and token, verify
    Users/Groups provisioning, then rotate or revoke as needed).
-5. Complete a **backup restore drill** against a non-production database and
-   record the result.
+5. Sign in with the owner's account, open Settings → Two-step verification
+   (MFA), enrol an authenticator, confirm the local QR code and one-time
+   recovery codes, then verify a two-step sign-in (admin reset path only if
+   needed). Keep production testing to the owner account; do not create test
+   tenants or data in production.
 6. Confirm `/api/v1/health` and normal tenant screens still work, record a
    `### Production smoke - <date>` entry in `docs/IMPLEMENTATION_STATUS.md`
    and commit/push it.
 
-If another database is behind `025`, apply the idempotent migrations with
+If another database is behind `026`, apply the idempotent migrations with
 Alembic against the Supabase session pooler (port `5432`):
 
 ```powershell
@@ -440,23 +509,29 @@ $env:DATABASE_URL='postgresql+psycopg://postgres.<project-ref>:<password>@aws-0-
 The direct host `db.<project-ref>.supabase.co` may not resolve (some projects
 disable direct IPv4); use the session pooler shown in the Supabase dashboard.
 Never use the transaction pooler (port `6543`) for schema changes. Migrations
-`023`, `024` and `025` are idempotent; their DDL is in `alembic/versions/`.
+`023`, `024`, `025` and `026` are idempotent; their DDL is in
+`alembic/versions/`.
 
 ### 7.2 P2 enterprise controls (next roadmap items)
 
 Choose one slice at a time and follow the documentation discipline above.
 
 **A. OIDC single sign-on — implemented (migration `024`).** Production schema
-is at revision `025` (head). Pending only a real OIDC provider (issuer, client
+is at revision `026` (head). Pending only a real OIDC provider (issuer, client
 ID/secret, allowed domains, default role, `SSO_FRONTEND_URL`) and its signed-in
 verification. SAML remains a later option.
 
 **B. SCIM 2.0 provisioning — implemented (migration `025`).** Production schema
-is at revision `025` (head). Pending SCIM with a real IdP and signed-in
+is at revision `026` (head). Pending SCIM with a real IdP and signed-in
 verification (create a token in Settings, configure the provider with the token
 and base URL, then verify provisioning).
 
-**C. Automated retention and SIEM export**
+**C. Multi-factor authentication — implemented (migration `026`).**
+Production schema is at revision `026` (head). Pending owner signed-in
+enrolment/verification only; SSO applies local MFA unless a tenant explicitly
+enables `trust_idp_mfa`.
+
+**D. Automated retention and SIEM export**
 - Retention policy table per data class (audit logs, notifications, messages,
   attachments, attendance), with dry-run, legal hold/exemptions and a scheduled
   worker (CLI or cron) that is idempotent and audited.
@@ -481,15 +556,16 @@ and base URL, then verify provisioning).
   image retagging.
 - PWA beyond the shell: Web Push, background sync, automated install/offline
   E2E.
-- MFA, backup/restore drills and an external security review before public
-  launch.
+- External security review before public launch. (MFA and encrypted scheduled
+  backups with restore drills are now implemented; production email delivery
+  remains unconfigured and no flow relies on email.)
 
 ---
 
 ### 7.4 Decisions needed from the product owner
 
-1. Confirm the enterprise sequence after SCIM: automated retention/SIEM export
-   next (SAML remains a later option).
+1. Confirm the enterprise sequence after MFA/backups: automated retention/SIEM
+   export next (SAML remains a later option).
 2. Provide the identity provider details (issuer, client id/secret, allowed
    email domains, default role) for the first real OIDC integration and confirm
    whether JIT provisioning is wanted for that provider.
@@ -497,9 +573,11 @@ and base URL, then verify provisioning).
    attachments, attendance) and whether a legal hold is required.
 4. Confirm whether `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL` and
    `SCIM_BASE_URL` are set on the API project (production database revision
-   `025` head was manually verified on 2026-12-17).
+   `026` head was migrated on 2026-12-19).
 5. Confirm the first real providers to configure: AI, email/SMTP, payment
    gateway, malware scanning.
+6. Store `E:\SMS-backups\age-key.txt` offline in a safe place (and decide
+   whether to raise the 30-day backup artifact retention up to 90 days).
 
 ---
 
@@ -528,14 +606,27 @@ and base URL, then verify provisioning).
 
 ## 9. Risks and limitations worth knowing
 
-- **Production database at `025` (head), pending enterprise verification**:
-  revision `025` (head) was manually verified on 2026-12-17 after a manual
-  `pg_dump` of the public schema; migrations `024` and `025` were applied via
-  the Supabase session pooler, and the 2026-12-18 dummy-token check
-  (`401 Invalid SCIM bearer token`) agrees. Still pending: allow-list block test
-  from another network, real OIDC provider, SCIM with a real IdP, backup restore
-  drill. If a deployment points at an older database, allow-list/SSO/SCIM remain
-  inert with conservative compatibility responses.
+- **Production database at `026` (head)**: migrated `025 -> 026` on 2026-12-19
+  via the Supabase session pooler after a fresh `pg_dump` and throwaway
+  rehearsals; five MFA tables verified. Still pending: allow-list block test
+  from another network, real OIDC provider, SCIM with a real IdP, owner-signed-in
+  MFA check. If a deployment points at an older database (before `026`), MFA
+  status reports `available: false` and MFA writes return `503` naming migration
+  `026`; allow-list/SSO/SCIM similarly remain inert with conservative
+  compatibility responses.
+- **MFA secret key and lockout**: TOTP secrets (active and pending) use Fernet
+  encryption keyed from `JWT_SECRET`; rotating `JWT_SECRET` makes stored MFA
+  secrets unreadable until affected users get an administrator reset and
+  re-enrol (same for SSO client secrets). Lost devices require another
+  `school_admin` in the tenant or a platform administrator to reset; no email
+  self-reset. Repeated invalid codes lock the user for `MFA_LOCKOUT_MINUTES`.
+  A `required` policy forces unenrolled `school_admin`/`principal`/`accountant`
+  users into enrolment after sign-in, which is intentional and finite.
+- **Backup encryption key**: the age private identity lives outside the repo at
+  `E:\SMS-backups\age-key.txt` and is not in GitHub. Back it up offline; losing
+  it makes all `.dump.age` artifacts unrecoverable. `BACKUP_DATABASE_URL`
+  (session-pooler libpq URL) and `BACKUP_AGE_RECIPIENT` must stay set as
+  repository secrets. Artifacts expire after 30 days (raise to 90 if wanted).
 - **PWA shell upgrades**: the v3 worker calls `skipWaiting()`/`clients.claim()`,
   and an existing controlled page reloads once on `controllerchange`; `/sw.js`
   stays `Cache-Control: max-age=0, must-revalidate`, and `updateViaCache: 'none'`
@@ -582,12 +673,19 @@ and base URL, then verify provisioning).
 | `backend/app/api/scim_routes.py` | SCIM admin token and `/scim/v2` provisioning routes |
 | `backend/app/core/scim.py` | SCIM token hashing, schema constants, filter/pagination and error helpers |
 | `backend/app/models/scim_models.py` | SCIM configuration table (migration `025`) |
+| `backend/app/api/mfa_routes.py` | MFA status, setup, enable, verify, disable, recovery-code, policy and admin-reset routes |
+| `backend/app/core/mfa.py` | TOTP generation/verification, Fernet encryption, recovery codes, challenge/lockout helpers |
+| `backend/app/models/mfa_models.py` | MFA tables (migration `026`) |
+| `backend/app/cli/selfhost.py` | Operator CLI including `disable-ip-allowlist` recovery |
+| `scripts/ops/restore_drill.ps1`, `restore_drill.sh` | Restore dumps (plain/age) into a throwaway `postgres:17` container and print evidence |
+| `.github/workflows/scheduled-backup.yml` | Daily encrypted production `pg_dump` upload |
 | `backend/app/modules/` | Feature modules, upgrade models, notification/attachment/selfhost logic |
 | `backend/app/models/models.py` | Core ORM models (tenant settings, users, roles, students, chat) |
 | `backend/app/schemas.py` | Pydantic request/response models |
 | `backend/app/dependencies.py` | Auth context, tenant membership, IP enforcement |
-| `alembic/versions/` | Migrations `001`–`025` (head `025`) |
+| `alembic/versions/` | Migrations `001`–`026` (head `026`) |
 | `frontend/src/App.jsx` | Main SPA (views, state, API calls) |
+| `frontend/src/QrCode.jsx` | Local inline-SVG QR renderer for MFA enrolment (no external requests) |
 | `frontend/src/i18n.js`, `frontend/scripts/check-i18n.mjs` | Urdu dictionary and literal check |
 | `frontend/public/` | Manifest, service worker, icons |
 | `frontend/nginx.conf`, `vercel.json` | Hosting headers, `/scim/` proxy/rewrite and SPA rewrites |
@@ -601,15 +699,17 @@ and base URL, then verify provisioning).
 
 1. Read this file, `docs/IMPLEMENTATION_STATUS.md` (latest validation records)
    and `docs/ROADMAP.md`.
-2. Run the backend suite and the frontend checks locally; confirm **162 tests**
+2. Run the backend suite and the frontend checks locally; confirm **172 tests**
    and a clean build.
-3. Production database revision `025` (head) was manually verified on
-   2026-12-17 after a manual `pg_dump` of the public schema (migrations `024`
-   and `025` applied via the Supabase session pooler). Remaining pending:
-   allow-list block test from another network, real OIDC provider, SCIM with a
-   real IdP, backup restore drill. Also confirm `TRUST_PROXY_HEADERS=true`,
-   `SSO_FRONTEND_URL` and (if needed) `SCIM_BASE_URL` on the API project, then
-   record the smoke entries.
-4. Pick the next enterprise slice (automated retention/SIEM export), confirm the
+3. Production database revision is `026` (head) — migrated `025 -> 026` on
+   2026-12-19 via the Supabase session pooler after a fresh `pg_dump` and
+   throwaway rehearsals. Remaining pending: allow-list block test from another
+   network, real OIDC provider, SCIM with a real IdP, owner-signed-in MFA
+   verification. Also confirm `TRUST_PROXY_HEADERS=true`, `SSO_FRONTEND_URL`
+   and (if needed) `SCIM_BASE_URL` on the API project, then record the smoke
+   entries.
+4. Verify the scheduled backup secrets (`gh secret list -R asifgondal786/SMS`)
+   and keep a safe offline copy of `E:\SMS-backups\age-key.txt`.
+5. Pick the next enterprise slice (automated retention/SIEM export), confirm the
    sequence with the product owner, then implement one slice at a time with the
    checklist in section 8.

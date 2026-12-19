@@ -4,6 +4,10 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.core.security import decode_access_token
 from app.core.ip_access import enforce_tenant_ip_allowlist
+from app.core.mfa import (
+    MFA_ENROLLMENT_REQUIRED_DETAIL,
+    enrollment_required,
+)
 from app.models.models import User, Membership
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
@@ -54,4 +58,18 @@ def current_context(
     # School IP allow-list: enforced only after the tenant is known, so sign-in
     # itself stays reachable (and rate-limited) from any address.
     enforce_tenant_ip_allowlist(db, membership.tenant_id, request)
+    # Required-role MFA policy: unenrolled users are forced into enrolment,
+    # but only MFA/account endpoints stay reachable so they can never be
+    # permanently locked out.
+    path = request.url.path
+    if not (
+        path.startswith("/api/v1/auth/mfa/")
+        or path.startswith("/api/v1/security/mfa")
+        or path == "/api/v1/auth/me"
+    ):
+        required, _ = enrollment_required(
+            db, membership.tenant_id, membership.role, user.id
+        )
+        if required:
+            raise HTTPException(403, MFA_ENROLLMENT_REQUIRED_DETAIL)
     return {"user": user, "membership": membership, "tenant_id": membership.tenant_id}

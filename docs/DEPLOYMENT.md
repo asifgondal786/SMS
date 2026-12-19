@@ -62,6 +62,12 @@ if desired):
 - `SSO_STATE_TTL_MINUTES` (optional; default `10`) and `SSO_EXCHANGE_TTL_SECONDS` (optional; default `120`; minimum 30)
 - `SSO_HTTP_TIMEOUT_SECONDS` (optional; default `10`; timeout for discovery, JWKS and token requests)
 - `SCIM_BASE_URL` (optional; public API base URL used to build SCIM resource `meta.location` and `$ref` links; defaults to the request base URL)
+- `MFA_ISSUER` (optional; default `Unified School`; label shown in authenticator apps)
+- `MFA_TOTP_PERIOD_SECONDS` (optional; default `30`) and `MFA_TOTP_DIGITS` (optional; default `6`, clamped to `6`–`10`)
+- `MFA_SKEW_STEPS` (optional; default `1` time step, clamped to `0`–`5`)
+- `MFA_CHALLENGE_TTL_SECONDS` (optional; default `300`; minimum `30`)
+- `MFA_MAX_FAILED_ATTEMPTS` (optional; default `5`) and `MFA_LOCKOUT_MINUTES` (optional; default `15`)
+- `MFA_RECOVERY_CODE_COUNT` (optional; default `10`, clamped to `1`–`20`)
 
 Use `APP_ENV=production`, a unique random `JWT_SECRET` of at least 32
 characters, and the deployed frontend origin(s) for `CORS_ORIGINS`. List every
@@ -159,9 +165,28 @@ set:
   header would then be attacker-controlled.
 
 Enabling requires the administrator's current address to be in the list, and a
-blocked address cannot read or change the policy. Recovery from a bad policy is a
-database change (`tenant_settings.ip_allowlist_enabled = false`) or a request
-from an allowed address.
+blocked address cannot read or change the policy. The supported recovery path
+for a locked-out school is the operator CLI, which turns off only that school's
+allow-list and preserves its stored entries:
+
+```powershell
+# Inside the self-hosted backend container
+docker compose -f docker-compose.selfhost.yml exec backend `
+  python -m app.cli.selfhost disable-ip-allowlist --tenant-id <tenant-id>
+
+# Or from the backend virtualenv against the target DATABASE_URL
+cd backend
+python -m app.cli.selfhost disable-ip-allowlist --tenant-name "Exact School Name"
+```
+
+The command prints JSON (`disabled`, `changed`, `was_enabled`, `tenant_id`,
+`tenant_name`, `tenant_slug`, `entries_preserved`, `audited`). A missing tenant
+or duplicate exact name exits `2` (ambiguous names list matching tenant IDs); a
+database without migration `023` also exits `2` without changing anything. It
+writes an audit row `security.ip_allowlist_disabled_by_operator` with
+`actor_id=null` and metadata `source=operator_cli`; running it when already
+disabled is idempotent but still audited. The manual database fallback remains
+`tenant_settings.ip_allowlist_enabled = false`.
 
 Deploy code before running migration `023`: the API is compatible with a
 database still at revision `022`. Until the migration runs, the feature reports
@@ -229,6 +254,47 @@ working.
 - Rotating or revoking the token takes effect immediately; update the identity
   provider with the new token after rotation.
 
+## Multi-factor authentication (TOTP)
+
+Each user can enrol an authenticator app under Settings → Two-step verification
+(MFA). Schools can set the policy to `optional` (default) or `required` for
+`school_admin`, `principal` and `accountant` roles in Settings → School MFA
+policy. Deploy code before running migration `026`: without the MFA tables,
+`GET /api/v1/auth/mfa/status` reports `available: false`, `PUT
+/api/v1/security/mfa` returns `503` naming migration `026`, and every other
+route keeps working.
+
+- Enrolment returns a one-time setup secret and `otpauth://` URI; the frontend
+  renders the QR code locally as inline SVG from the bundled
+  `qrcode-generator` package (no external QR request or CSP change), and shows
+  the manual key as a fallback. Enrolment is confirmed with the current
+  password plus a valid 6-digit code and returns ten single-use recovery codes
+  once. `users.token_version` is bumped on enable and disable, invalidating
+  older sessions.
+- Password and SSO sign-in return a short-lived single-use `mfa_challenge`
+  (`token_type: "mfa_challenge"`) instead of an access token for enrolled
+  accounts. Required-role accounts without enrolment receive an enrolment
+  challenge from sign-in and are forced to complete setup; they are never left
+  permanently locked out. SSO exchange applies local MFA unless the school
+  explicitly enables `trust_idp_mfa` for its IdP.
+- Code failures are rate-limited and lock the user after
+  `MFA_MAX_FAILED_ATTEMPTS` (default 5) for `MFA_LOCKOUT_MINUTES` (default 15);
+  lockout responses are `429` with `Retry-After`. TOTP codes are protected
+  against replay within the skew window by storing the highest accepted time
+  step. Disable and recovery-code regeneration require the current password and
+  a valid TOTP or recovery code.
+- Recovery codes and TOTP secrets are never written to audit metadata or logs.
+  Both the active/pending TOTP secrets (Fernet) and SSO client secrets derive
+  their encryption key from `JWT_SECRET`; rotating `JWT_SECRET` makes stored MFA
+  secrets unreadable, so affected users need an administrator reset and
+  re-enrolment. Plan any `JWT_SECRET` rotation accordingly.
+- Lost devices are reset only by another `school_admin` in the same tenant
+  (`POST /api/v1/users/{user_id}/mfa/reset`) or a platform administrator
+  (`POST /api/v1/platform/users/{user_id}/mfa/reset`). Self-reset is rejected,
+  the target's `token_version` is bumped, recovery codes/challenges/lockouts are
+  cleared, and the action is audited as `mfa.reset_by_admin`. There is no email
+  self-reset because production email delivery is not configured.
+
 ## Runtime database pooler
 
 Use the Supabase **Transaction pooler** for the Vercel runtime to avoid
@@ -265,7 +331,7 @@ python -m alembic -c alembic.ini upgrade head
 python -m alembic -c alembic.ini heads
 ```
 
-The current head is `025`. Migration `004` adds `attendance_corrections` and
+The current head is `026`. Migration `004` adds `attendance_corrections` and
 `notifications`; migration `005` adds the original attendance status on
 corrections and a partial unique index that allows only one active
 (`requested`/`confirmed`) booking per meeting slot; migration `006` adds
@@ -302,9 +368,24 @@ for the human-approved chat-to-action queue; migration `022` adds
 `ip_allowlist_json` for the school IP allow-list; migration `024` adds
 `tenant_sso_configs`, `sso_login_states` and `sso_exchange_codes` for tenant
 OIDC single sign-on; migration `025` adds `tenant_scim_configs` for tenant SCIM
-2.0 provisioning tokens.
+2.0 provisioning tokens; migration `026` adds `user_mfa_settings`,
+`user_mfa_recovery_codes`, `mfa_challenges`, `mfa_attempt_lockouts` and
+`tenant_mfa_settings` for TOTP multi-factor authentication.
 All migrations are idempotent and safe to run against a database where
 `create_all()` already created the same structures in development.
+
+Production migration record — 2026-12-19: production was confirmed at revision
+`025` (head) before changes. A fresh production public-schema custom-format dump
+was taken to `E:\SMS-backups\before-026.dump` (235,333 bytes, outside the repo)
+and verified with the restore drill (`alembic_version=025`, `users=1`,
+`public_tables=58`). The dump was restored into a throwaway `postgres:17`
+container, `alembic upgrade head` applied `025 -> 026` (63 public tables), the
+full backend suite passed (172 tests), and a real-Postgres API smoke covered MFA
+setup/enable/login/verify/recovery-code regeneration/policy/disable. Only then
+was `python -m alembic -c alembic.ini upgrade head` run against production via
+the Supabase session pooler (port `5432`); `alembic current` reports `026
+(head)` and all five MFA tables exist. `E:\SMS-backups\before-025.dump` remains
+from the earlier migration and was also used for restore-drill validation.
 
 If the direct `db.<project-ref>.supabase.co` host is not resolvable (some
 projects have direct IPv4 disabled), use the Supabase **session-mode** pooler
@@ -414,12 +495,20 @@ vercel curl https://<production-domain>/api/v1/health
 vercel curl https://<production-domain>/api/v1/security/ip-allowlist   # expect 401, not 404
 vercel curl https://<production-domain>/api/v1/security/sso            # expect 401, not 404
 vercel curl https://<production-domain>/api/v1/auth/sso/some-school    # expect 404 (school not found), not 500
+vercel curl https://<production-domain>/api/v1/auth/mfa/status         # expect 401, not 404/503
+vercel curl https://<production-domain>/api/v1/security/mfa            # expect 401, not 404/503
+vercel curl https://<production-domain>/scim/v2/ServiceProviderConfig -- --header "Authorization: Bearer scim_dummy"  # expect 401, not 503
+vercel curl https://<production-domain>/api/v1/health -i               # X-Vercel-Id contains syd1
 ```
 
-A `401` proves the route is deployed; a `404` means the API deployment is stale.
-Signed-in verification requires migration `023` (see the enterprise access
-control section above) and `024` for SSO, and must be recorded as a production
-smoke entry in `docs/IMPLEMENTATION_STATUS.md`.
+A `401` proves the route is deployed; a `404` means the API deployment is
+stale. The MFA status route returns `401` without a token (and `200` with
+`available: false` only against a pre-`026` database); the admin MFA policy route
+and `PUT /api/v1/security/mfa` require authentication and return `503` naming
+migration `026` when the schema is behind. Signed-in verification requires
+migration `023` (see the enterprise access control section above), `024` for
+SSO and `026` for MFA, and must be recorded as a production smoke entry in
+`docs/IMPLEMENTATION_STATUS.md`.
 
 The school administrator endpoint `POST /api/v1/users` creates a teacher,
 parent, student, accountant, or receptionist in the administrator's active
@@ -562,6 +651,101 @@ Test a restore into a scratch database or a staging host at least once before
 relying on backups; the doctor must report the expected migration revision and
 the sign-in flow must work. Keep dumps private: they contain personal data and
 password hashes.
+
+### Scheduled encrypted production backups and restore drills
+
+The free Supabase plan has no managed database backups, so the repository
+contains `.github/workflows/scheduled-backup.yml`. It runs daily at
+`02:17 UTC` (and on `workflow_dispatch`) and:
+
+1. Fails loudly if either repository secret is missing:
+   - `BACKUP_DATABASE_URL` — a libpq-compatible URL for the production
+     PostgreSQL session pooler (`postgresql://postgres.<project-ref>:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres?sslmode=require`).
+     This is a `pg_dump` URL, separate from the application's
+     `postgresql+psycopg://` SQLAlchemy URL. Never echo or commit it.
+   - `BACKUP_AGE_RECIPIENT` — an `age` public recipient (`age1...`). It is not
+     secret, but it is stored as a repository secret so the workflow config is
+     uniform.
+2. Runs `pg_dump --format=custom --schema=public --no-owner --no-privileges`
+   inside a pinned `postgres:17` container, writes the dump to the runner's
+   temp directory and refuses to continue if the dump is empty or smaller than
+   4096 bytes, or if a custom-format TOC check does not show a `TABLE DATA
+   public ...` entry (the check requires no `age`/plaintext upload).
+3. Encrypts the dump with `age --recipient "$BACKUP_AGE_RECIPIENT"` and deletes
+   the plaintext from the runner before upload.
+4. Uploads only the encrypted `scheduled-backup-<run>.dump.age` file as a
+   GitHub Actions artifact with `retention-days: 30` (edit the workflow to
+   extend up to GitHub's limit, 90 days for public repositories).
+5. Never prints the database URL, password, age identity or dump contents; the
+   workflow only echoes sizes and status.
+
+Generate the age keypair outside the repository, store the **private identity**
+outside the repo (for example `E:\SMS-backups\age-key.txt`, which is never
+committed and should be backed up offline), and set only the public recipient as
+the `BACKUP_AGE_RECIPIENT` secret:
+
+```powershell
+age-keygen -pq=false -o E:\SMS-backups\age-key.txt
+# Restrict the file ACL to your account, then print only the public recipient:
+age-keygen -y E:\SMS-backups\age-key.txt | gh secret set BACKUP_AGE_RECIPIENT -R <owner>/<repo>
+Get-Content -Raw <backup-db-url-file> | gh secret set BACKUP_DATABASE_URL -R <owner>/<repo>
+```
+
+Use `-pq=false` (classic X25519) when the decryption host only has an older
+distribution `age` (for example Ubuntu's apt package); newer `age` defaults to a
+post-quantum hybrid recipient that older releases cannot read. Keep the `age`
+private key offline and restore it only where a drill or restore is performed.
+Losing the private key makes every encrypted artifact unrecoverable.
+
+Restore-drill scripts (both restore only into a throwaway `postgres:17`
+container, wait for three consecutive `pg_isready` probes to avoid the image's
+temporary init-server shutdown gap, print the migration revision, user count and
+public table count, and always remove the container):
+
+```powershell
+# Windows PowerShell (no plaintext connection string is used or printed)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ops\restore_drill.ps1 `
+  -DumpPath E:\SMS-backups\before-026.dump
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ops\restore_drill.ps1 `
+  -DumpPath E:\SMS-backups\scheduled-backup.dump.age `
+  -AgeIdentity E:\SMS-backups\age-key.txt
+
+# Linux/macOS/WSL (age must be on PATH for encrypted dumps)
+bash scripts/ops/restore_drill.sh /path/to/before-026.dump
+bash scripts/ops/restore_drill.sh /path/to/scheduled-backup.dump.age /path/to/age-key.txt
+```
+
+Expected output ends with `restore_drill=ok`, `alembic_version=<rev>`,
+`users=<n>` and `public_tables=<n>`. The script accepts an optional third
+positional argument (`-Port` on PowerShell) to publish the throwaway database
+on `127.0.0.1` only, which is how the migration rehearsal below ran Alembic and
+API tests against the restored dump.
+
+Validation record — 2026-12-19:
+
+- Generated the age keypair; the private identity is stored at
+  `E:\SMS-backups\age-key.txt` outside the repository with owner-only ACLs.
+- Set `BACKUP_DATABASE_URL` (session pooler `aws-0-ap-southeast-2`, port 5432)
+  and `BACKUP_AGE_RECIPIENT` via `gh secret set`; `gh secret list -R
+  asifgondal786/SMS` shows both secrets and no other backup secret is missing.
+- Fresh production dump `E:\SMS-backups\before-026.dump` (235,333 bytes,
+  public schema, custom format) restored into a throwaway `postgres:17`
+  container: `restore_drill=ok`, `alembic_version=025`, `users=1`,
+  `public_tables=58`. The same restore in the Windows PowerShell wrapper under
+  the updated script and the WSL `bash` script both passed.
+- Encrypted roundtrip: encrypted `before-026.dump` with the public recipient to
+  a 235,581-byte `.age` file, confirmed the plaintext TOC contains a
+  `TABLE DATA public` entry, then ran the restore drill with `-AgeIdentity`:
+  `restore_drill=ok`, `alembic_version=025`, `users=1`, `public_tables=58`; the
+  temporary encrypted file was removed. (`age` prints a non-fatal warning that
+  classic X25519 ciphertext could be broken by a future quantum computer.)
+- Earlier `E:\SMS-backups\before-025.dump` (243,178 bytes) was also restored
+  into a throwaway container; Alembic upgraded it `023 -> 024 -> 025 -> 026`
+  (`026 (head)`, 63 public tables including the five MFA tables).
+- Rehearsal on the restored `before-026.dump` applied `025 -> 026` and ran a
+  real-PostgreSQL API smoke covering MFA setup, enrolment, two-step login and
+  verify, recovery-code regeneration, required policy and disable:
+  `pg_mfa_api_smoke=ok`.
 
 ## Update channel
 

@@ -216,6 +216,30 @@ Core relationships:
   bearer token, NULL when no token is configured), `token_prefix` (short
   non-secret display prefix), `created_by`, `token_created_at`, `updated_by`,
   `updated_at` and `created_at`. Plaintext tokens are never stored.
+- `user_mfa_settings` (migration `026`) stores one row per user (`user_id`
+  unique): `enabled` (default false), `secret_encrypted` and
+  `pending_secret_encrypted` (Fernet ciphertext encrypted with the SSO helper
+  key derived from `JWT_SECRET`), `last_used_step` (highest accepted RFC 6238
+  time step for replay protection), `confirmed_at`, `updated_at` and
+  `created_at`. Setup stores only a pending secret until a valid code confirms
+  it.
+- `user_mfa_recovery_codes` (migration `026`) stores ten single-use recovery
+  codes per enrolled user as unique SHA-256 `code_hash` digests with optional
+  `used_at`; plaintext codes are returned once and never stored.
+- `mfa_challenges` (migration `026`) backs short-lived `mfa_challenge` tokens
+  with their JWT `jti`: `user_id`, `tenant_id`, `purpose`
+  (`verify`/`enroll`), unique SHA-256 `token_hash`, `expires_at`, `used_at` and
+  `created_at`. A challenge token has `typ="mfa_challenge"` and is rejected by
+  normal access-token validation.
+- `mfa_attempt_lockouts` (migration `026`) tracks per-user `failed_attempts`,
+  `locked_until` and `updated_at`; code failures lock verification after the
+  configured threshold and return `429` with `Retry-After`.
+- `tenant_mfa_settings` (migration `026`) stores one row per tenant with
+  `policy` (`optional`/`required`, default `optional`), `trust_idp_mfa` (default
+  false), `updated_by`, `updated_at` and `created_at`. When required, active
+  `school_admin`, `principal` and `accountant` memberships without enrolment
+  are forced to enrol; SSO exchange applies local MFA unless
+  `trust_idp_mfa` is enabled.
 - `roles` holds the tenant's seeded system roles plus custom roles; `permissions`
   is the global permission-code catalogue, `role_permissions` maps codes to
   roles and `user_roles` assigns roles to tenant members (unique per

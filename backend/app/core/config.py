@@ -61,6 +61,14 @@ class Settings(BaseSettings):
     update_check_timeout_seconds: int = 10
     email_verification_ttl_minutes: int = 1440
     password_reset_ttl_minutes: int = 30
+    mfa_issuer: str = "Unified School"
+    mfa_totp_period_seconds: int = 30
+    mfa_totp_digits: int = 6
+    mfa_skew_steps: int = 1
+    mfa_challenge_ttl_seconds: int = 300
+    mfa_max_failed_attempts: int = 5
+    mfa_lockout_minutes: int = 15
+    mfa_recovery_code_count: int = 10
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 settings = Settings()
